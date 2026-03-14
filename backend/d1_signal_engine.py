@@ -124,8 +124,9 @@ class DailyState:
     realized_pnl: float = 0.0
     trades_sent: int = 0
     symbols_traded: set[str] = field(default_factory=set)
-    last_d1_ts: int = 0      # MOD-1: timestamp de la dernière bougie scannée
-    last_d1_date: str = ""   # MOD-1: date de la dernière bougie scannée
+    last_d1_ts: int = 0        # MOD-1: timestamp de la dernière bougie scannée
+    last_d1_date: str = ""     # MOD-1: date de la dernière bougie scannée
+    report_sent_today: bool = False  # FIX-1: garde-fou contre double envoi rapport 22h
 
     def reset_if_new_day(self) -> None:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -135,6 +136,7 @@ class DailyState:
             self.realized_pnl = 0.0
             self.trades_sent = 0
             self.symbols_traded.clear()
+            self.report_sent_today = False  # FIX-1: réinitialiser chaque nouvelle journée
 
     @property
     def dd_pct(self) -> float:
@@ -619,11 +621,12 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
 
             await asyncio.sleep(CHECK_INTERVAL_S)
 
-            # MOD-5: rapport journalier à 22h UTC (envoyé une seule fois par heure)
+            # MOD-5 / FIX-1: rapport journalier à 22h UTC, envoyé une seule fois par jour
             now_utc = datetime.now(timezone.utc)
-            if now_utc.hour == 22 and now_utc.minute < 5:
+            if now_utc.hour == 22 and now_utc.minute < 5 and not state.report_sent_today:
                 await send_daily_report(session, state)
-                await asyncio.sleep(300)  # évite double-envoi dans la même heure
+                state.report_sent_today = True   # FIX-1: marquer comme envoyé
+                await asyncio.sleep(300)          # évite de checker à nouveau dans la fenêtre
 
 
 # ---------------------------------------------------------------------------
@@ -645,8 +648,10 @@ def main() -> None:
 
     if args.scan_now:
         async def _one_shot() -> None:
+            global ACCOUNT_BALANCE  # FIX-2: mise à jour globale pour que calc_lot_size l'utilise
             state = DailyState()
             async with aiohttp.ClientSession() as session:
+                ACCOUNT_BALANCE = await fetch_account_balance(session)  # FIX-2: balance réelle
                 await scan_once(session, state, dry_run=args.dry_run, target_symbol=args.symbol)
         asyncio.run(_one_shot())
     else:
