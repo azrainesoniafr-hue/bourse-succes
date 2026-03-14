@@ -1,0 +1,214 @@
+{
+  "ORIGINAL": {
+    "XAUUSD": {
+      "symbol": "XAUUSD",
+      "strategy": "ORIGINAL",
+      "total_trades": 38,
+      "wins": 16,
+      "losses": 22,
+      "win_rate": 42.11,
+      "total_profit": 18974.93,
+      "max_drawdown": 4.91,
+      "buy_count": 38,
+      "buy_profit": 18974.93,
+      "sell_count": 0,
+      "sell_profit": 0,
+      "enhancements_used": []
+    },
+    "EURJPY": {
+      "symbol": "EURJPY",
+      "strategy": "ORIGINAL",
+      "total_trades": 31,
+      "wins": 16,
+      "losses": 15,
+      "win_rate": 51.61,
+      "total_profit": 27160.08,
+      "max_drawdown": 3.94,
+      "buy_count": 31,
+      "buy_profit": 27160.08,
+      "sell_count": 0,
+      "sell_profit": 0,
+      "enhancements_used": []
+    },
+    "GBPJPY": {
+      "symbol": "GBPJPY",
+      "strategy": "ORIGINAL",
+      "total_trades": 13,
+      "wins": 8,
+      "losses": 5,
+      "win_rate": 61.54,
+      "total_profit": 15876.5,
+      "max_drawdown": 3.94,
+      "buy_count": 9,
+      "buy_profit": 12829.05,
+      "sell_count": 4,
+      "sell_profit": 3047.45,
+      "enhancements_used": []
+    },
+    "US500": {
+      "symbol": "US500",
+      "strategy": "ORIGINAL",
+      "total_trades": 14,
+      "wins": 6,
+      "losses": 8,
+      "win_rate": 42.86,
+      "total_profit": 7012.41,
+      "max_drawdown": 3.94,
+      "buy_count": 14,
+      "buy_profit": 7012.41,
+      "sell_count": 0,
+      "sell_profit": 0,
+      "enhancements_used": []
+    },
+    "EURUSD": {
+      "symbol": "EURUSD",
+      "strategy": "ORIGINAL",
+      "total_trades": 3,
+      "wins": 1,
+      "losses": 2,
+      "win_rate": 33.33,
+      "total_profit": 457.24,
+      "max_drawdown": 1.99,
+      "buy_count": 3,
+      "buy_profit": 457.24,
+      "sell_count": 0,
+      "sell_profit": 0,
+      "enhancements_used": []
+    },
+    "GBPUSD": {
+      "symbol": "GBPUSD",
+      "strategy": "ORIGINAL",
+      "total_trades": 1,
+      "wins": 1,
+      "losses": 0,
+      "win_rate": 100.0,
+      "total_profit": 2499.22,
+      "max_drawdown": 0,
+      "buy_count": 0,
+      "buy_profit": 0,
+      "sell_count": 1,
+      "sell_profit": 2499.22,
+      "enhancements_used": []
+    }
+  },
+  "ENHANCED": {
+    "XAUUSD": {
+      "symbol": "XAUUSD",
+      "strategy": "ENHANCED",
+      "total_trades": 43,
+      "wins": 16,
+      "losses": 27,
+      "win_rate": 37.21,
+      "total_profit": 12755.3,
+      "max_drawdown": 5.11,
+      "buy_count": 22,
+      "buy_profit": 6026.68,
+      "sell_count": 21,
+      "sell_profit": 6728.62,
+      "enhancements_used": [
+        "Kill Zone NEW_YORK +2",
+        "Kill Zone LONDON +2",
+        "PA: Engulfing +3",
+        "Kill Zone ASIAN +1",
+        "PA: Pin Bar +2"
+      ]
+    },
+    "EURJPY": {
+      "symbol": "EURJPY",
+      "strategy": "ENHANCED",
+      "total_trades": 46,
+      "wins": 10,
+      "losses": 36,
+      "win_rate": 21.74,
+      "total_profit": -2502.49,
+      "max_drawdown": 3.22,
+      "buy_count": 11,
+      "buy_profit": 328.54,
+      "sell_count": 35,
+      "sell_profit": -2831.03,
+      "enhancements_used": [
+        "PA: Engulfing +3",
+        "PA: Pin Bar +2",
+        "Kill Zone NEW_YORK +2",
+        "Kill Zone LONDON +2"
+      ]
+    },
+    "GBPJPY": {
+      "symbol": "GBPJPY",
+      "strategy": "ENHANCED",
+      "total_trades": 35,
+      "wins": 11,
+      "losses": 24,
+      "win_rate": 31.43,
+      "total_profit": 1884.53,
+      "max_drawdown": 1.46,
+      "buy_count": 9,
+      "buy_profit": 2492.05,
+      "sell_count": 26,
+      "sell_profit": -607.52,
+      "enhancements_used": [
+        "Kill Zone LONDON +2",
+        "PA: Pin Bar +2",
+        "Kill Zone NEW_YORK +2",
+        "PA: Engulfing +3"
+      ]
+    },
+    "US500": {
+      "symbol": "US500",
+      "strategy": "ENHANCED",
+      "total_trades": 1,
+      "wins": 0,
+      "losses": 1,
+      "win_rate": 0.0,
+      "total_profit": -1000.98,
+      "max_drawdown": 1.0,
+      "buy_count": 1,
+      "buy_profit": -1000.98,
+      "sell_count": 0,
+      "sell_profit": 0,
+      "enhancements_used": [
+        "Kill Zone NEW_YORK +2"
+      ]
+    },
+    "EURUSD": {
+      "symbol": "EURUSD",
+      "strategy": "ENHANCED",
+      "total_trades": 10,
+      "wins": 2,
+      "losses": 8,
+      "win_rate": 20.0,
+      "total_profit": -3056.97,
+      "max_drawdown": 4.9,
+      "buy_count": 6,
+      "buy_profit": -2508.35,
+      "sell_count": 4,
+      "sell_profit": -548.62,
+      "enhancements_used": [
+        "PA: Engulfing +3",
+        "PA: Pin Bar +2",
+        "Kill Zone NEW_YORK +2",
+        "Kill Zone LONDON +2"
+      ]
+    },
+    "GBPUSD": {
+      "symbol": "GBPUSD",
+      "strategy": "ENHANCED",
+      "total_trades": 8,
+      "wins": 3,
+      "losses": 5,
+      "win_rate": 37.5,
+      "total_profit": 2412.94,
+      "max_drawdown": 1.99,
+      "buy_count": 2,
+      "buy_profit": -2013.71,
+      "sell_count": 6,
+      "sell_profit": 4426.65,
+      "enhancements_used": [
+        "PA: Pin Bar +2",
+        "Kill Zone NEW_YORK +2",
+        "PA: Engulfing +3",
+        "Kill Zone LONDON +2"
+      ]
+    }
+  }
+}

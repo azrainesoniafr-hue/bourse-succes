@@ -1,0 +1,551 @@
+================================================================================
+   TRADING_SASHA v3 — TOUTES LES POSSIBILITES D'ENTREE EN TRADE
+   Pipeline Directionnel SMC/ICT en 3 Gates
+   Fichier de reference — Genere le 2026-02-14
+================================================================================
+
+
+TABLE DES MATIERES
+------------------
+  1. ARCHITECTURE GENERALE (Pipeline 3 Gates)
+  2. PRE-REQUIS : FILTRE DE SESSION
+  3. GATE 1 — H4 : BIAIS DIRECTIONNEL (2 issues possibles)
+  4. GATE 2 — M15 : CONFLUENCES DIRECTIONNELLES (4 sources + 2 filtres)
+  5. GATE 3 — M5 : CONFIRMATION BOUGIE FERMEE (4 patterns par direction)
+  6. CALCUL DU SL (Stop Loss)
+  7. CALCUL DU TP (Take Profit)
+  8. FILTRES DE REJET (toutes les raisons de HOLD)
+  9. TOUTES LES COMBINAISONS D'ENTREE POSSIBLES (BUY et SELL)
+ 10. CONFIGURATION PAR SYMBOLE
+ 11. FILTRES POST-SIGNAL (Risk Manager + Validator)
+
+
+================================================================================
+1. ARCHITECTURE GENERALE
+================================================================================
+
+Le bot ne peut entrer en trade QUE si les 3 gates sont validees dans l'ordre :
+
+   H4 (Gate 1)  ──>  M15 (Gate 2)  ──>  M5 (Gate 3)  ──>  TRADE
+       |                  |                   |
+       v                  v                   v
+    NEUTRAL?           Pas assez          Pas de pattern?
+    -> HOLD            de confluence?     -> HOLD
+                       -> HOLD
+
+REGLE FONDAMENTALE : UNE SEULE DIRECTION par analyse.
+  - Si H4 dit BULLISH -> on cherche UNIQUEMENT des BUY en M15 et M5
+  - Si H4 dit BEARISH -> on cherche UNIQUEMENT des SELL en M15 et M5
+  - Si H4 dit NEUTRAL -> HOLD immediat, aucune recherche
+
+
+================================================================================
+2. PRE-REQUIS : FILTRE DE SESSION (UTC)
+================================================================================
+
+Avant meme Gate 1, le bot verifie l'heure UTC :
+
+  Session             Heures UTC         Symboles concernes
+  -------             ----------         ------------------
+  london_newyork      07h00 - 21h00      EURUSD, USDJPY, GBPJPY, GBPUSD,
+                                         XAGUSD, EURJPY
+  newyork             13h00 - 21h00      US30.cash
+  all (24h)           00h00 - 23h59      XAUUSD
+
+  -> Si hors session : HOLD immediat, aucune analyse.
+
+
+================================================================================
+3. GATE 1 — H4 : BIAIS DIRECTIONNEL
+================================================================================
+
+Donnees : 20 dernieres bougies H4 (filtre par temps pour eviter lookahead)
+Detection : Swing points avec lookback = 2 bougies
+
+--- METHODE PRINCIPALE : Structure de Swing ---
+
+  BULLISH (HH + HL) :
+    - Le dernier Swing High est PLUS HAUT que l'avant-dernier Swing High (HH)
+    - ET le dernier Swing Low est PLUS HAUT que l'avant-dernier Swing Low (HL)
+    -> Direction = BULLISH
+    -> Reason : "H4 bullish structure (HH+HL)"
+
+  BEARISH (LH + LL) :
+    - Le dernier Swing High est PLUS BAS que l'avant-dernier Swing High (LH)
+    - ET le dernier Swing Low est PLUS BAS que l'avant-dernier Swing Low (LL)
+    -> Direction = BEARISH
+    -> Reason : "H4 bearish structure (LH+LL)"
+
+--- METHODE FALLBACK : Moyennes Mobiles (si pas de structure claire) ---
+
+  Si aucune structure HH/HL ou LH/LL n'est detectee :
+    MA rapide = moyenne des 8 derniers close H4
+    MA lente  = moyenne des 20 derniers close H4
+    Momentum  = close[-1] - close[-4]
+
+    BULLISH : MA rapide > MA lente ET momentum > 0
+    BEARISH : MA rapide < MA lente ET momentum < 0
+    Sinon   : NEUTRAL -> HOLD
+
+--- FILTRE PREMIUM / DISCOUNT H4 ---
+
+  Calcul : position du prix dans le range H4 (0% = bas, 100% = haut)
+  Formule : pct = (prix_actuel - range_low) / (range_high - range_low) * 100
+
+  BLOCAGE supplementaire :
+    - Si BULLISH mais prix > 75% du range H4 (DEEP PREMIUM)
+      -> NEUTRAL (on n'achete pas au sommet, on attend un pullback)
+      -> "H4 bullish but price in DEEP PREMIUM (XX%) - wait for discount"
+
+    - Si BEARISH mais prix < 25% du range H4 (DEEP DISCOUNT)
+      -> NEUTRAL (on ne vend pas au plancher, on attend un rally)
+      -> "H4 bearish but price in DEEP DISCOUNT (XX%) - wait for premium"
+
+--- RESUME GATE 1 ---
+
+  Issue possible    Condition                                        Resultat
+  ----------------  -----------------------------------------------  --------
+  BULLISH           HH+HL detectes, prix < 75% range H4             -> Gate 2 (BUY)
+  BULLISH (MA)      MA fast > slow + momentum > 0, prix < 75%       -> Gate 2 (BUY)
+  BEARISH           LH+LL detectes, prix > 25% range H4             -> Gate 2 (SELL)
+  BEARISH (MA)      MA fast < slow + momentum < 0, prix > 25%       -> Gate 2 (SELL)
+  NEUTRAL           Pas de structure + pas de MA cross               -> HOLD
+  NEUTRAL (bloque)  BULLISH + DEEP PREMIUM (>75%)                   -> HOLD
+  NEUTRAL (bloque)  BEARISH + DEEP DISCOUNT (<25%)                  -> HOLD
+
+
+================================================================================
+4. GATE 2 — M15 : CONFLUENCES DIRECTIONNELLES
+================================================================================
+
+Donnees : 50 dernieres bougies M15
+Le bot cherche des confirmations UNIQUEMENT dans la direction de H4.
+
+--- FILTRE PREMIUM/DISCOUNT M15 ---
+
+  Position du prix dans le range M15 (30 dernieres bougies) :
+    - Pour BUY  : prix doit etre < 55% du range (zone DISCOUNT)
+      Si > 55% : HOLD "M15 price in premium (XX%) - cannot BUY here"
+    - Pour SELL : prix doit etre > 45% du range (zone PREMIUM)
+      Si < 45% : HOLD "M15 price in discount (XX%) - cannot SELL here"
+
+=== 4 SOURCES DE CONFLUENCE (chaque source = +1 point) ===
+
+  --- Source 1 : ORDER BLOCK (OB) ---
+
+  Detection : bougie avec body > 0.3x ATR, suivie d'une reaction dans les 5 bougies
+
+    Pour BUY (OB Bullish) :
+      - Bougie bearish (close < open) avec body significatif
+      - Suivie d'une bougie qui close AU-DESSUS de l'open de la bougie bearish
+      -> Zone OB = [low de la bougie, open de la bougie]
+      - Le prix actuel doit etre DANS cette zone (lower <= prix <= upper * 1.002)
+      -> +1 confluence, reason: "M15 price in bullish OB [X-Y]"
+
+    Pour SELL (OB Bearish) :
+      - Bougie bullish (close > open) avec body significatif
+      - Suivie d'une bougie qui close EN-DESSOUS de l'open de la bougie bullish
+      -> Zone OB = [open de la bougie, high de la bougie]
+      - Le prix actuel doit etre DANS cette zone (lower * 0.998 <= prix <= upper)
+      -> +1 confluence, reason: "M15 price in bearish OB [X-Y]"
+
+  --- Source 2 : FAIR VALUE GAP (FVG) ---
+
+  Detection : gap non comble entre bougie[i-2] et bougie[i]
+
+    Pour BUY (FVG Bullish) :
+      - high[i-2] < low[i] (gap haussier entre les 2 bougies)
+      - Le gap n'a PAS ete comble par les bougies suivantes
+      - Le prix actuel doit etre DANS le gap (lower <= prix <= upper * 1.002)
+      -> +1 confluence, reason: "M15 price in bullish FVG [X-Y]"
+
+    Pour SELL (FVG Bearish) :
+      - low[i-2] > high[i] (gap baissier entre les 2 bougies)
+      - Le gap n'a PAS ete comble par les bougies suivantes
+      - Le prix actuel doit etre DANS le gap (lower * 0.998 <= prix <= upper)
+      -> +1 confluence, reason: "M15 price in bearish FVG [X-Y]"
+
+  --- Source 3 : LIQUIDITY SWEEP ---
+
+  Detection : meche qui casse un niveau puis close de l'autre cote (lookback=10)
+
+    Pour BUY (Sweep Bullish) :
+      - Le low de la bougie passe EN-DESSOUS du plus bas des 10 bougies precedentes
+      - MAIS le close est AU-DESSUS de ce plus bas
+      -> La meche a balaye la liquidite sous le support puis est revenue
+      -> +1 confluence, reason: "M15 bullish liquidity sweep"
+
+    Pour SELL (Sweep Bearish) :
+      - Le high de la bougie passe AU-DESSUS du plus haut des 10 bougies precedentes
+      - MAIS le close est EN-DESSOUS de ce plus haut
+      -> La meche a balaye la liquidite au-dessus de la resistance puis est revenue
+      -> +1 confluence, reason: "M15 bearish liquidity sweep"
+
+  --- Source 4 : BREAK OF STRUCTURE (BOS) ---
+
+  Detection : close au-dela du dernier swing point
+
+    Pour BUY (BOS Bullish) :
+      - Le dernier close M15 est AU-DESSUS du dernier Swing High
+      -> +1 confluence, reason: "M15 bullish BOS"
+
+    Pour SELL (BOS Bearish) :
+      - Le dernier close M15 est EN-DESSOUS du dernier Swing Low
+      -> +1 confluence, reason: "M15 bearish BOS"
+
+=== SIGNAUX OPPOSES (filtres negatifs, max 2 par direction) ===
+
+  Quand on cherche un BUY, les signaux bearish comptent comme "opposing" :
+    - BOS Bearish detecte    -> +1 opposing, "WARNING: M15 bearish BOS detected (opposing)"
+    - Sweep Bearish detecte  -> +1 opposing, "WARNING: M15 bearish sweep (opposing)"
+
+  Quand on cherche un SELL, les signaux bullish comptent comme "opposing" :
+    - BOS Bullish detecte    -> +1 opposing, "WARNING: M15 bullish BOS detected (opposing)"
+    - Sweep Bullish detecte  -> +1 opposing, "WARNING: M15 bullish sweep (opposing)"
+
+=== DECISION GATE 2 ===
+
+  BLOCAGE si opposing >= confluence ET confluence > 0
+    -> "M15 opposing signals (X) >= confluence (Y) - too messy"
+    -> HOLD
+
+  PASSAGE si confluence >= min_confluence du symbole (voir config section 10)
+    ET opposing < confluence
+
+  BLOCAGE si confluence < min_confluence
+    -> "M15 confluence X < min Y"
+    -> HOLD
+
+
+================================================================================
+5. GATE 3 — M5 : CONFIRMATION BOUGIE FERMEE
+================================================================================
+
+Donnees : 20 dernieres bougies M5 FERMEES (la bougie en cours est exclue)
+Analyse sur l'avant-derniere et l'avant-avant-derniere bougie fermee.
+
+--- PRE-FILTRE : DOJI ---
+
+  Si le body de la derniere bougie fermee < 20% du body moyen des 20 bougies
+    -> REJET "M5 doji candle - no momentum"
+
+--- CALCULS PREPARATOIRES ---
+
+  Swing Range M5 : max(highs) - min(lows) sur les 20 bougies
+  OTE Zone (Optimal Trade Entry) :
+    - Pour BUY : 62-79% de retracement depuis le swing high
+      ote_upper = swing_high - range * 0.62
+      ote_lower = swing_high - range * 0.79
+    - Pour SELL : 62-79% de retracement depuis le swing low
+      ote_lower = swing_low + range * 0.62
+      ote_upper = swing_low + range * 0.79
+
+  MSS (Market Structure Shift) :
+    - Pour BUY : higher low (low actuel > low precedent)
+    - Pour SELL : lower high (high actuel < high precedent)
+
+  Strong Body : body > 35% du range total de la bougie
+
+=== 4 PATTERNS DE CONFIRMATION BUY ===
+
+  PATTERN 1 : OTE + MSS (le plus propre ICT)
+    Conditions : (prix dans OTE OU prix juste au-dessus et prev.low touchait OTE)
+                 + MSS (higher low) + bougie bullish + strong body
+    -> "M5 bullish OTE + MSS confirmed"
+
+  PATTERN 2 : Momentum + MSS
+    Conditions : bougie bullish + MSS (higher low)
+                 + close au-dessus du milieu de la bougie + strong body
+    -> "M5 bullish momentum + MSS"
+
+  PATTERN 3 : Engulfing + MSS
+    Conditions : bougie bullish + close > prev.high + open < prev.low
+                 + MSS (higher low)
+    -> "M5 bullish engulfing + MSS"
+
+  PATTERN 4 : Pin Bar + MSS
+    Conditions : longue meche basse (> 60% du range de la bougie)
+                 + bougie bullish + MSS (higher low)
+    -> "M5 bullish pin bar + MSS"
+
+=== 4 PATTERNS DE CONFIRMATION SELL ===
+
+  PATTERN 1 : OTE + MSS (le plus propre ICT)
+    Conditions : (prix dans OTE OU prix juste en-dessous et prev.high touchait OTE)
+                 + MSS (lower high) + bougie bearish + strong body
+    -> "M5 bearish OTE + MSS confirmed"
+
+  PATTERN 2 : Momentum + MSS
+    Conditions : bougie bearish + MSS (lower high)
+                 + close en-dessous du milieu de la bougie + strong body
+    -> "M5 bearish momentum + MSS"
+
+  PATTERN 3 : Engulfing + MSS
+    Conditions : bougie bearish + close < prev.low + open > prev.high
+                 + MSS (lower high)
+    -> "M5 bearish engulfing + MSS"
+
+  PATTERN 4 : Pin Bar + MSS
+    Conditions : longue meche haute (> 60% du range de la bougie)
+                 + bougie bearish + MSS (lower high)
+    -> "M5 bearish pin bar + MSS"
+
+--- SI AUCUN PATTERN : HOLD "M5 no valid confirmation pattern" ---
+
+
+================================================================================
+6. CALCUL DU STOP LOSS
+================================================================================
+
+Le SL est place DERRIERE la zone SMC la plus proche, avec un buffer ATR.
+
+  Pour BUY :
+    1. Prendre la zone la plus haute parmi les supports detectes :
+       - Bas de l'Order Block bullish
+       - Bas de la FVG bullish
+       - Prix du liquidity sweep bullish
+       - Swing lows recents
+    2. SL = zone - (ATR * buffer_pct)
+    3. Si SL trop proche : SL = prix - min_sl_pips * pip_size
+    4. Si SL >= prix (incoherent) : SL = prix - min_sl_pips * pip_size
+
+  Pour SELL :
+    1. Prendre la zone la plus basse parmi les resistances detectees :
+       - Haut de l'Order Block bearish
+       - Haut de la FVG bearish
+       - Prix du liquidity sweep bearish
+       - Swing highs recents
+    2. SL = zone + (ATR * buffer_pct)
+    3. Si SL trop proche : SL = prix + min_sl_pips * pip_size
+    4. Si SL <= prix (incoherent) : SL = prix + min_sl_pips * pip_size
+
+  Si AUCUNE zone n'est trouvee : SL = prix -/+ ATR * 1.5
+
+  VERIFICATION FINALE : si SL en pips < min_sl_pips du symbole -> HOLD
+
+
+================================================================================
+7. CALCUL DU TAKE PROFIT
+================================================================================
+
+Le TP est place sur la premiere zone OPPOSEE qui respecte le RR minimum.
+
+  Pour BUY :
+    - TP min = entry + (SL distance * min_rr)
+    - TP max = entry + (SL distance * max_rr)
+    - Cherche dans : swing highs, bearish OB (lower), bearish FVG (lower)
+    - Prend le PREMIER objectif entre TP min et TP max
+    - Si aucun objectif : TP = entry + (SL distance * min_rr)
+
+  Pour SELL :
+    - TP min = entry - (SL distance * min_rr)
+    - TP max = entry - (SL distance * max_rr)
+    - Cherche dans : swing lows, bullish OB (upper), bullish FVG (upper)
+    - Prend le plus PROCHE objectif entre TP min et TP max
+    - Si aucun objectif : TP = entry - (SL distance * min_rr)
+
+  VERIFICATION FINALE : si RR reel < min_rr -> HOLD
+
+
+================================================================================
+8. FILTRES DE REJET — TOUTES LES RAISONS DE HOLD
+================================================================================
+
+Le bot renvoie HOLD (pas de trade) dans ces cas precis, dans cet ordre :
+
+  #   Gate    Raison de HOLD
+  --  ------  ---------------------------------------------------------------
+  1   Pre     "Outside trading session" (hors heures de session du symbole)
+  2   Gate 1  "H4 data insufficient" (< 10 bougies H4 disponibles)
+  3   Gate 1  "H4 filtered data too short" (< 10 bougies apres filtre temps)
+  4   Gate 1  "H4 no clear structure" (pas de HH/HL ni LH/LL ni MA cross)
+  5   Gate 1  "H4 bullish but price in DEEP PREMIUM (>75%)"
+  6   Gate 1  "H4 bearish but price in DEEP DISCOUNT (<25%)"
+  7   Gate 2  "M15 insufficient data" (< 20 bougies M15)
+  8   Gate 2  "M15 no range" (range M15 = 0)
+  9   Gate 2  "M15 price in premium (>55%) - cannot BUY here"
+  10  Gate 2  "M15 price in discount (<45%) - cannot SELL here"
+  11  Gate 2  "M15 opposing signals (X) >= confluence (Y) - too messy"
+  12  Gate 2  "M15 confluence X < min Y" (pas assez de confirmations)
+  13  Gate 3  "M5 data insufficient" (< 20 bougies M5)
+  14  Gate 3  "M5 not enough bars after time filter" (< 22 bougies)
+  15  Gate 3  "M5 closed candles insufficient" (< 10 bougies fermees)
+  16  Gate 3  "M5 doji candle - no momentum" (body < 20% moyenne)
+  17  Gate 3  "M5 no range" (range M5 = 0)
+  18  Gate 3  "M5 no valid confirmation pattern" (aucun des 4 patterns)
+  19  SL/TP   "BUY passed H4+M15 but M5 not confirmed" (+ raison M5)
+  20  SL/TP   "SL too tight: X pips < min Y pips"
+  21  SL/TP   "RR too low: X < min_rr"
+
+
+================================================================================
+9. TOUTES LES COMBINAISONS D'ENTREE POSSIBLES
+================================================================================
+
+Un trade BUY ou SELL necessite exactement :
+  1 methode H4 + 1 filtre P/D H4
+  + N confluences M15 (>= min_confluence) avec opposing < confluence
+  + 1 pattern M5
+  + SL valide + RR valide
+
+=== COMBINAISONS BUY ===
+
+H4 Bullish par :
+  [A] Structure HH+HL       (prix < 75% range H4)
+  [B] MA cross up + momentum (prix < 75% range H4)
+
+M15 Confluences (prix < 55% range M15, choisir N >= min_confluence parmi) :
+  [1] Prix dans Bullish Order Block
+  [2] Prix dans Bullish FVG
+  [3] Bullish Liquidity Sweep recent
+  [4] Bullish BOS (close > dernier swing high)
+
+M5 Confirmation (1 parmi) :
+  [a] OTE (fib 62-79%) + MSS (higher low) + bougie bull + strong body
+  [b] Momentum + MSS + close > mid candle + strong body
+  [c] Engulfing bullish + MSS
+  [d] Pin bar bullish (meche basse >60%) + MSS
+
+Nombre total de combinaisons BUY theoriques :
+  2 (H4) x [C(4,2) + C(4,3) + C(4,4)] (M15 si min_conf=2)  x 4 (M5)
+  = 2 x (6 + 4 + 1) x 4
+  = 88 combinaisons BUY possibles (avec min_confluence=2)
+
+  Avec min_confluence=3 : 2 x (4 + 1) x 4 = 40 combinaisons
+
+--- EXEMPLES CONCRETS BUY ---
+
+  Exemple 1 (classique ICT) :
+    H4 : Structure HH+HL, prix a 35% du range H4
+    M15 : Prix dans bullish OB + bullish liquidity sweep (confluence=2)
+    M5 : OTE + MSS confirmed
+    -> BUY
+
+  Exemple 2 (momentum) :
+    H4 : MA cross up + momentum positif, prix a 40% du range H4
+    M15 : Bullish FVG + bullish BOS + bullish sweep (confluence=3)
+    M5 : Bullish momentum + MSS
+    -> BUY
+
+  Exemple 3 (reversal) :
+    H4 : Structure HH+HL, prix a 20% du range H4 (deep discount)
+    M15 : Prix dans bullish OB + bullish FVG (confluence=2)
+    M5 : Bullish engulfing + MSS
+    -> BUY
+
+=== COMBINAISONS SELL ===
+
+H4 Bearish par :
+  [A] Structure LH+LL       (prix > 25% range H4)
+  [B] MA cross down + momentum (prix > 25% range H4)
+
+M15 Confluences (prix > 45% range M15, choisir N >= min_confluence parmi) :
+  [1] Prix dans Bearish Order Block
+  [2] Prix dans Bearish FVG
+  [3] Bearish Liquidity Sweep recent
+  [4] Bearish BOS (close < dernier swing low)
+
+M5 Confirmation (1 parmi) :
+  [a] OTE (fib 62-79%) + MSS (lower high) + bougie bear + strong body
+  [b] Momentum + MSS + close < mid candle + strong body
+  [c] Engulfing bearish + MSS
+  [d] Pin bar bearish (meche haute >60%) + MSS
+
+Nombre total de combinaisons SELL theoriques :
+  88 combinaisons SELL possibles (avec min_confluence=2)
+  40 combinaisons SELL possibles (avec min_confluence=3)
+
+--- EXEMPLES CONCRETS SELL ---
+
+  Exemple 1 (votre trade GBPUSD du 13/02) :
+    H4 : Structure LH+LL -> "H4 bearish structure (LH+LL)"
+    M15 : Prix dans bearish OB + bearish sweep (confluence=2, opposing=1 sweep bull)
+    M5 : Pattern de confirmation (momentum ou OTE)
+    -> SELL a 1.36415, SL 1.36565, TP 1.35987
+
+  Exemple 2 (rejet de resistance) :
+    H4 : MA cross down + momentum negatif, prix a 70% range H4
+    M15 : Prix dans bearish FVG + bearish BOS (confluence=2)
+    M5 : Bearish pin bar + MSS
+    -> SELL
+
+  Exemple 3 (confluence maximum) :
+    H4 : Structure LH+LL, prix a 80% range H4
+    M15 : Bearish OB + bearish FVG + bearish sweep + bearish BOS (confluence=4)
+    M5 : OTE + MSS confirmed
+    -> SELL (confiance = 40 + 4*12 = 88%)
+
+
+================================================================================
+10. CONFIGURATION PAR SYMBOLE
+================================================================================
+
+Chaque symbole a ses propres parametres. Le min_confluence est le plus important
+car il determine combien de sources M15 sont necessaires.
+
+  Symbole     min_conf  min_RR  max_RR  min_SL(pips)  Session         Spread
+  ---------   --------  ------  ------  ------------  --------------  ------
+  EURUSD      2         2.0     5.0     15            london_newyork  1.0
+  USDJPY      2         2.0     5.0     15            london_newyork  1.0
+  GBPJPY      3         2.0     6.0     25            london_newyork  2.0
+  XAUUSD      2         2.0     5.0     50            all (24h)       3.0
+  GBPUSD      2         2.0     5.0     15            london_newyork  1.2
+  XAGUSD      2         2.0     5.0     30            london_newyork  3.0
+  US30.cash   2         2.0     4.0     50            newyork         2.0
+  EURJPY      2         2.0     5.0     20            london_newyork  1.5
+
+  Symbole     OB_lookback  FVG_lookback  Swing_lookback  SL_buffer_ATR
+  ---------   -----------  ------------  --------------  -------------
+  EURUSD      25           20            5               15%
+  USDJPY      30           20            5               15%
+  GBPJPY      30           20            5               20%
+  XAUUSD      30           25            5               20%
+  GBPUSD      25           20            5               15%
+  XAGUSD      30           25            5               20%
+  US30.cash   30           20            5               20%
+  EURJPY      30           20            5               15%
+
+  Note : GBPJPY est le plus strict (min_confluence=3), necessitant 3 des 4
+  sources M15 pour entrer. Les autres symboles ne necessitent que 2 sources.
+
+
+================================================================================
+11. FILTRES POST-SIGNAL (apres que la strategie a dit BUY ou SELL)
+================================================================================
+
+Meme si les 3 gates sont validees, le trade peut encore etre bloque par :
+
+  #   Filtre                       Condition de blocage
+  --  ---------------------------  -----------------------------------------------
+  1   Position existante           Deja un trade ouvert sur le meme symbole
+  2   Calendrier economique        News high-impact dans les +/- 15 minutes
+  3   Validation du signal         Confiance < 40% ou SL/TP incoherent
+  4   Signal Validator             Meme signal deja execute < 15 min sur ce symbole
+  5   Frequence (anti-spam)        > 3 trades/heure OU > 8 trades/jour
+  6   Max positions                Deja 2 positions ouvertes simultanrement
+  7   Position dupliquee           Deja une position sur ce symbole (re-check)
+  8   Correlation                  Trop de paires JPY (max 2) ou GBP (max 1)
+
+  Confiance du signal = 40 + (confluence M15 * 12), plafonnee a 90%
+    - 2 confluences -> 64%
+    - 3 confluences -> 76%
+    - 4 confluences -> 88%
+
+  Risk par trade :
+    - Normal (balance >= initial) : 1.0% du solde
+    - Drawdown (balance < initial) : 0.5% du solde
+    - Jamais > 1.0%
+
+
+================================================================================
+FIN DU DOCUMENT
+================================================================================
+
+Resume en une phrase :
+  Le bot entre en trade UNIQUEMENT quand H4 donne une direction claire (pas en
+  zone extreme), que M15 confirme avec au moins 2-3 zones SMC/ICT dans la meme
+  direction (sans trop de signaux opposes), et que M5 montre un pattern de
+  retournement confirme (OTE/momentum/engulfing/pin bar + MSS) sur bougie fermee.
+
+Total theorique : 176 combinaisons (88 BUY + 88 SELL) avec min_confluence=2.
+En pratique : beaucoup moins, car il est rare que toutes les conditions s'alignent.

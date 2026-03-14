@@ -1,0 +1,50 @@
+{
+  "backtest_info": {
+    "strategy": "VolumeProfile_OrderFlow",
+    "symbols": [
+      "EURUSD",
+      "GBPUSD",
+      "XAUUSD",
+      "USDJPY",
+      "GBPJPY",
+      "EURJPY"
+    ],
+    "period": "2024-2024",
+    "initial_capital": 100000,
+    "risk_percent": 0.5,
+    "generated_at": "2025-12-22T20:26:18.251032"
+  },
+  "reports": {
+    "EURUSD": {
+      "symbol": "EURUSD",
+      "total_trades": 0,
+      "message": "Aucun trade ex\u00e9cut\u00e9"
+    },
+    "GBPUSD": {
+      "symbol": "GBPUSD",
+      "total_trades": 0,
+      "message": "Aucun trade ex\u00e9cut\u00e9"
+    },
+    "XAUUSD": {
+      "symbol": "XAUUSD",
+      "total_trades": 0,
+      "message": "Aucun trade ex\u00e9cut\u00e9"
+    },
+    "USDJPY": {
+      "symbol": "USDJPY",
+      "total_trades": 0,
+      "message": "Aucun trade ex\u00e9cut\u00e9"
+    },
+    "GBPJPY": {
+      "symbol": "GBPJPY",
+      "total_trades": 0,
+      "message": "Aucun trade ex\u00e9cut\u00e9"
+    },
+    "EURJPY": {
+      "symbol": "EURJPY",
+      "total_trades": 0,
+      "message": "Aucun trade ex\u00e9cut\u00e9"
+    }
+  },
+  "trade_log": []
+}

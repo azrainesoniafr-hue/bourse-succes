@@ -1,0 +1,1472 @@
+"""
+Live trading control routes.
+"""
+import asyncio
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from typing import Optional, Dict, Any, List
+
+from config.logging_config import get_logger
+from models.api_models import (
+    LiveTradingStatusResponse,
+    StartLiveTradingRequest,
+    StopLiveTradingRequest
+)
+from trading.live_trading_engine import get_live_trading_engine, LiveTradingEngine
+from database.connection import get_database
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from strategies.strategy_factory import StrategyFactory
+
+logger = get_logger("live_trading_routes")
+router = APIRouter(prefix="/live", tags=["Live Trading"])
+
+# ---- In-memory store for user preferences ----
+_DEFAULT_ENABLED_STRATEGIES: Dict[str, bool] = {
+    "TRADING_SASHA":             True,
+    "TJR":                       False,
+    "SMC_ICT_BEST":              False,
+    "SMC_ICT_LIQUIDITY":         False,
+    "SMC_ICT":                   False,
+    "SMC_ICT_BOOST":             False,
+    "ICT_KILLZONE_JUDAS":        False,
+    "BB_SQUEEZE_SCALPING":       False,
+    "TRIPLE_RSI_MEAN_REVERSION": False,
+    "JUAN_SWING_FIB":            False,
+    "PEPIJN_PYRAMID":            False,
+    "PAUL_COT_FUNDAMENTAL":      False,
+    "CHOON_SCALP":               False,
+    "MACRO_NEWS_SNIPER":         False,
+    "STATISTICAL_ARBITRAGE":     False,
+    "MOMENTUM_CROSS_ASSET":      False,
+    "VolumeProfile_FTMO":        True,   # ✅ Validated: IS Sharpe~4.8, WF pass~96%
+    "MovingAverage":             False,
+    "RSI":                       False,
+}
+
+_user_enabled_strategies: Dict[str, bool] = dict(_DEFAULT_ENABLED_STRATEGIES)
+
+_user_enabled_pairs: List[str] = [
+    "EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY",
+    "XAUUSD", "XAGUSD", "US100.cash",
+]
+
+
+def serialize_mongo_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert MongoDB document to JSON-serializable dict."""
+    if doc is None:
+        return None
+    
+    # Convert ObjectId to string
+    if "_id" in doc:
+        doc["_id"] = str(doc["_id"])
+    
+    return doc
+
+
+def serialize_mongo_docs(docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Convert list of MongoDB documents to JSON-serializable list."""
+    return [serialize_mongo_doc(doc) for doc in docs]
+
+
+def _merge_enabled_strategies(saved: Optional[Dict[str, Any]]) -> Dict[str, bool]:
+    """Merge persisted flags with current defaults so new strategies always appear."""
+    merged = dict(_DEFAULT_ENABLED_STRATEGIES)
+    if isinstance(saved, dict):
+        for key, value in saved.items():
+            merged[key] = bool(value)
+    return merged
+
+
+@router.get("/status", response_model=LiveTradingStatusResponse)
+async def get_live_trading_status(
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """
+    Get current live trading status.
+    """
+    status = await engine.get_status()
+    return LiveTradingStatusResponse(**status)
+
+
+@router.post("/start")
+async def start_live_trading(
+    request: StartLiveTradingRequest,
+    background_tasks: BackgroundTasks,
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """
+    Start live trading with specified strategies.
+    Returns immediately and initializes in background.
+    """
+    # Check if already running — return 200 with info instead of 500
+    status = await engine.get_status()
+    if status.get("is_running"):
+        return {
+            "success": True,
+            "message": "Live trading is already running",
+            "strategies": status.get("active_strategies", []),
+            "symbols": status.get("active_symbols", []),
+            "already_running": True
+        }
+
+    # Start engine — since strategy creation is synchronous and fast
+    # (modules are pre-loaded at startup), we do it inline
+    try:
+        success = await engine.start(
+            strategies=request.strategies,
+            symbols=request.symbols,
+            risk_per_trade=request.risk_per_trade
+        )
+        
+        if success:
+            return {
+                "success": True,
+                "message": "Live trading started",
+                "strategies": request.strategies,
+                "symbols": request.symbols
+            }
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Failed to start live trading (check MT5 connection and strategy names)"
+            )
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error starting live trading: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/stop")
+async def stop_live_trading(
+    request: StopLiveTradingRequest,
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """
+    Stop live trading.
+    """
+    try:
+        await engine.stop(close_positions=request.close_positions)
+        
+        return {
+            "success": True,
+            "message": "Live trading stopped",
+            "positions_closed": request.close_positions
+        }
+        
+    except Exception as e:
+        logger.error(f"Error stopping live trading: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/performance")
+async def get_live_performance(
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """
+    Get live trading performance statistics.
+    """
+    if db is None:
+        return {
+            "success": False,
+            "error": "Database not available"
+        }
+    
+    try:
+        # Get recent trades
+        from database.repositories import TradeRepository
+        trade_repo = TradeRepository(db)
+        
+        stats = await trade_repo.get_trade_statistics(days=7)
+        
+        return {
+            "success": True,
+            "statistics": stats
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/positions")
+async def get_live_positions(
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """
+    Get current open positions.
+    """
+    try:
+        positions = await engine.get_active_positions()
+        return {
+            "success": True,
+            "positions": positions
+        }
+    except Exception as e:
+        logger.error(f"Error getting positions: {e}")
+        return {
+            "success": False,
+            "positions": [],
+            "error": str(e)
+        }
+
+
+@router.get("/monitoring/metrics")
+async def get_monitoring_metrics(
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """
+    Get live trading monitoring metrics.
+    Returns format expected by frontend LiveTrading.jsx monitoringMetrics.
+    """
+    try:
+        import time
+        start_time = time.time()
+
+        status = await engine.get_status()
+        positions = await engine.get_active_positions()
+
+        total_profit = sum(p.get("profit", 0) for p in positions)
+        total_volume = sum(p.get("volume", 0) for p in positions)
+        at_risk = len([p for p in positions if p.get("profit", 0) < 0])
+        winning = len([p for p in positions if p.get("profit", 0) > 0])
+        losing = len([p for p in positions if p.get("profit", 0) < 0])
+        total_closed = winning + losing
+        win_rate = (winning / total_closed * 100) if total_closed > 0 else 0.0
+
+        latency = (time.time() - start_time) * 1000  # ms
+
+        return {
+            "success": True,
+            "metrics": {
+                "positions": {
+                    "total": len(positions),
+                    "total_volume": round(total_volume, 2),
+                    "total_profit": round(total_profit, 2),
+                    "at_risk": at_risk
+                },
+                "statistics": {
+                    "win_rate": round(win_rate, 1),
+                    "winning": winning,
+                    "losing": losing
+                },
+                "performance": {
+                    "update_latency_ms": round(latency, 2)
+                },
+                "account_balance": status.get("account_balance", 0.0),
+                "is_running": status.get("is_running", False)
+            }
+        }
+    except Exception as e:
+        logger.error(f"Error getting metrics: {e}")
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+
+@router.get("/monitoring/alerts/stoploss")
+async def get_stoploss_alerts(
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """
+    Get stop loss alerts.
+    """
+    if db is None:
+        return {"success": False, "alerts": []}
+    
+    try:
+        # Get trades with stop loss hits
+        collection = db.executed_trades
+        alerts = await collection.find({
+            "exit_reason": "stop_loss"
+        }).sort("timestamp", -1).limit(10).to_list(length=10)
+        
+        return {
+            "success": True,
+            "alerts": serialize_mongo_docs(alerts)
+        }
+    except Exception as e:
+        logger.error(f"Error getting stoploss alerts: {e}")
+        return {"success": False, "alerts": []}
+
+
+@router.get("/monitoring/alerts/takeprofit")
+async def get_takeprofit_alerts(
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """
+    Get take profit alerts.
+    """
+    if db is None:
+        return {"success": False, "alerts": []}
+    
+    try:
+        # Get trades with take profit hits
+        collection = db.executed_trades
+        alerts = await collection.find({
+            "exit_reason": "take_profit"
+        }).sort("timestamp", -1).limit(10).to_list(length=10)
+        
+        return {
+            "success": True,
+            "alerts": serialize_mongo_docs(alerts)
+        }
+    except Exception as e:
+        logger.error(f"Error getting takeprofit alerts: {e}")
+        return {"success": False, "alerts": []}
+
+
+@router.get("/signal-logs")
+async def get_signal_logs(
+    hours: int = 24,
+    limit: int = 100,
+    symbol: Optional[str] = None,
+    strategy_name: Optional[str] = None,
+    signal: Optional[str] = None,
+    executed: Optional[bool] = None,
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """
+    Get recent signal logs with optional filters.
+    hours=0 means all time (no time filter).
+    """
+    if db is None:
+        return {"success": False, "logs": []}
+
+    try:
+        from datetime import datetime, timezone, timedelta
+
+        query: Dict[str, Any] = {}
+
+        # Time filter — skipped when hours=0 (all time)
+        if hours > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+            query["timestamp"] = {"$gte": cutoff.isoformat()}
+
+        if symbol:
+            query["symbol"] = symbol
+        if strategy_name:
+            query["strategy_name"] = strategy_name
+        if signal:
+            query["signal"] = signal
+        if executed is not None:
+            query["signal_executed"] = executed
+
+        collection = db.signal_logs
+        logs = await collection.find(query).sort("timestamp", -1).limit(limit).to_list(length=limit)
+
+        # Serialize ObjectIds and compute almost_executed for each log
+        for log in logs:
+            if "_id" in log:
+                log["_id"] = str(log["_id"])
+
+            if not log.get("signal_executed", False):
+                sig = log.get("signal", "HOLD")
+                has_sl = (log.get("stop_loss_price") is not None or
+                          log.get("stop_loss") is not None)
+                has_tp = (log.get("take_profit_price") is not None or
+                          log.get("take_profit") is not None)
+                # "Almost executed": real signal (BUY/SELL) with SL+TP calculated
+                # but rejected at final execution stage
+                log["almost_executed"] = (
+                    sig in ("BUY", "SELL") and has_sl and has_tp
+                )
+            else:
+                log["almost_executed"] = False
+
+        return {
+            "success": True,
+            "logs": logs,
+            "count": len(logs)
+        }
+    except Exception as e:
+        logger.error(f"Error getting signal logs: {e}")
+        return {"success": False, "logs": []}
+
+
+@router.get("/signal-logs/stats")
+async def get_signal_log_stats(
+    hours: int = 24,
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """
+    Get signal log statistics.
+    Returns format expected by frontend LiveTrading.jsx.
+    """
+    # Default empty response matching frontend expectations
+    empty_response = {
+        "total_signals": 0,
+        "time_range_hours": hours,
+        "by_execution": {
+            "executed": 0,
+            "not_executed": 0,
+            "execution_rate": 0.0
+        },
+        "by_signal_type": {
+            "BUY": 0,
+            "SELL": 0,
+            "HOLD": 0
+        },
+        "by_strategy": [],
+        "non_execution_reasons": []
+    }
+
+    if db is None:
+        return empty_response
+
+    try:
+        from datetime import datetime, timezone, timedelta
+        from collections import Counter
+
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+
+        collection = db.signal_logs
+        logs = await collection.find({
+            "timestamp": {"$gte": cutoff.isoformat()}
+        }).to_list(length=None)
+
+        total_signals = len(logs)
+        if total_signals == 0:
+            return empty_response
+
+        # Count by signal type (check both 'signal' and 'signal_type' fields)
+        buy_count = 0
+        sell_count = 0
+        hold_count = 0
+        executed_count = 0
+        not_executed_count = 0
+        strategy_counter = Counter()
+        reason_counter = Counter()
+
+        for log in logs:
+            sig = log.get("signal") or log.get("signal_type") or "HOLD"
+            if sig == "BUY":
+                buy_count += 1
+            elif sig == "SELL":
+                sell_count += 1
+            else:
+                hold_count += 1
+
+            if log.get("signal_executed"):
+                executed_count += 1
+            else:
+                not_executed_count += 1
+                reason = log.get("rejection_reason") or log.get("reason") or "Unknown"
+                if reason and reason != "Unknown" and sig != "HOLD":
+                    reason_counter[reason] += 1
+
+            strat = log.get("strategy_name") or log.get("strategy") or "Unknown"
+            strategy_counter[strat] += 1
+
+        execution_rate = (executed_count / total_signals * 100) if total_signals > 0 else 0.0
+
+        return {
+            "total_signals": total_signals,
+            "time_range_hours": hours,
+            "by_execution": {
+                "executed": executed_count,
+                "not_executed": not_executed_count,
+                "execution_rate": round(execution_rate, 2)
+            },
+            "by_signal_type": {
+                "BUY": buy_count,
+                "SELL": sell_count,
+                "HOLD": hold_count
+            },
+            "by_strategy": [
+                {"strategy": strat, "count": count}
+                for strat, count in strategy_counter.most_common()
+            ],
+            "non_execution_reasons": [
+                {"reason": reason, "count": count}
+                for reason, count in reason_counter.most_common()
+            ]
+        }
+    except Exception as e:
+        logger.error(f"Error getting signal stats: {e}")
+        return empty_response
+
+
+# ================================================================
+# Endpoints for user preferences (strategies, pairs)
+# ================================================================
+
+@router.get("/strategies")
+async def get_enabled_strategies(
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """Get user-enabled strategies."""
+    global _user_enabled_strategies
+
+    # Try to load from DB first
+    if db is not None:
+        try:
+            doc = await db.user_settings.find_one({"key": "enabled_strategies"})
+            if doc and "value" in doc:
+                _user_enabled_strategies = _merge_enabled_strategies(doc["value"])
+        except Exception:
+            pass
+
+    return {"enabled_strategies": _user_enabled_strategies}
+
+
+@router.post("/strategies")
+async def save_enabled_strategies(
+    body: Dict[str, Any],
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """Save user-enabled strategies."""
+    global _user_enabled_strategies
+
+    strategies = _merge_enabled_strategies(body.get("enabled_strategies", {}))
+    _user_enabled_strategies = strategies
+
+    # Persist to DB
+    if db is not None:
+        try:
+            await db.user_settings.update_one(
+                {"key": "enabled_strategies"},
+                {"$set": {"key": "enabled_strategies", "value": strategies}},
+                upsert=True
+            )
+        except Exception as e:
+            logger.error(f"Error saving strategies to DB: {e}")
+
+    return {"success": True, "enabled_strategies": strategies}
+
+
+@router.get("/pairs")
+async def get_enabled_pairs(
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """Get user-enabled trading pairs."""
+    global _user_enabled_pairs
+
+    # Try to load from DB first
+    if db is not None:
+        try:
+            doc = await db.user_settings.find_one({"key": "enabled_pairs"})
+            if doc and "value" in doc:
+                _user_enabled_pairs = doc["value"]
+        except Exception:
+            pass
+
+    return {"enabled_pairs": _user_enabled_pairs}
+
+
+@router.post("/pairs")
+async def save_enabled_pairs(
+    body: Dict[str, Any],
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
+):
+    """Save user-enabled trading pairs."""
+    global _user_enabled_pairs
+
+    pairs = body.get("enabled_pairs", [])
+    _user_enabled_pairs = pairs
+
+    # Persist to DB
+    if db is not None:
+        try:
+            await db.user_settings.update_one(
+                {"key": "enabled_pairs"},
+                {"$set": {"key": "enabled_pairs", "value": pairs}},
+                upsert=True
+            )
+        except Exception as e:
+            logger.error(f"Error saving pairs to DB: {e}")
+
+    return {"success": True, "enabled_pairs": pairs}
+
+
+# ================================================================
+# Test trade endpoint
+# ================================================================
+
+@router.post("/test-trade")
+async def execute_test_trade(
+    body: Dict[str, Any],
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """
+    Execute a test trade (small lot) to verify MT5 connectivity.
+    Used by Settings.jsx.
+    """
+    symbol = body.get("symbol", "EURUSD")
+    order_type = body.get("order_type", "BUY")
+    volume = body.get("volume", 0.01)
+    sl_percent = body.get("sl_percent", 2.0)
+    tp_percent = body.get("tp_percent", 3.0)
+
+    try:
+        mt5 = engine.mt5_conn
+        if not mt5.is_connected:
+            return {"success": False, "error": "MT5 not connected"}
+
+        # Get current price
+        if mt5.is_bridge_mode:
+            tick = await mt5.mt5.symbol_info_tick(symbol)
+        else:
+            tick = mt5.mt5.symbol_info_tick(symbol)
+
+        if tick is None:
+            return {"success": False, "error": f"Cannot get price for {symbol}"}
+
+        price = getattr(tick, "ask", None) or tick.get("ask", 0) if isinstance(tick, dict) else tick.ask
+        bid = getattr(tick, "bid", None) or tick.get("bid", 0) if isinstance(tick, dict) else tick.bid
+
+        entry_price = price if order_type == "BUY" else bid
+        pip_value = 0.01 if "JPY" in symbol or "XAU" in symbol else 0.0001
+
+        sl_distance = entry_price * (sl_percent / 100)
+        tp_distance = entry_price * (tp_percent / 100)
+
+        if order_type == "BUY":
+            sl_price = round(entry_price - sl_distance, 5)
+            tp_price = round(entry_price + tp_distance, 5)
+        else:
+            sl_price = round(entry_price + sl_distance, 5)
+            tp_price = round(entry_price - tp_distance, 5)
+
+        # Execute via order executor
+        from utils.constants import OrderType as OT
+        action = OT.BUY if order_type == "BUY" else OT.SELL
+
+        result = await engine.order_executor.execute_order(
+            symbol=symbol,
+            action=action,
+            volume=volume,
+            price=entry_price,
+            sl=sl_price,
+            tp=tp_price,
+            comment="TEST_TRADE"
+        )
+
+        if result.get("success"):
+            return {
+                "success": True,
+                "message": f"Test {order_type} {volume} lot {symbol} executed",
+                "ticket": result.get("ticket", 0),
+                "deal": result.get("deal", result.get("ticket", 0)),
+                "entry_price": entry_price,
+                "sl_price": sl_price,
+                "tp_price": tp_price,
+            }
+        else:
+            return {"success": False, "error": result.get("error", "Order execution failed")}
+
+    except Exception as e:
+        logger.error(f"Test trade error: {e}")
+        return {"success": False, "error": str(e)}
+
+
+@router.get("/test-trade/status")
+async def get_test_trade_status(
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """Return trading mode (MOCK / REAL / REAL_BRIDGE)."""
+    mt5 = engine.mt5_conn
+    if not mt5.is_connected:
+        mode = "UNKNOWN"
+    elif mt5.is_bridge_mode:
+        mode = "REAL_BRIDGE"
+    elif hasattr(mt5, "_mt5_module") and "mock" in str(type(mt5._mt5_module)).lower():
+        mode = "MOCK"
+    else:
+        mode = "REAL"
+
+    return {"mode": mode, "loading": False}
+
+
+# ================================================================
+# Candles endpoint for TradingChart
+# ================================================================
+
+@router.get("/candles/{symbol}")
+async def get_candles(
+    symbol: str,
+    timeframe: str = "M15",
+    bars: int = 1000,
+    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+):
+    """
+    Return OHLC candles + indicator zones for TradingChart.jsx.
+    """
+    try:
+        mt5 = engine.mt5_conn
+
+        # Map timeframe string to MT5 int
+        tf_map = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 16385, "H4": 16388, "D1": 16408}
+        tf_int = tf_map.get(timeframe, 15)
+
+        if mt5.is_bridge_mode:
+            rates = await mt5.mt5.copy_rates_from_pos(symbol, tf_int, 0, bars)
+        else:
+            rates = mt5.mt5.copy_rates_from_pos(symbol, tf_int, 0, bars)
+
+        if rates is None or len(rates) == 0:
+            return {"success": False, "candles": [], "error": f"No data for {symbol} {timeframe}"}
+
+        import pandas as pd
+        from datetime import datetime as dt
+
+        candles = []
+        closes = []
+        for r in rates:
+            # Handle both dict and numpy structured array
+            if isinstance(r, dict):
+                t, o, h, lo, c = r["time"], r["open"], r["high"], r["low"], r["close"]
+                tv = r.get("tick_volume", 0) or 0
+            else:
+                # numpy structured array or tuple
+                try:
+                    t = int(r["time"]) if hasattr(r, "__getitem__") else int(r[0])
+                    o = float(r["open"]) if hasattr(r, "__getitem__") else float(r[1])
+                    h = float(r["high"]) if hasattr(r, "__getitem__") else float(r[2])
+                    lo = float(r["low"]) if hasattr(r, "__getitem__") else float(r[3])
+                    c = float(r["close"]) if hasattr(r, "__getitem__") else float(r[4])
+                    # tick_volume is index 5 in MT5 rates array
+                    try:
+                        tv = int(r["tick_volume"]) if hasattr(r, "__getitem__") else int(r[5])
+                    except (KeyError, IndexError):
+                        tv = 0
+                except (KeyError, IndexError):
+                    t, o, h, lo, c = int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4])
+                    tv = 0
+            # Ensure all values are JSON-serializable native Python types
+            t = int(t)
+            o = float(o)
+            h = float(h)
+            lo = float(lo)
+            c = float(c)
+            tv = int(tv)
+            closes.append(c)
+            candles.append({"time": t, "open": o, "high": h, "low": lo, "close": c, "tick_volume": tv})
+
+        # Simple MAs
+        closes_s = pd.Series(closes)
+        ma_fast = closes_s.rolling(9).mean()
+        ma_slow = closes_s.rolling(21).mean()
+        for i, candle in enumerate(candles):
+            candle["ma_fast"] = round(ma_fast.iloc[i], 5) if pd.notna(ma_fast.iloc[i]) else None
+            candle["ma_slow"] = round(ma_slow.iloc[i], 5) if pd.notna(ma_slow.iloc[i]) else None
+
+        # ATR (Average True Range) — volatility indicator
+        try:
+            from indicators.atr import calculate_atr
+            atr_values = calculate_atr(candles, period=14)
+        except Exception as e:
+            logger.warning(f"ATR calculation failed: {e}")
+            atr_values = [None] * len(candles)
+
+        # Premium / Discount Zones (Fibonacci)
+        try:
+            from indicators.premium_discount import calculate_premium_discount
+            premium_discount = calculate_premium_discount(candles, lookback=50)
+        except Exception as e:
+            logger.warning(f"Premium/Discount calculation failed: {e}")
+            premium_discount = None
+
+        # ===================================
+        #  SMC/ICT INDICATOR CALCULATIONS
+        # ===================================
+        
+        # Helper function to detect Fair Value Gaps (FVG)
+        def detect_fvg(rates_data):
+            """
+            Detect Fair Value Gaps (FVG) according to ICT methodology.
+            
+            FVG Bullish: 3-candle pattern where candle 1's HIGH < candle 3's LOW
+            - Creates an imbalance/gap that price may return to fill
+            - The gap is between candle_1 high and candle_3 low
+            
+            FVG Bearish: 3-candle pattern where candle 1's LOW > candle 3's HIGH
+            - Creates downward imbalance
+            - The gap is between candle_3 high and candle_1 low
+            """
+            fvg_bullish = []
+            fvg_bearish = []
+            
+            # Get the last candle time for extending zones to present
+            last_time = int(rates_data[-1]["time"]) if len(rates_data) > 0 else 0
+            
+            # Need at least 3 candles for FVG detection
+            if len(rates_data) < 3:
+                return fvg_bullish, fvg_bearish
+            
+            # Calculate minimum gap size (e.g., 0.05% of price to filter noise)
+            avg_price = sum(c["close"] for c in rates_data[-50:]) / min(50, len(rates_data))
+            min_gap_size = avg_price * 0.0002  # 0.02% minimum gap (~2 pips for EURUSD)
+            
+            for i in range(2, len(rates_data)):
+                candle_1 = rates_data[i-2]  # First candle
+                candle_2 = rates_data[i-1]  # Middle candle
+                candle_3 = rates_data[i]    # Third candle
+                
+                # BULLISH FVG: Gap between candle_1 HIGH and candle_3 LOW
+                # This means price gapped UP, leaving an inefficiency below
+                if candle_1["high"] < candle_3["low"]:
+                    gap_size = candle_3["low"] - candle_1["high"]
+                    
+                    # Filter out tiny gaps (noise)
+                    if gap_size >= min_gap_size:
+                        gap_upper = float(candle_3["low"])
+                        gap_lower = float(candle_1["high"])
+                        
+                        # Check if gap has been filled by subsequent price action
+                        filled = False
+                        fill_time = last_time
+                        for j in range(i+1, len(rates_data)):
+                            # Gap is filled if price trades back into the gap zone
+                            if rates_data[j]["low"] <= gap_lower:
+                                filled = True
+                                fill_time = int(rates_data[j]["time"])
+                                break
+                        
+                        fvg_bullish.append({
+                            "start_time": int(candle_1["time"]),
+                            "end_time": fill_time,
+                            "upper": gap_upper,
+                            "lower": gap_lower,
+                            "index": i,
+                            "filled": filled,
+                            "size": gap_size
+                        })
+                
+                # BEARISH FVG: Gap between candle_3 HIGH and candle_1 LOW  
+                # This means price gapped DOWN, leaving an inefficiency above
+                if candle_1["low"] > candle_3["high"]:
+                    gap_size = candle_1["low"] - candle_3["high"]
+                    
+                    # Filter out tiny gaps (noise)
+                    if gap_size >= min_gap_size:
+                        gap_upper = float(candle_1["low"])
+                        gap_lower = float(candle_3["high"])
+                        
+                        # Check if gap has been filled
+                        filled = False
+                        fill_time = last_time
+                        for j in range(i+1, len(rates_data)):
+                            # Gap is filled if price trades back into the gap zone
+                            if rates_data[j]["high"] >= gap_upper:
+                                filled = True
+                                fill_time = int(rates_data[j]["time"])
+                                break
+                        
+                        fvg_bearish.append({
+                            "start_time": int(candle_1["time"]),
+                            "end_time": fill_time,
+                            "upper": gap_upper,
+                            "lower": gap_lower,
+                            "index": i,
+                            "filled": filled,
+                            "size": gap_size
+                        })
+            
+            # Only keep UNFILLED FVGs (filled = price already returned to fill the gap)
+            fvg_bullish_unfilled = [f for f in fvg_bullish if not f["filled"]]
+            fvg_bearish_unfilled = [f for f in fvg_bearish if not f["filled"]]
+            
+            fvg_bullish_sorted = sorted(fvg_bullish_unfilled, key=lambda x: x["index"], reverse=True)
+            fvg_bearish_sorted = sorted(fvg_bearish_unfilled, key=lambda x: x["index"], reverse=True)
+            
+            return fvg_bullish_sorted[:10], fvg_bearish_sorted[:10]
+        
+        # ============================================================
+        #  LuxAlgo-style Order Block Detector (replaces old inline OB)
+        # ============================================================
+        from order_block_detector import OrderBlockDetector
+        ob_detector = OrderBlockDetector(
+            swing_lookback=5,
+            volume_pivot_length=10,
+            use_candle_body=False,        # Full Candle Range (like LuxAlgo default)
+            mitigation_method="wick",     # OB mitigated when wick touches zone edge
+            max_bullish_obs=5,
+            max_bearish_obs=5,
+        )
+
+        def detect_order_blocks(rates_data):
+            """LuxAlgo-style OB detection with swing points + volume + mitigation."""
+            bullish_obs, bearish_obs = ob_detector.get_active_orderblocks(rates_data)
+            return ob_detector.to_chart_format(rates_data, bullish_obs, bearish_obs)
+        
+        # =======================================================================
+        # EQH / EQL / SWEEP DETECTION — Full SMC/ICT methodology rewrite
+        # =======================================================================
+        
+        def detect_eqh_eql_and_sweeps(rates_data, swing_lookback=3, eq_tolerance_pct=0.0015):
+            """
+            Detect Equal Highs, Equal Lows, and Liquidity Sweeps.
+            
+            Only returns VALID (still relevant) levels:
+            - EQH/EQL must be near the current price (within price_proximity_pct)
+            - EQH/EQL must be recent (formed within last recency_candles)
+            - Swept EQH/EQL are removed and become sweep events
+            - Only EQH/EQL sweeps are shown (not isolated swing sweeps = too noisy)
+            - Only recent sweeps are shown (within last recent_sweep_candles)
+            
+            Returns: (eqh_zones, eql_zones, sweep_events)
+            """
+            n = len(rates_data)
+            if n < swing_lookback * 2 + 1:
+                return [], [], []
+            
+            current_price = float(rates_data[-1]["close"])
+            
+            # Validity filters — adjust for the asset
+            price_proximity_pct = 0.015   # EQH/EQL must be within 1.5% of current price
+            recency_min_index = max(0, n - 350)  # Only consider swings from last 350 candles
+            recent_sweep_min_index = max(0, n - 150)  # Only show sweeps from last 150 candles
+            
+            # ──────────────────────────────────────────────
+            # STEP 1: Detect swing highs and swing lows (strict)
+            # ──────────────────────────────────────────────
+            swing_highs = []
+            swing_lows = []
+            
+            for i in range(swing_lookback, n - swing_lookback):
+                c = rates_data[i]
+                c_high = float(c["high"])
+                c_low = float(c["low"])
+                
+                is_swing_high = True
+                for offset in range(1, swing_lookback + 1):
+                    if float(rates_data[i - offset]["high"]) >= c_high:
+                        is_swing_high = False
+                        break
+                    if float(rates_data[i + offset]["high"]) >= c_high:
+                        is_swing_high = False
+                        break
+                
+                if is_swing_high:
+                    swing_highs.append({
+                        "price": c_high, "index": i, "time": int(c["time"])
+                    })
+                
+                is_swing_low = True
+                for offset in range(1, swing_lookback + 1):
+                    if float(rates_data[i - offset]["low"]) <= c_low:
+                        is_swing_low = False
+                        break
+                    if float(rates_data[i + offset]["low"]) <= c_low:
+                        is_swing_low = False
+                        break
+                
+                if is_swing_low:
+                    swing_lows.append({
+                        "price": c_low, "index": i, "time": int(c["time"])
+                    })
+            
+            # ──────────────────────────────────────────────
+            # STEP 2: Group swing highs/lows into Equal levels
+            # Only group swings from the recent portion of data
+            # ──────────────────────────────────────────────
+            
+            def group_equal_levels(swing_points, tolerance_pct):
+                if len(swing_points) < 2:
+                    return []
+                
+                used = set()
+                groups = []
+                
+                for i in range(len(swing_points)):
+                    if i in used:
+                        continue
+                    
+                    cluster = [swing_points[i]]
+                    used.add(i)
+                    ref_price = swing_points[i]["price"]
+                    
+                    for j in range(i + 1, len(swing_points)):
+                        if j in used:
+                            continue
+                        price_diff_pct = abs(swing_points[j]["price"] - ref_price) / ref_price
+                        if price_diff_pct <= tolerance_pct:
+                            cluster.append(swing_points[j])
+                            used.add(j)
+                    
+                    if len(cluster) >= 2:
+                        groups.append(cluster)
+                
+                return groups
+            
+            # Only use recent swing points for EQH/EQL grouping
+            recent_highs = [sh for sh in swing_highs if sh["index"] >= recency_min_index]
+            recent_lows = [sl for sl in swing_lows if sl["index"] >= recency_min_index]
+            
+            eqh_groups = group_equal_levels(recent_highs, eq_tolerance_pct)
+            eql_groups = group_equal_levels(recent_lows, eq_tolerance_pct)
+            
+            # ──────────────────────────────────────────────
+            # STEP 3: For each group, check swept status + proximity to current price
+            # ──────────────────────────────────────────────
+            
+            eqh_zones = []
+            eql_zones = []
+            sweep_events = []
+            
+            # Process EQH groups
+            for group in eqh_groups:
+                avg_price = sum(p["price"] for p in group) / len(group)
+                max_price = max(p["price"] for p in group)
+                start_time = min(p["time"] for p in group)
+                end_time = max(p["time"] for p in group)
+                last_index = max(p["index"] for p in group)
+                touch_count = len(group)
+                level_price = max_price
+                
+                # FILTER: level must be near current price
+                if abs(level_price - current_price) / current_price > price_proximity_pct:
+                    continue
+                
+                # Check for sweep
+                swept = False
+                
+                for j in range(last_index + 1, n):
+                    c = rates_data[j]
+                    c_high = float(c["high"])
+                    c_close = float(c["close"])
+                    c_open = float(c["open"])
+                    body_top = max(c_close, c_open)
+                    
+                    if c_high > level_price:
+                        if body_top < level_price:
+                            # TYPE A: Wick sweep
+                            # Only record if sweep is recent enough to show
+                            if j >= recent_sweep_min_index:
+                                sweep_events.append({
+                                    "time": int(c["time"]),
+                                    "price": round(level_price, 6),
+                                    "sweep_extreme": round(c_high, 6),
+                                    "direction": "bearish",
+                                    "type": "A",
+                                    "source": "eqh",
+                                    "touches": touch_count,
+                                    "level_start_time": start_time,
+                                    "level_end_time": end_time,
+                                })
+                            swept = True
+                            break
+                        else:
+                            # TYPE B check: close broke above, look for reversal retest
+                            for k in range(j + 1, min(j + 6, n)):
+                                ck = rates_data[k]
+                                ck_low = float(ck["low"])
+                                ck_close = float(ck["close"])
+                                if ck_low <= level_price and ck_close < level_price:
+                                    if j >= recent_sweep_min_index:
+                                        sweep_events.append({
+                                            "time": int(c["time"]),
+                                            "price": round(level_price, 6),
+                                            "sweep_extreme": round(c_high, 6),
+                                            "direction": "bearish",
+                                            "type": "B",
+                                            "source": "eqh",
+                                            "touches": touch_count,
+                                            "level_start_time": start_time,
+                                            "level_end_time": end_time,
+                                        })
+                                    swept = True
+                                    break
+                            if swept:
+                                break
+                            # Real breakout (no retest) → level is dead, not a sweep
+                            swept = True
+                            break
+                
+                if not swept:
+                    eqh_zones.append({
+                        "start_time": int(start_time),
+                        "end_time": int(end_time),
+                        "price": round(float(avg_price), 6),
+                        "level": round(float(level_price), 6),
+                        "upper": round(float(level_price), 6),
+                        "lower": round(float(min(p["price"] for p in group)), 6),
+                        "count": touch_count,
+                        "touch_times": [int(p["time"]) for p in group],
+                    })
+            
+            # Process EQL groups
+            for group in eql_groups:
+                avg_price = sum(p["price"] for p in group) / len(group)
+                min_price = min(p["price"] for p in group)
+                start_time = min(p["time"] for p in group)
+                end_time = max(p["time"] for p in group)
+                last_index = max(p["index"] for p in group)
+                touch_count = len(group)
+                level_price = min_price
+                
+                # FILTER: level must be near current price
+                if abs(level_price - current_price) / current_price > price_proximity_pct:
+                    continue
+                
+                swept = False
+                
+                for j in range(last_index + 1, n):
+                    c = rates_data[j]
+                    c_low = float(c["low"])
+                    c_close = float(c["close"])
+                    c_open = float(c["open"])
+                    body_bottom = min(c_close, c_open)
+                    
+                    if c_low < level_price:
+                        if body_bottom > level_price:
+                            # TYPE A: Wick sweep
+                            if j >= recent_sweep_min_index:
+                                sweep_events.append({
+                                    "time": int(c["time"]),
+                                    "price": round(level_price, 6),
+                                    "sweep_extreme": round(c_low, 6),
+                                    "direction": "bullish",
+                                    "type": "A",
+                                    "source": "eql",
+                                    "touches": touch_count,
+                                    "level_start_time": start_time,
+                                    "level_end_time": end_time,
+                                })
+                            swept = True
+                            break
+                        else:
+                            for k in range(j + 1, min(j + 6, n)):
+                                ck = rates_data[k]
+                                ck_high = float(ck["high"])
+                                ck_close = float(ck["close"])
+                                if ck_high >= level_price and ck_close > level_price:
+                                    if j >= recent_sweep_min_index:
+                                        sweep_events.append({
+                                            "time": int(c["time"]),
+                                            "price": round(level_price, 6),
+                                            "sweep_extreme": round(c_low, 6),
+                                            "direction": "bullish",
+                                            "type": "B",
+                                            "source": "eql",
+                                            "touches": touch_count,
+                                            "level_start_time": start_time,
+                                            "level_end_time": end_time,
+                                        })
+                                    swept = True
+                                    break
+                            if swept:
+                                break
+                            swept = True
+                            break
+                
+                if not swept:
+                    eql_zones.append({
+                        "start_time": int(start_time),
+                        "end_time": int(end_time),
+                        "price": round(float(avg_price), 6),
+                        "level": round(float(level_price), 6),
+                        "upper": round(float(max(p["price"] for p in group)), 6),
+                        "lower": round(float(level_price), 6),
+                        "count": touch_count,
+                        "touch_times": [int(p["time"]) for p in group],
+                    })
+            
+            # ──────────────────────────────────────────────
+            # STEP 4: Filter and limit — only EQH/EQL sweeps (no isolated swing noise)
+            # ──────────────────────────────────────────────
+            
+            # Remove sweep duplicates too close in price
+            sweep_events.sort(key=lambda x: x["time"])
+            filtered_sweeps = []
+            for ev in sweep_events:
+                is_dup = False
+                for existing in filtered_sweeps:
+                    price_diff = abs(ev["price"] - existing["price"]) / max(existing["price"], 0.0001)
+                    if price_diff < 0.0008 and ev["direction"] == existing["direction"]:
+                        is_dup = True
+                        break
+                if not is_dup:
+                    filtered_sweeps.append(ev)
+            
+            # Only keep the most recent and relevant
+            filtered_sweeps = filtered_sweeps[-8:]
+            
+            # Limit EQH/EQL to the 3 most recent per type
+            eqh_zones = eqh_zones[-3:]
+            eql_zones = eql_zones[-3:]
+            
+            return eqh_zones, eql_zones, filtered_sweeps
+        
+        # Calculate all SMC/ICT zones
+        fvg_bullish_zones, fvg_bearish_zones = detect_fvg(candles)
+        ob_bullish_zones, ob_bearish_zones = detect_order_blocks(candles)
+        eqh_zones, eql_zones, sweep_events = detect_eqh_eql_and_sweeps(candles)
+        
+        # ===== BOS/CHoCH Detection as Events (like TradingView) =====
+        bos_events = []
+        choch_events = []
+        liquidity_bullish = None
+        liquidity_bearish = None
+        
+        if len(candles) > 20:
+            # Step 1: Find swing highs and swing lows (5-bar pivot for BOS/CHoCH)
+            swing_highs = []
+            swing_lows = []
+            
+            for i in range(2, len(candles) - 2):
+                c = candles[i]
+                if (float(c["high"]) >= float(candles[i-1]["high"]) and 
+                    float(c["high"]) >= float(candles[i-2]["high"]) and
+                    float(c["high"]) >= float(candles[i+1]["high"]) and 
+                    float(c["high"]) >= float(candles[i+2]["high"])):
+                    swing_highs.append({"price": float(c["high"]), "index": i, "time": int(c["time"])})
+                
+                if (float(c["low"]) <= float(candles[i-1]["low"]) and 
+                    float(c["low"]) <= float(candles[i-2]["low"]) and
+                    float(c["low"]) <= float(candles[i+1]["low"]) and 
+                    float(c["low"]) <= float(candles[i+2]["low"])):
+                    swing_lows.append({"price": float(c["low"]), "index": i, "time": int(c["time"])})
+            
+            # Step 2: Detect BOS/CHoCH events for swing HIGH breaks
+            for idx in range(len(swing_highs)):
+                sh = swing_highs[idx]
+                break_candle_idx = None
+                for j in range(sh["index"] + 1, len(candles)):
+                    if float(candles[j]["close"]) > sh["price"]:
+                        break_candle_idx = j
+                        break
+                
+                if break_candle_idx is None:
+                    continue
+                
+                if idx > 0:
+                    prev_sh = swing_highs[idx - 1]
+                    if sh["price"] > prev_sh["price"]:
+                        bos_events.append({
+                            "time": int(candles[break_candle_idx]["time"]),
+                            "price": float(sh["price"]),
+                            "start_time": int(sh["time"]),
+                            "direction": "bullish"
+                        })
+                    else:
+                        choch_events.append({
+                            "time": int(candles[break_candle_idx]["time"]),
+                            "price": float(sh["price"]),
+                            "start_time": int(sh["time"]),
+                            "direction": "bullish"
+                        })
+                else:
+                    bos_events.append({
+                        "time": int(candles[break_candle_idx]["time"]),
+                        "price": float(sh["price"]),
+                        "start_time": int(sh["time"]),
+                        "direction": "bullish"
+                    })
+            
+            # Step 3: Detect BOS/CHoCH events for swing LOW breaks
+            for idx in range(len(swing_lows)):
+                sl = swing_lows[idx]
+                break_candle_idx = None
+                for j in range(sl["index"] + 1, len(candles)):
+                    if float(candles[j]["close"]) < sl["price"]:
+                        break_candle_idx = j
+                        break
+                
+                if break_candle_idx is None:
+                    continue
+                
+                if idx > 0:
+                    prev_sl = swing_lows[idx - 1]
+                    if sl["price"] < prev_sl["price"]:
+                        bos_events.append({
+                            "time": int(candles[break_candle_idx]["time"]),
+                            "price": float(sl["price"]),
+                            "start_time": int(sl["time"]),
+                            "direction": "bearish"
+                        })
+                    else:
+                        choch_events.append({
+                            "time": int(candles[break_candle_idx]["time"]),
+                            "price": float(sl["price"]),
+                            "start_time": int(sl["time"]),
+                            "direction": "bearish"
+                        })
+                else:
+                    bos_events.append({
+                        "time": int(candles[break_candle_idx]["time"]),
+                        "price": float(sl["price"]),
+                        "start_time": int(sl["time"]),
+                        "direction": "bearish"
+                    })
+            
+            # Liquidity levels: highest unswept swing high / lowest unswept swing low
+            if swing_highs:
+                unswept_highs = []
+                for sh in swing_highs:
+                    swept = False
+                    for j in range(sh["index"] + 1, len(candles)):
+                        if float(candles[j]["high"]) > sh["price"]:
+                            swept = True
+                            break
+                    if not swept:
+                        unswept_highs.append(sh["price"])
+                if unswept_highs:
+                    liquidity_bearish = float(max(unswept_highs))
+            
+            if swing_lows:
+                unswept_lows = []
+                for sl in swing_lows:
+                    swept = False
+                    for j in range(sl["index"] + 1, len(candles)):
+                        if float(candles[j]["low"]) < sl["price"]:
+                            swept = True
+                            break
+                    if not swept:
+                        unswept_lows.append(sl["price"])
+                if unswept_lows:
+                    liquidity_bullish = float(min(unswept_lows))
+        
+        # Filter out BOS/CHoCH events that are too close in price
+        # (e.g., 2 BOS at 5 pips apart = noise, keep only significant breaks)
+        def filter_close_events(events, min_price_pct=0.001):
+            """Remove events too close in price (within ~0.1% ≈ 10-12 pips for EURUSD)"""
+            if len(events) < 2:
+                return events
+            sorted_events = sorted(events, key=lambda x: x["time"])
+            filtered = [sorted_events[0]]
+            for event in sorted_events[1:]:
+                too_close = False
+                for existing in filtered:
+                    price_diff = abs(event["price"] - existing["price"]) / max(existing["price"], 0.0001)
+                    if price_diff < min_price_pct:
+                        # Keep the one with longer line (more significant)
+                        too_close = True
+                        break
+                if not too_close:
+                    filtered.append(event)
+            return filtered
+        
+        bos_events = filter_close_events(bos_events)[-8:]
+        choch_events = filter_close_events(choch_events)[-4:]
+        
+        # Return all data including SMC/ICT zones
+        return {
+            "success": True,
+            "candles": candles,
+            "atr_values": atr_values,
+            "premium_discount": premium_discount,
+            "fvg_bullish_zones": fvg_bullish_zones,
+            "fvg_bearish_zones": fvg_bearish_zones,
+            "ob_bullish_zones": ob_bullish_zones,
+            "ob_bearish_zones": ob_bearish_zones,
+            "eqh_zones": eqh_zones,
+            "eql_zones": eql_zones,
+            "indicators_snapshot": {
+                "bos_events": bos_events,
+                "choch_events": choch_events,
+                "liquidity_bullish": liquidity_bullish,
+                "liquidity_bearish": liquidity_bearish,
+                "sweep_events": sweep_events,
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"Error getting candles for {symbol}: {e}")
+        return {"success": False, "candles": [], "error": str(e)}
+
+
+# ================================================================
+# Telegram sharing
+# ================================================================
+
+@router.post("/signal-logs/send-telegram")
+async def send_signal_to_telegram(body: Dict[str, Any]):
+    """
+    Send a signal log + chart screenshot to the configured Telegram channel.
+    Uses sendPhoto if chart image is provided, otherwise sendMessage.
+    """
+    import os
+    import base64
+    import io
+    import aiohttp
+
+    # Try environment variables first, fall back to hardcoded credentials
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "") or "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw"
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "") or "-1002724439915"
+
+    if not bot_token or not chat_id:
+        return {"success": False, "error": "Telegram not configured (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)"}
+
+    try:
+        symbol = body.get("symbol", "?")
+        signal = body.get("signal", "?")
+        strategy = body.get("strategy_name", "?")
+        price = body.get("current_price", 0)
+        sl = body.get("stop_loss_price")
+        tp = body.get("take_profit_price")
+        rr = body.get("rr_ratio")
+        timeframe = body.get("timeframe", "?")
+        chart_image_b64 = body.get("chart_image_base64")
+
+        # Build formatted signal text
+        signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
+        
+        text_lines = [
+            f"{signal_emoji} <b>{signal} {symbol}</b>",
+            f"",
+            f"📊 <b>Strategy:</b> {strategy}",
+            f"⏱ <b>Timeframe:</b> {timeframe}",
+            f"💰 <b>Price:</b> {price}",
+        ]
+        
+        if sl:
+            text_lines.append(f"🛑 <b>Stop Loss:</b> {sl}")
+        if tp:
+            text_lines.append(f"🎯 <b>Take Profit:</b> {tp}")
+        if rr:
+            text_lines.append(f"⚖️ <b>Risk/Reward:</b> 1:{rr:.1f}")
+        
+        text_lines.append(f"")
+        text_lines.append(f"🕐 {body.get('timestamp', '')}")
+        
+        text = "\n".join(text_lines)
+
+        async with aiohttp.ClientSession() as session:
+            # If we have a chart screenshot, send it as a photo with caption
+            if chart_image_b64:
+                try:
+                    image_bytes = base64.b64decode(chart_image_b64)
+                    
+                    # Use sendPhoto with multipart form data
+                    url = f"https://api.telegram.org/bot{bot_token}/sendPhoto"
+                    
+                    form_data = aiohttp.FormData()
+                    form_data.add_field('chat_id', str(chat_id))
+                    form_data.add_field('caption', text)
+                    form_data.add_field('parse_mode', 'HTML')
+                    form_data.add_field(
+                        'photo',
+                        io.BytesIO(image_bytes),
+                        filename=f'{symbol}_{signal}_{timeframe}.png',
+                        content_type='image/png'
+                    )
+                    
+                    resp = await session.post(url, data=form_data)
+                    result = await resp.json()
+                    
+                    if result.get("ok"):
+                        logger.info(f"✅ Chart + signal sent to Telegram for {symbol}")
+                        return {"success": True, "message": f"📸 Chart + signal sent to Telegram!"}
+                    else:
+                        logger.warning(f"⚠️ Telegram sendPhoto failed: {result}")
+                        # Fall back to text-only
+                except Exception as photo_err:
+                    logger.warning(f"⚠️ Failed to send photo, falling back to text: {photo_err}")
+            
+            # Fallback: send text-only message
+            url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+            resp = await session.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
+            result = await resp.json()
+            
+            if result.get("ok"):
+                return {"success": True, "message": "📱 Signal sent to Telegram (text only)"}
+            else:
+                logger.error(f"Telegram error: {result}")
+                return {"success": False, "error": f"Telegram API error: {result.get('description', 'Unknown')}"}
+
+    except Exception as e:
+        logger.error(f"Telegram send error: {e}")
+        return {"success": False, "error": str(e)}

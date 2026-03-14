@@ -1,0 +1,110 @@
+{
+  "strategy_name": "FTMO SMC/ICT LIQUIDITY",
+  "version": "2.0",
+  "date_saved": "2025-12-26",
+  "backtest_results": {
+    "period": "6 mois (Juin-Décembre 2025)",
+    "total_profit": 460656,
+    "return_pct": 461,
+    "total_trades": 4279,
+    "win_rate": 30
+  },
+  "validation_results": {
+    "period": "Avril-Mai 2025",
+    "total_profit": 224029,
+    "return_pct": 224,
+    "total_trades": 1500,
+    "win_rate": 31
+  },
+  "sl_type": "LIQUIDITY",
+  "sl_description": "SL placé sous/sur zones de liquidité (cluster des 3 lows/highs les plus extrêmes) avec buffer ATR×0.3",
+  "entry_type": "LIMIT_PULLBACK",
+  "symbols": {
+    "XAUUSD": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 2.5,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 107080
+    },
+    "GBPUSD": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 2.5,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 102785
+    },
+    "EURUSD": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 2.5,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 90249
+    },
+    "US500": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 2.5,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 60919
+    },
+    "US100": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 4.0,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 56658
+    },
+    "USDJPY": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 3.0,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 17665
+    },
+    "GBPJPY": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 2.5,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 14225
+    },
+    "EURJPY": {
+      "enabled": true,
+      "sl_type": "LIQUIDITY",
+      "sl_buffer": 0.3,
+      "rr_ratio": 3.0,
+      "buy": true,
+      "sell": true,
+      "expected_profit": 11076
+    }
+  },
+  "ftmo_settings": {
+    "initial_capital": 10000,
+    "risk_per_trade": 1.0,
+    "max_dd_per_trade": 0.5,
+    "max_simultaneous_trades": 3,
+    "daily_loss_limit": -4.0,
+    "total_loss_limit": -8.0,
+    "cooldown_minutes": 240
+  },
+  "files": {
+    "strategy": "FTMO_SMC_ICT_BEST.py",
+    "live_trading": "backend/live_ftmo_smc_ict.py",
+    "backtest_comparison": "backtest data/compare_sl_types.py"
+  }
+}

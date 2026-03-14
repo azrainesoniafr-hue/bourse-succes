@@ -1,0 +1,238 @@
+"""
+MT5 Bridge API client wrapper.
+Provides MT5-like interface for bridge HTTP API.
+"""
+import aiohttp
+from typing import Optional, Dict, Any, List
+from config.logging_config import get_logger
+
+logger = get_logger("mt5_bridge")
+
+
+class MT5BridgeClient:
+    """
+    Wraps MT5 Bridge HTTP API with MT5-compatible interface.
+    """
+    
+    def __init__(self, base_url: str = "http://localhost:5000", timeout: int = 15):
+        self.base_url = base_url.rstrip('/')
+        self.timeout = aiohttp.ClientTimeout(total=timeout)
+        self._session: Optional[aiohttp.ClientSession] = None
+        self._connected: bool = False
+    
+    async def _get_session(self) -> aiohttp.ClientSession:
+        """Get or create aiohttp session."""
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(timeout=self.timeout)
+        return self._session
+    
+    async def _post(self, endpoint: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Make POST request to bridge API."""
+        try:
+            session = await self._get_session()
+            url = f"{self.base_url}/{endpoint.lstrip('/')}"
+            
+            async with session.post(url, json=data) as response:
+                if response.status != 200:
+                    detail = f"HTTP {response.status}"
+                    try:
+                        err_body = await response.json()
+                        detail = err_body.get("detail", detail)
+                    except Exception:
+                        pass
+                    sym = data.get("symbol", "?")
+                    logger.error(f"Bridge API error: {detail} (endpoint={endpoint}, symbol={sym})")
+                    return {"success": False, "error": detail}
+                
+                return await response.json()
+                
+        except aiohttp.ClientError as e:
+            sym = data.get("symbol", "?")
+            logger.error(f"Bridge connection error ({sym}): {e}")
+            return {"success": False, "error": str(e)}
+        except Exception as e:
+            sym = data.get("symbol", "?")
+            logger.error(f"Unexpected bridge error ({sym}): {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def connect(self, login: str, password: str, server: str) -> bool:
+        """
+        Connect and login to MT5 via bridge.
+        
+        Args:
+            login: MT5 account login
+            password: MT5 account password
+            server: MT5 server
+            
+        Returns:
+            True if connected successfully
+        """
+        logger.info(f"[BRIDGE] Attempting to connect to bridge: {self.base_url}/mt5/connect")
+        logger.info(f"[BRIDGE] Account: {login}, Server: {server}")
+        
+        result = await self._post('/mt5/connect', {
+            "account": int(login),
+            "password": password,
+            "server": server
+        })
+        
+        logger.info(f"[BRIDGE] Bridge response: {result}")
+        
+        self._connected = result.get("success", False)
+        
+        if self._connected:
+            logger.info(f"✅ Bridge connected: {login}@{server}")
+        else:
+            error_msg = result.get('error', 'Unknown error')
+            logger.error(f"❌ Bridge connection failed: {error_msg}")
+        
+        return self._connected
+    
+    async def disconnect(self) -> None:
+        """Close bridge connection."""
+        if self._session and not self._session.closed:
+            await self._session.close()
+        self._connected = False
+    
+    # MT5-compatible methods
+    
+    async def account_info(self) -> Optional[Any]:
+        """Get account information."""
+        result = await self._post('/account_info', {})
+        if result.get("success"):
+            # Return a simple object with attributes
+            class AccountInfo:
+                def __init__(self, data):
+                    for key, value in data.items():
+                        setattr(self, key, value)
+            return AccountInfo(result.get("account", {}))
+        return None
+    
+    async def symbol_info(self, symbol: str) -> Optional[Any]:
+        """Get symbol information (tick_value, tick_size, contract_size, etc.)."""
+        result = await self._post('/mt5/symbol_info', {"symbol": symbol})
+        if result.get("success"):
+            class SymbolInfo:
+                def __init__(self, data):
+                    for key, value in data.items():
+                        setattr(self, key, value)
+            return SymbolInfo(result)
+        return None
+
+    async def symbol_info_tick(self, symbol: str) -> Optional[Any]:
+        """Get current tick for symbol."""
+        result = await self._post('/mt5/symbol_info', {"symbol": symbol})
+        if result.get("success"):
+            class Tick:
+                def __init__(self, data):
+                    self.bid = data.get("bid", 0)
+                    self.ask = data.get("ask", 0)
+            return Tick(result)
+        return None
+
+    async def positions_get(self, symbol: Optional[str] = None) -> tuple:
+        """Get open positions."""
+        result = await self._post('/get_positions', {"symbol": symbol or ""})
+        if result.get("success"):
+            positions = result.get("positions", [])
+            # Convert to tuple of position-like objects
+            class Position:
+                def __init__(self, data):
+                    for key, value in data.items():
+                        setattr(self, key, value)
+            return tuple(Position(p) for p in positions)
+        return tuple()
+    
+    async def copy_rates_from_pos(
+        self, 
+        symbol: str, 
+        timeframe: int, 
+        start: int, 
+        count: int
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Get historical rates."""
+        result = await self._post('/mt5/copy_rates_from_pos', {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "start_pos": start,
+            "count": count
+        })
+        if result.get("success"):
+            return result.get("rates", [])
+        return None
+    
+    async def order_send(self, request: Dict[str, Any]) -> Any:
+        """Send trading order.
+        
+        Translates the MT5-style request dict (with numeric 'type' field)
+        into the bridge's expected format (with string 'order_type' field).
+        """
+        # ── Translate request to bridge format ───────────────────────
+        # The bridge expects MT5OrderRequest Pydantic model:
+        #   symbol, order_type (str "BUY"/"SELL"), volume, price, sl, tp,
+        #   deviation, magic, comment
+        # But order_executor sends MT5-native format:
+        #   action (int), type (int 0=BUY 1=SELL), type_filling, type_time, etc.
+        
+        type_val = request.get("type", 0)
+        # Map numeric type to string: 0=BUY, 1=SELL
+        order_type_str = "BUY" if type_val == 0 else "SELL"
+        
+        # Also handle case where order_type is already a string
+        if "order_type" in request:
+            order_type_str = request["order_type"]
+        
+        bridge_request = {
+            "symbol": request.get("symbol", ""),
+            "order_type": order_type_str,
+            "volume": request.get("volume", 0.01),
+            "price": request.get("price", 0),
+            "deviation": request.get("deviation", 10),
+            "magic": request.get("magic", 1234),
+            "comment": request.get("comment", "Trading Bot"),
+        }
+        
+        # Only include SL/TP if they are non-zero
+        sl_val = request.get("sl", 0)
+        tp_val = request.get("tp", 0)
+        if sl_val and sl_val > 0:
+            bridge_request["sl"] = sl_val
+        if tp_val and tp_val > 0:
+            bridge_request["tp"] = tp_val
+        
+        logger.info(f"[BRIDGE] Sending order: {bridge_request}")
+        
+        result = await self._post('/mt5/order_send', bridge_request)
+        
+        # Return result object similar to MT5
+        class OrderResult:
+            def __init__(self, data):
+                self.retcode = data.get("retcode", 10013)  # 10013 = invalid request
+                self.deal = data.get("deal", 0)
+                self.order = data.get("order", 0)
+                self.volume = data.get("volume", 0.0)
+                self.price = data.get("price", 0.0)
+                self.comment = data.get("comment", "")
+                self.request_id = data.get("request_id", 0)
+                self.retcode_external = data.get("retcode_external", 0)
+        
+        return OrderResult(result)
+    
+    def last_error(self) -> tuple:
+        """Get last error (bridge doesn't track this, return generic)."""
+        return (0, "No error")
+    
+    # Synchronous wrappers for compatibility with mt5_mock interface
+    
+    def initialize(self) -> bool:
+        """Sync wrapper - bridge initialized via connect()."""
+        return self._connected
+    
+    def shutdown(self) -> None:
+        """Sync wrapper for disconnect."""
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            loop.run_until_complete(self.disconnect())
+        except:
+            pass

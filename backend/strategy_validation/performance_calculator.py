@@ -1,0 +1,166 @@
+"""
+Performance metrics for strategy validation.
+
+Provides stateless functions for Sharpe ratio, max drawdown, win rate,
+profit factor, and permutation p-value computation.
+All inputs/outputs are plain Python / numpy — no external dependencies.
+"""
+from typing import List, Dict, Any
+import math
+import numpy as np
+
+
+# ── Constants ────────────────────────────────────────────────────────────────
+TRADING_DAYS_PER_YEAR = 252
+N_PERMUTATIONS_DEFAULT = 1000
+
+
+# ── Core metrics ─────────────────────────────────────────────────────────────
+
+def compute_sharpe(returns: np.ndarray, annualize_factor: float = TRADING_DAYS_PER_YEAR) -> float:
+    """
+    Annualised Sharpe ratio (risk-free = 0).
+    Mirrors BacktestMetrics._calculate_sharpe_ratio().
+    """
+    if len(returns) < 2:
+        return 0.0
+    arr = np.asarray(returns, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if len(arr) < 2:
+        return 0.0
+    std = arr.std(ddof=1)
+    if std == 0.0:
+        return 0.0
+    return float(arr.mean() / std * math.sqrt(annualize_factor))
+
+
+def compute_max_drawdown(equity: np.ndarray) -> float:
+    """Maximum drawdown as a positive percentage (0–100)."""
+    eq = np.asarray(equity, dtype=float)
+    if len(eq) < 2:
+        return 0.0
+    peak = np.maximum.accumulate(eq)
+    drawdown = (peak - eq) / peak.clip(min=1e-10) * 100.0
+    return float(drawdown.max())
+
+
+def compute_permutation_pvalue(
+    actual_sharpe: float,
+    permuted_sharpes: np.ndarray
+) -> float:
+    """
+    Two-sided p-value: fraction of permuted Sharpes >= actual Sharpe.
+    Lower p-value → strategy is less likely to be random.
+    """
+    arr = np.asarray(permuted_sharpes, dtype=float)
+    if len(arr) == 0:
+        return 1.0
+    return float(np.mean(arr >= actual_sharpe))
+
+
+def run_permutation_test(
+    trade_returns: List[float],
+    n_permutations: int = N_PERMUTATIONS_DEFAULT,
+    rng_seed: int = 42
+) -> Dict[str, float]:
+    """
+    Bootstrap significance test: resample trade_returns WITH replacement,
+    compute Sharpe for each bootstrap sample.
+
+    p_value = fraction of bootstrapped Sharpes <= 0.
+    Interpretation: probability that the strategy Sharpe is NOT above zero.
+    A low p_value (< 0.05) means the Sharpe is statistically significant.
+
+    NOTE: Classic permutation (shuffling) is invariant for Sharpe ratio
+    because mean/std don't change with order — bootstrap resampling is used
+    instead to capture genuine sampling uncertainty.
+    """
+    arr = np.asarray(trade_returns, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    actual = compute_sharpe(arr)
+
+    if len(arr) < 2:
+        return {"actual_sharpe": 0.0, "p_value": 1.0,
+                "permuted_mean": 0.0, "permuted_std": 0.0}
+
+    rng = np.random.default_rng(rng_seed)
+    n = len(arr)
+    bootstrap_sharpes = np.empty(n_permutations)
+    for k in range(n_permutations):
+        sample = arr[rng.integers(0, n, size=n)]   # resample with replacement
+        bootstrap_sharpes[k] = compute_sharpe(sample)
+
+    # p_value: fraction of bootstraps where Sharpe <= 0 (one-sided H0: Sharpe <= 0)
+    p_value = float(np.mean(bootstrap_sharpes <= 0))
+    return {
+        "actual_sharpe": round(actual, 4),
+        "p_value": round(p_value, 4),
+        "permuted_mean": round(float(bootstrap_sharpes.mean()), 4),
+        "permuted_std": round(float(bootstrap_sharpes.std()), 4),
+    }
+
+
+def compute_metrics(
+    trades: List[Dict[str, Any]],
+    initial_capital: float
+) -> Dict[str, Any]:
+    """
+    Compute all metrics from a list of trade dicts.
+
+    Each trade dict must have at least:
+      "pnl"        (float) — profit/loss in currency
+      "return_pct" (float) — percent return
+
+    Returns dict with: sharpe, max_drawdown, win_rate, profit_factor,
+                        total_return, total_trades, winning_trades, losing_trades
+    """
+    if not trades:
+        return _empty_metrics(initial_capital)
+
+    pnls = np.array([float(t.get("pnl", 0.0)) for t in trades])
+    rets = np.array([float(t.get("return_pct", 0.0)) for t in trades])
+
+    wins   = pnls[pnls > 0]
+    losses = pnls[pnls < 0]
+
+    equity = np.cumsum(pnls) + initial_capital
+    equity = np.insert(equity, 0, initial_capital)
+
+    gross_profit = float(wins.sum()) if len(wins) > 0 else 0.0
+    gross_loss   = float(abs(losses.sum())) if len(losses) > 0 else 0.0
+    profit_factor = (gross_profit / gross_loss) if gross_loss > 0.0 else (
+        999.0 if gross_profit > 0.0 else 0.0
+    )
+
+    final_capital = float(equity[-1])
+    total_return  = (final_capital - initial_capital) / initial_capital * 100.0
+
+    return {
+        "sharpe":          round(compute_sharpe(rets), 4),
+        "max_drawdown":    round(compute_max_drawdown(equity), 4),
+        "win_rate":        round(len(wins) / len(trades) * 100.0, 2),
+        "profit_factor":   round(profit_factor, 4),
+        "total_return":    round(total_return, 4),
+        "total_trades":    len(trades),
+        "winning_trades":  len(wins),
+        "losing_trades":   len(losses),
+        "final_capital":   round(final_capital, 2),
+        "equity_curve":    equity.tolist(),
+        "trade_returns":   rets.tolist(),
+    }
+
+
+def _empty_metrics(initial_capital: float) -> Dict[str, Any]:
+    return {
+        "sharpe":         0.0,
+        "max_drawdown":   0.0,
+        "win_rate":       0.0,
+        "profit_factor":  0.0,
+        "total_return":   0.0,
+        "total_trades":   0,
+        "winning_trades": 0,
+        "losing_trades":  0,
+        "final_capital":  initial_capital,
+        "equity_curve":   [initial_capital],
+        "trade_returns":  [],
+    }

@@ -1,0 +1,162 @@
+"""
+Trade execution workflow.
+Handles order placement, logging, and error recovery.
+
+FIX 3: Volatility Regime Filter integration — passes df_h4 to risk_manager
+       for adaptive position sizing based on ATR volatility regime.
+"""
+from typing import Dict, Any, Optional
+
+import pandas as pd
+
+from config.logging_config import get_logger
+from mt5.order_executor import MT5OrderExecutor
+from mt5.position_manager import PositionManager
+from database.repositories import SignalRepository, TradeRepository
+from utils.constants import OrderType
+from datetime import datetime, timezone
+
+logger = get_logger("trade_executor")
+
+
+class TradeExecutor:
+    """
+    Executes trades with logging and error handling.
+    """
+    
+    def __init__(
+        self,
+        order_executor: MT5OrderExecutor,
+        position_manager: PositionManager,
+        signal_repo: Optional[SignalRepository] = None,
+        trade_repo: Optional[TradeRepository] = None,
+        risk_manager=None
+    ):
+        """
+        Initialize trade executor.
+        
+        Args:
+            order_executor: MT5 order executor
+            position_manager: Position manager
+            signal_repo: Signal repository (optional)
+            trade_repo: Trade repository (optional)
+            risk_manager: Risk manager for position sizing (optional)
+        """
+        self.order_executor = order_executor
+        self.position_manager = position_manager
+        self.signal_repo = signal_repo
+        self.trade_repo = trade_repo
+        self.risk_manager = risk_manager
+    
+    async def execute_signal(
+        self,
+        symbol: str,
+        strategy_name: str,
+        signal,
+        df_h4: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, Any]:
+        """
+        Execute a trading signal.
+        
+        Args:
+            symbol: Trading symbol
+            strategy_name: Strategy name
+            signal: Strategy signal object
+            df_h4: Optional H4 DataFrame for volatility regime sizing (FIX 3)
+            
+        Returns:
+            Execution result dictionary
+        """
+        try:
+            # Determine order type — handle both enum and plain string signals
+            _sig_val = getattr(signal.signal, "value", str(signal.signal)).upper()
+            order_type = OrderType.BUY if _sig_val == "BUY" else OrderType.SELL
+            
+            # Calculate proper lot size from risk manager
+            # FIX 3: Pass df_h4 for volatility regime adjustment
+            volume = 0.01  # default fallback
+            if self.risk_manager and signal.stop_loss and signal.entry_price:
+                try:
+                    sl_distance = abs(signal.entry_price - signal.stop_loss)
+                    if sl_distance > 0:
+                        volume = await self.risk_manager.calculate_position_size(
+                            symbol=symbol,
+                            stop_loss_distance=sl_distance,
+                            df_h4=df_h4,  # FIX 3: Volatility regime filter
+                        )
+                        logger.info(f"Risk-based lot size for {symbol}: {volume}")
+                except Exception as e:
+                    logger.warning(f"Position sizing failed, using 0.01: {e}")
+            
+            # Execute order
+            result = await self.order_executor.execute_order(
+                symbol=symbol,
+                action=order_type,
+                volume=volume,
+                price=signal.entry_price,
+                sl=signal.stop_loss,
+                tp=signal.take_profit,
+                comment=f"{strategy_name}"
+            )
+            
+            # Ensure volume is always available in result (fallback to requested)
+            if not result.get("volume") or result.get("volume", 0) == 0:
+                result["volume"] = volume
+            result["requested_volume"] = volume
+            
+            # Log trade if successful
+            if result['success'] and self.trade_repo:
+                await self._log_trade(
+                    symbol=symbol,
+                    strategy_name=strategy_name,
+                    signal=signal,
+                    order_result=result
+                )
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error executing signal: {e}")
+            return {
+                'success': False,
+                'error': str(e)
+            }
+    
+    async def _log_trade(
+        self,
+        symbol: str,
+        strategy_name: str,
+        signal,
+        order_result: Dict[str, Any]
+    ) -> None:
+        """
+        Log executed trade to database.
+        
+        Args:
+            symbol: Trading symbol
+            strategy_name: Strategy name
+            signal: Strategy signal
+            order_result: Order execution result
+        """
+        if self.trade_repo is None:
+            return
+        
+        try:
+            trade_log = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "symbol": symbol,
+                "strategy": strategy_name,
+                "action": getattr(signal.signal, "value", str(signal.signal)).upper(),
+                "ticket": order_result.get('ticket'),
+                "volume": order_result.get('volume', 0.01),
+                "price": signal.entry_price,
+                "stop_loss": signal.stop_loss,
+                "take_profit": signal.take_profit,
+                "confidence": signal.confidence,
+                "pnl": 0.0  # Will be updated when position closes
+            }
+            
+            await self.trade_repo.save_trade(trade_log)
+        
+        except Exception as e:
+            logger.error(f"Error logging trade: {e}")

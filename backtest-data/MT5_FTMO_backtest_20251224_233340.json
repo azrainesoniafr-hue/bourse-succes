@@ -1,0 +1,5930 @@
+{
+  "XAUUSD": {
+    "symbol": "XAUUSD",
+    "name": "Gold",
+    "period": "2025-07-24 to 2025-12-24",
+    "total_trades": 109,
+    "wins": 51,
+    "win_rate": 46.79,
+    "total_profit": 96643.08,
+    "final_capital": 196643.09,
+    "max_drawdown": 5.84,
+    "buy_stats": {
+      "trades": 109,
+      "wins": 51,
+      "profit": 96643.08
+    },
+    "sell_stats": {
+      "trades": 0,
+      "wins": 0,
+      "profit": 0
+    },
+    "trades": [
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-07-25 13:15:00",
+        "entry_price": 3346.32,
+        "sl": 3336.3938399999997,
+        "tp": 3371.135400000001,
+        "size": 1.01,
+        "score_bullish": 17,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 3343.08000",
+          "OB Bearish @ 3355.39000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 9.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3336.3938399999997,
+        "exit_time": "2025-07-25 15:40:00",
+        "profit": -1002.54,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-07-28 01:45:00",
+        "entry_price": 3328.51,
+        "sl": 3321.6250000000005,
+        "tp": 3345.7225,
+        "size": 1.44,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 3336.75000",
+          "OB Bearish @ 3335.22000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 4.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3321.6250000000005,
+        "exit_time": "2025-07-28 16:45:00",
+        "profit": -991.44,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-07-29 16:00:00",
+        "entry_price": 3323.32,
+        "sl": 3312.13,
+        "tp": 3351.295,
+        "size": 0.88,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3314.92000",
+          "OB Bearish @ 3321.41000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 26.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3312.13,
+        "exit_time": "2025-07-29 17:05:00",
+        "profit": -984.72,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-07-30 15:45:00",
+        "entry_price": 3323.72,
+        "sl": 3315.9548,
+        "tp": 3343.1329999999994,
+        "size": 1.25,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3329.14000",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 36.4,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3315.9548,
+        "exit_time": "2025-07-30 15:50:00",
+        "profit": -970.65,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-06 02:00:00",
+        "entry_price": 3379.62,
+        "sl": 3374.8757142857144,
+        "tp": 3391.4807142857135,
+        "size": 2.02,
+        "score_bullish": 16,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3383.65000",
+          "OB Bearish @ 3380.48000",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 90.1,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3374.8757142857144,
+        "exit_time": "2025-08-06 04:50:00",
+        "profit": -958.35,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-06 15:15:00",
+        "entry_price": 3360.56,
+        "sl": 3351.4836,
+        "tp": 3383.2509999999997,
+        "size": 1.05,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3360.01000",
+          "OB Bearish @ 3367.32000",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 71.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3383.2509999999997,
+        "exit_time": "2025-08-07 05:10:00",
+        "profit": 2382.55,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-07 05:45:00",
+        "entry_price": 3380.89,
+        "sl": 3370.345,
+        "tp": 3407.2525,
+        "size": 0.92,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3371.58000",
+          "OB Bearish @ 3382.51000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 79.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3407.2525,
+        "exit_time": "2025-08-08 01:05:00",
+        "profit": 2425.35,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-11 04:00:00",
+        "entry_price": 3381.6,
+        "sl": 3374.64718,
+        "tp": 3398.9820499999996,
+        "size": 1.44,
+        "score_bullish": 18,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3394.11000",
+          "OB Bearish @ 3390.16000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 47.3,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3374.64718,
+        "exit_time": "2025-08-11 04:05:00",
+        "profit": -1001.21,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-11 14:15:00",
+        "entry_price": 3354.32,
+        "sl": 3346.21416,
+        "tp": 3374.5846000000006,
+        "size": 1.22,
+        "score_bullish": 15,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 3352.92000",
+          "OB Bearish @ 3363.82000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 15.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3346.21416,
+        "exit_time": "2025-08-11 15:30:00",
+        "profit": -988.91,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-12 01:45:00",
+        "entry_price": 3343.25,
+        "sl": 3334.52758,
+        "tp": 3365.05605,
+        "size": 1.12,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 3342.17000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 3.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3334.52758,
+        "exit_time": "2025-08-12 17:15:00",
+        "profit": -976.91,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-13 01:15:00",
+        "entry_price": 3351.27,
+        "sl": 3344.8092857142856,
+        "tp": 3367.4217857142858,
+        "size": 1.5,
+        "score_bullish": 18,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 3345.92000",
+          "OB Bearish @ 3355.55000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 26.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3344.8092857142856,
+        "exit_time": "2025-08-13 03:20:00",
+        "profit": -969.11,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-13 03:45:00",
+        "entry_price": 3345.37,
+        "sl": 3338.986428571429,
+        "tp": 3361.3289285714272,
+        "size": 1.5,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 3345.92000",
+          "OB Bearish @ 3352.03000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 18.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3361.3289285714272,
+        "exit_time": "2025-08-13 11:45:00",
+        "profit": 2393.84,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-15 03:15:00",
+        "entry_price": 3333.16,
+        "sl": 3327.1342857142854,
+        "tp": 3348.224285714286,
+        "size": 1.63,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3332.40000",
+          "OB Bearish @ 3336.43000",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 7.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3348.224285714286,
+        "exit_time": "2025-08-15 08:05:00",
+        "profit": 2455.48,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-15 13:45:00",
+        "entry_price": 3338.04,
+        "sl": 3330.25614,
+        "tp": 3357.4996499999997,
+        "size": 1.3,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3340.14000",
+          "OB Bearish @ 3343.15000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 18.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3330.25614,
+        "exit_time": "2025-08-18 02:10:00",
+        "profit": -1011.9,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-18 15:15:00",
+        "entry_price": 3346.92,
+        "sl": 3339.272142857143,
+        "tp": 3366.0396428571426,
+        "size": 1.3,
+        "score_bullish": 15,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3348.18000",
+          "OB Bearish @ 3348.65000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 45.8,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3339.272142857143,
+        "exit_time": "2025-08-18 16:35:00",
+        "profit": -994.22,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-19 15:30:00",
+        "entry_price": 3338.01,
+        "sl": 3330.5678571428575,
+        "tp": 3356.6153571428567,
+        "size": 1.33,
+        "score_bullish": 15,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3334.61000",
+          "OB Bearish @ 3338.01000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 33.9,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3330.5678571428575,
+        "exit_time": "2025-08-19 16:05:00",
+        "profit": -989.8,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-20 05:45:00",
+        "entry_price": 3312.89,
+        "sl": 3304.80714,
+        "tp": 3333.0971499999996,
+        "size": 1.21,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3312.09000",
+          "OB Bearish @ 3316.79000",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 3.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3333.0971499999996,
+        "exit_time": "2025-08-20 15:00:00",
+        "profit": 2445.07,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-25 03:00:00",
+        "entry_price": 3368.97,
+        "sl": 3362.9849999999997,
+        "tp": 3383.9325,
+        "size": 1.68,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3366.71000",
+          "OB Bearish @ 3368.66000",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 85.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3362.9849999999997,
+        "exit_time": "2025-08-25 04:35:00",
+        "profit": -1005.48,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-25 13:30:00",
+        "entry_price": 3365.22,
+        "sl": 3358.467857142857,
+        "tp": 3382.1003571428564,
+        "size": 1.47,
+        "score_bullish": 19,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3362.38000",
+          "OB Bearish @ 3367.99000",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 77.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3358.467857142857,
+        "exit_time": "2025-08-26 02:10:00",
+        "profit": -992.56,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-26 14:15:00",
+        "entry_price": 3376.35,
+        "sl": 3365.738571428571,
+        "tp": 3402.8785714285723,
+        "size": 0.93,
+        "score_bullish": 15,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3367.20000",
+          "OB Bearish @ 3377.42000",
+          "BOS Bullish",
+          "BOS Bearish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 84.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3402.8785714285723,
+        "exit_time": "2025-08-28 14:25:00",
+        "profit": 2467.16,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-28 14:45:00",
+        "entry_price": 3404.69,
+        "sl": 3395.5014285714287,
+        "tp": 3427.6614285714286,
+        "size": 1.1,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3396.08000",
+          "OB Bearish @ 3400.24000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 93.1,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3395.5014285714287,
+        "exit_time": "2025-08-28 16:05:00",
+        "profit": -1010.74,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-29 02:30:00",
+        "entry_price": 3415.69,
+        "sl": 3410.362857142857,
+        "tp": 3429.0078571428576,
+        "size": 1.87,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3414.49000",
+          "OB Bearish @ 3416.82000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 89.8,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3410.362857142857,
+        "exit_time": "2025-08-29 04:25:00",
+        "profit": -996.18,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-08-29 06:00:00",
+        "entry_price": 3411.22,
+        "sl": 3404.14,
+        "tp": 3428.9199999999996,
+        "size": 1.39,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3409.02000",
+          "OB Bearish @ 3417.40000",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 83.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3428.9199999999996,
+        "exit_time": "2025-08-29 16:55:00",
+        "profit": 2460.3,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-01 15:45:00",
+        "entry_price": 3469.36,
+        "sl": 3459.38736,
+        "tp": 3494.2916,
+        "size": 1.01,
+        "score_bullish": 16,
+        "score_bearish": 3,
+        "entry_reasons": [
+          "OB Bullish @ 3467.67000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 82.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3494.2916,
+        "exit_time": "2025-09-02 04:20:00",
+        "profit": 2518.09,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-03 02:30:00",
+        "entry_price": 3527.75,
+        "sl": 3518.045,
+        "tp": 3552.0125,
+        "size": 1.07,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3525.20000",
+          "OB Bearish @ 3534.57000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 86.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3552.0125,
+        "exit_time": "2025-09-03 16:00:00",
+        "profit": 2596.09,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-04 15:00:00",
+        "entry_price": 3545.48,
+        "sl": 3530.5978571428573,
+        "tp": 3582.685357142857,
+        "size": 0.71,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3536.54000",
+          "OB Bearish @ 3544.92000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 70.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3582.685357142857,
+        "exit_time": "2025-09-05 15:30:00",
+        "profit": 2641.58,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-08 02:30:00",
+        "entry_price": 3589.72,
+        "sl": 3579.71622,
+        "tp": 3614.72945,
+        "size": 1.09,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3587.16000",
+          "OB Bearish @ 3590.58000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 88.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3579.71622,
+        "exit_time": "2025-09-08 07:00:00",
+        "profit": -1090.41,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-08 15:00:00",
+        "entry_price": 3619.72,
+        "sl": 3606.8221428571424,
+        "tp": 3651.964642857143,
+        "size": 0.84,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3613.40000",
+          "OB Bearish @ 3584.73000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 94.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3651.964642857143,
+        "exit_time": "2025-09-09 05:05:00",
+        "profit": 2708.55,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-09 06:15:00",
+        "entry_price": 3648.24,
+        "sl": 3633.1735714285714,
+        "tp": 3685.9060714285706,
+        "size": 0.73,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3642.40000",
+          "OB Bearish @ 3653.76000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 94.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3633.1735714285714,
+        "exit_time": "2025-09-09 18:15:00",
+        "profit": -1099.85,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-10 13:45:00",
+        "entry_price": 3654.59,
+        "sl": 3643.43,
+        "tp": 3682.4900000000007,
+        "size": 0.98,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3645.14000",
+          "OB Bearish @ 3644.48000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 84.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3643.43,
+        "exit_time": "2025-09-10 15:35:00",
+        "profit": -1093.68,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-11 15:00:00",
+        "entry_price": 3616.8,
+        "sl": 3606.8718,
+        "tp": 3641.620500000001,
+        "size": 1.09,
+        "score_bullish": 16,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 3614.10000",
+          "OB Bearish @ 3621.45000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 38.2,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3641.620500000001,
+        "exit_time": "2025-09-11 15:35:00",
+        "profit": 2705.43,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-12 02:15:00",
+        "entry_price": 3633.59,
+        "sl": 3626.5271428571427,
+        "tp": 3651.2471428571434,
+        "size": 1.57,
+        "score_bullish": 18,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 3632.95000",
+          "OB Bearish @ 3638.07000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 35.1,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3651.2471428571434,
+        "exit_time": "2025-09-12 06:15:00",
+        "profit": 2772.17,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-15 14:30:00",
+        "entry_price": 3644.4,
+        "sl": 3633.154285714286,
+        "tp": 3672.5142857142855,
+        "size": 1.01,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3639.13000",
+          "OB Bearish @ 3646.33000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 71.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3672.5142857142855,
+        "exit_time": "2025-09-15 18:45:00",
+        "profit": 2839.54,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-16 02:30:00",
+        "entry_price": 3678.81,
+        "sl": 3672.42,
+        "tp": 3694.785,
+        "size": 1.83,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3679.03000",
+          "OB Bearish @ 3681.12000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 89.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3694.785,
+        "exit_time": "2025-09-16 11:10:00",
+        "profit": 2923.42,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-16 14:00:00",
+        "entry_price": 3693.21,
+        "sl": 3682.442142857143,
+        "tp": 3720.1296428571422,
+        "size": 1.11,
+        "score_bullish": 15,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3686.30000",
+          "OB Bearish @ 3697.80000",
+          "BOS Bullish",
+          "BOS Bearish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 92.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3682.442142857143,
+        "exit_time": "2025-09-16 18:05:00",
+        "profit": -1195.23,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-17 14:15:00",
+        "entry_price": 3662.94,
+        "sl": 3652.7498600000004,
+        "tp": 3688.4153499999993,
+        "size": 1.16,
+        "score_bullish": 16,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 3662.61000",
+          "OB Bearish @ 3667.94000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 47.6,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3688.4153499999993,
+        "exit_time": "2025-09-17 19:25:00",
+        "profit": 2955.14,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-18 01:15:00",
+        "entry_price": 3663.31,
+        "sl": 3638.87766,
+        "tp": 3724.39085,
+        "size": 0.5,
+        "score_bullish": 15,
+        "score_bearish": 2,
+        "entry_reasons": [
+          "OB Bullish @ 3657.08000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 45.5,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3638.87766,
+        "exit_time": "2025-09-18 09:10:00",
+        "profit": -1221.62,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-18 15:45:00",
+        "entry_price": 3669.01,
+        "sl": 3655.99,
+        "tp": 3701.5600000000013,
+        "size": 0.92,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 3664.94000",
+          "OB Bearish @ 3672.25000",
+          "BOS Bullish",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 47.8,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3655.99,
+        "exit_time": "2025-09-18 16:05:00",
+        "profit": -1197.84,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-19 01:15:00",
+        "entry_price": 3642.67,
+        "sl": 3636.985,
+        "tp": 3656.8824999999997,
+        "size": 2.09,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3664.94000",
+          "OB Bearish @ 3646.29000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 18.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3636.985,
+        "exit_time": "2025-09-19 03:15:00",
+        "profit": -1188.16,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-19 03:30:00",
+        "entry_price": 3638.14,
+        "sl": 3631.9664285714284,
+        "tp": 3653.5739285714285,
+        "size": 1.91,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3664.94000",
+          "OB Bearish @ 3641.73000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 12.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3653.5739285714285,
+        "exit_time": "2025-09-19 06:20:00",
+        "profit": 2947.88,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-19 06:45:00",
+        "entry_price": 3655.2,
+        "sl": 3639.0835714285713,
+        "tp": 3695.491071428571,
+        "size": 0.75,
+        "score_bullish": 17,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 3645.34000",
+          "OB Bearish @ 3641.73000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 34.0,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3695.491071428571,
+        "exit_time": "2025-09-22 04:15:00",
+        "profit": 3021.83,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-22 05:15:00",
+        "entry_price": 3688.53,
+        "sl": 3676.2257142857143,
+        "tp": 3719.290714285715,
+        "size": 1.01,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3688.81000",
+          "OB Bearish @ 3690.37000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 76.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3719.290714285715,
+        "exit_time": "2025-09-22 09:45:00",
+        "profit": 3106.83,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-22 13:30:00",
+        "entry_price": 3725.18,
+        "sl": 3712.440714285714,
+        "tp": 3757.0282142857145,
+        "size": 1.0,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3719.81000",
+          "OB Bearish @ 3697.36000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 96.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3712.440714285714,
+        "exit_time": "2025-09-22 15:20:00",
+        "profit": -1273.93,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-22 15:45:00",
+        "entry_price": 3715.18,
+        "sl": 3704.73568,
+        "tp": 3741.2907999999998,
+        "size": 1.2,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 3719.81000",
+          "OB Bearish @ 3724.63000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 86.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3741.2907999999998,
+        "exit_time": "2025-09-22 20:25:00",
+        "profit": 3133.3,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-23 07:00:00",
+        "entry_price": 3746.56,
+        "sl": 3729.25654,
+        "tp": 3789.81865,
+        "size": 0.74,
+        "score_bullish": 15,
+        "score_bearish": 3,
+        "entry_reasons": [
+          "OB Bullish @ 3739.03000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 90.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3789.81865,
+        "exit_time": "2025-09-23 12:20:00",
+        "profit": 3201.14,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-23 14:30:00",
+        "entry_price": 3788.26,
+        "sl": 3769.0407142857143,
+        "tp": 3836.3082142857147,
+        "size": 0.69,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3780.85000",
+          "OB Bearish @ 3785.26000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 98.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3769.0407142857143,
+        "exit_time": "2025-09-23 17:20:00",
+        "profit": -1326.13,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-24 13:45:00",
+        "entry_price": 3762.66,
+        "sl": 3752.34028,
+        "tp": 3788.4592999999995,
+        "size": 1.27,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3771.06000",
+          "OB Bearish @ 3768.89000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 80.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3752.34028,
+        "exit_time": "2025-09-24 17:50:00",
+        "profit": -1310.6,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-26 04:00:00",
+        "entry_price": 3749.67,
+        "sl": 3736.3285714285716,
+        "tp": 3783.023571428571,
+        "size": 0.97,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 3740.16000",
+          "OB Bearish @ 3750.91000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 43.5,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3736.3285714285716,
+        "exit_time": "2025-09-26 06:00:00",
+        "profit": -1294.12,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-26 06:15:00",
+        "entry_price": 3735.26,
+        "sl": 3727.5907142857145,
+        "tp": 3754.4332142857147,
+        "size": 1.67,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 3740.16000",
+          "OB Bearish @ 3743.35000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 24.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3754.4332142857147,
+        "exit_time": "2025-09-26 11:40:00",
+        "profit": 3201.93,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-09-29 06:15:00",
+        "entry_price": 3797.27,
+        "sl": 3772.907857142857,
+        "tp": 3858.175357142857,
+        "size": 0.54,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3790.59000",
+          "OB Bearish @ 3787.43000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 87.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3858.175357142857,
+        "exit_time": "2025-09-30 06:25:00",
+        "profit": 3288.89,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-01 03:00:00",
+        "entry_price": 3862.8,
+        "sl": 3851.9357142857143,
+        "tp": 3889.960714285715,
+        "size": 1.24,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3860.55000",
+          "OB Bearish @ 3858.65000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 93.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3889.960714285715,
+        "exit_time": "2025-10-01 11:15:00",
+        "profit": 3367.93,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-02 13:30:00",
+        "entry_price": 3882.44,
+        "sl": 3865.2885714285717,
+        "tp": 3925.318571428571,
+        "size": 0.8,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3874.38000",
+          "OB Bearish @ 3874.16000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 87.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3865.2885714285717,
+        "exit_time": "2025-10-02 17:20:00",
+        "profit": -1372.11,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-03 06:30:00",
+        "entry_price": 3839.93,
+        "sl": 3831.5621428571426,
+        "tp": 3860.849642857143,
+        "size": 1.63,
+        "score_bullish": 16,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 3850.39000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 45.2,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3860.849642857143,
+        "exit_time": "2025-10-03 09:30:00",
+        "profit": 3409.9,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-06 01:15:00",
+        "entry_price": 3890.32,
+        "sl": 3878.551428571429,
+        "tp": 3919.7414285714285,
+        "size": 1.19,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3883.57000",
+          "OB Bearish @ 3891.59000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 70.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3919.7414285714285,
+        "exit_time": "2025-10-06 02:05:00",
+        "profit": 3501.15,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-06 07:00:00",
+        "entry_price": 3929.49,
+        "sl": 3911.19,
+        "tp": 3975.239999999999,
+        "size": 0.78,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3920.38000",
+          "OB Bearish @ 3911.68000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 91.1,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3975.239999999999,
+        "exit_time": "2025-10-07 01:25:00",
+        "profit": 3568.5,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-07 02:15:00",
+        "entry_price": 3964.15,
+        "sl": 3947.2599999999998,
+        "tp": 4006.375000000001,
+        "size": 0.87,
+        "score_bullish": 15,
+        "score_bearish": 3,
+        "entry_reasons": [
+          "OB Bullish @ 3957.29000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 91.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 3947.2599999999998,
+        "exit_time": "2025-10-07 10:20:00",
+        "profit": -1469.43,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-08 01:15:00",
+        "entry_price": 3988.5,
+        "sl": 3976.5578571428573,
+        "tp": 4018.3553571428565,
+        "size": 1.22,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 3979.14000",
+          "OB Bearish @ 3987.49000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 93.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4018.3553571428565,
+        "exit_time": "2025-10-08 07:00:00",
+        "profit": 3642.35,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-08 14:00:00",
+        "entry_price": 4037.05,
+        "sl": 4019.534285714286,
+        "tp": 4080.839285714286,
+        "size": 0.85,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4035.01000",
+          "OB Bearish @ 3999.35000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 93.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4019.534285714286,
+        "exit_time": "2025-10-09 01:05:00",
+        "profit": -1488.84,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-10 06:15:00",
+        "entry_price": 3971.13,
+        "sl": 3960.55302,
+        "tp": 3997.5724500000006,
+        "size": 1.4,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 3972.36000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 25.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3960.55302,
+        "exit_time": "2025-10-10 07:05:00",
+        "profit": -1480.78,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-10 13:15:00",
+        "entry_price": 3992.88,
+        "sl": 3964.877142857143,
+        "tp": 4062.887142857143,
+        "size": 0.52,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 3985.59000",
+          "OB Bearish @ 4003.52000",
+          "BOS Bullish",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 44.0,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4062.887142857143,
+        "exit_time": "2025-10-13 08:05:00",
+        "profit": 3640.37,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-13 14:00:00",
+        "entry_price": 4080.67,
+        "sl": 4062.5757142857146,
+        "tp": 4125.905714285714,
+        "size": 0.83,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4071.27000",
+          "OB Bearish @ 4079.06000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 96.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4125.905714285714,
+        "exit_time": "2025-10-14 02:30:00",
+        "profit": 3754.56,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-15 01:30:00",
+        "entry_price": 4152.29,
+        "sl": 4131.960714285714,
+        "tp": 4203.113214285715,
+        "size": 0.76,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4141.64000",
+          "OB Bearish @ 4150.27000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 88.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4203.113214285715,
+        "exit_time": "2025-10-15 10:35:00",
+        "profit": 3862.56,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-16 06:00:00",
+        "entry_price": 4239.21,
+        "sl": 4214.612142857142,
+        "tp": 4300.704642857145,
+        "size": 0.64,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4231.44000",
+          "OB Bearish @ 4225.07000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 98.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4214.612142857142,
+        "exit_time": "2025-10-16 08:30:00",
+        "profit": -1574.26,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-16 14:00:00",
+        "entry_price": 4242.72,
+        "sl": 4222.527857142857,
+        "tp": 4293.200357142858,
+        "size": 0.77,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4236.60000",
+          "OB Bearish @ 4234.27000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 95.8,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4293.200357142858,
+        "exit_time": "2025-10-16 20:15:00",
+        "profit": 3886.99,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-17 06:30:00",
+        "entry_price": 4356.8,
+        "sl": 4299.005,
+        "tp": 4501.2875,
+        "size": 0.28,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4355.10000",
+          "OB Bearish @ 4367.85000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 92.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4299.005,
+        "exit_time": "2025-10-17 14:55:00",
+        "profit": -1618.26,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-20 14:30:00",
+        "entry_price": 4262.64,
+        "sl": 4239.760714285715,
+        "tp": 4319.838214285714,
+        "size": 0.69,
+        "score_bullish": 17,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 4254.63000",
+          "OB Bearish @ 4263.68000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 46.0,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4319.838214285714,
+        "exit_time": "2025-10-20 15:40:00",
+        "profit": 3946.68,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-21 15:45:00",
+        "entry_price": 4217.84,
+        "sl": 4195.342142857143,
+        "tp": 4274.084642857144,
+        "size": 0.72,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 4253.45000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 16.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4195.342142857143,
+        "exit_time": "2025-10-21 16:00:00",
+        "profit": -1619.85,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-22 01:45:00",
+        "entry_price": 4124.8,
+        "sl": 4094.386428571429,
+        "tp": 4200.833928571428,
+        "size": 0.53,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 4113.77000",
+          "OB Bearish @ 4130.84000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 32.1,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4094.386428571429,
+        "exit_time": "2025-10-22 02:55:00",
+        "profit": -1611.92,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-22 13:15:00",
+        "entry_price": 4075.8,
+        "sl": 4041.5357142857147,
+        "tp": 4161.460714285714,
+        "size": 0.46,
+        "score_bullish": 15,
+        "score_bearish": 0,
+        "entry_reasons": [
+          "OB Bullish @ 4126.94000",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 19.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4041.5357142857147,
+        "exit_time": "2025-10-22 13:50:00",
+        "profit": -1576.16,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-22 15:30:00",
+        "entry_price": 4045.23,
+        "sl": 4007.07978,
+        "tp": 4140.60555,
+        "size": 0.41,
+        "score_bullish": 16,
+        "score_bearish": 2,
+        "entry_reasons": [
+          "OB Bullish @ 4126.94000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 11.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4140.60555,
+        "exit_time": "2025-10-23 16:15:00",
+        "profit": 3910.4,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-27 02:30:00",
+        "entry_price": 4074.7,
+        "sl": 4057.2614285714285,
+        "tp": 4118.296428571428,
+        "size": 0.92,
+        "score_bullish": 15,
+        "score_bearish": 3,
+        "entry_reasons": [
+          "OB Bullish @ 4097.95000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 45.2,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4057.2614285714285,
+        "exit_time": "2025-10-27 07:05:00",
+        "profit": -1604.35,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-10-28 03:15:00",
+        "entry_price": 3986.33,
+        "sl": 3973.6710714285714,
+        "tp": 4017.9773214285715,
+        "size": 1.26,
+        "score_bullish": 15,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 3983.00000",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 8.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3973.6710714285714,
+        "exit_time": "2025-10-28 03:20:00",
+        "profit": -1595.02,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-05 13:30:00",
+        "entry_price": 3958.18,
+        "sl": 3946.633214285714,
+        "tp": 3987.0469642857142,
+        "size": 1.37,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 3963.78000",
+          "OB Bearish @ 3967.24000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 27.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 3987.0469642857142,
+        "exit_time": "2025-11-05 18:45:00",
+        "profit": 3954.77,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-06 01:15:00",
+        "entry_price": 3969.91,
+        "sl": 3958.82648,
+        "tp": 3997.6187999999993,
+        "size": 1.46,
+        "score_bullish": 15,
+        "score_bearish": 6,
+        "entry_reasons": [
+          "OB Bullish @ 3979.55000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 40.4,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 3997.6187999999993,
+        "exit_time": "2025-11-06 09:00:00",
+        "profit": 4045.48,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-10 05:30:00",
+        "entry_price": 4050.65,
+        "sl": 4025.87,
+        "tp": 4112.6,
+        "size": 0.67,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4039.99000",
+          "OB Bearish @ 4053.33000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 86.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4112.6,
+        "exit_time": "2025-11-10 20:25:00",
+        "profit": 4150.65,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-11 01:15:00",
+        "entry_price": 4119.22,
+        "sl": 4106.5085714285715,
+        "tp": 4150.998571428572,
+        "size": 1.34,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4110.37000",
+          "OB Bearish @ 4094.32000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 87.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4106.5085714285715,
+        "exit_time": "2025-11-11 17:20:00",
+        "profit": -1703.33,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-12 05:45:00",
+        "entry_price": 4120.33,
+        "sl": 4108.6262799999995,
+        "tp": 4149.5893000000015,
+        "size": 1.44,
+        "score_bullish": 16,
+        "score_bearish": 6,
+        "entry_reasons": [
+          "OB Bullish @ 4125.64000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 83.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4108.6262799999995,
+        "exit_time": "2025-11-12 06:00:00",
+        "profit": -1685.34,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-12 14:45:00",
+        "entry_price": 4134.34,
+        "sl": 4115.437857142858,
+        "tp": 4181.595357142856,
+        "size": 0.88,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4123.75000",
+          "OB Bearish @ 4129.10000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 91.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4181.595357142856,
+        "exit_time": "2025-11-12 17:45:00",
+        "profit": 4158.47,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-13 02:00:00",
+        "entry_price": 4191.01,
+        "sl": 4178.69586,
+        "tp": 4221.795350000001,
+        "size": 1.39,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 4192.65000",
+          "OB Bearish @ 4199.52000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 90.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4221.795350000001,
+        "exit_time": "2025-11-13 10:00:00",
+        "profit": 4279.16,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-13 15:00:00",
+        "entry_price": 4242.44,
+        "sl": 4219.129999999999,
+        "tp": 4300.715,
+        "size": 0.75,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4230.54000",
+          "OB Bearish @ 4216.91000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 98.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4219.129999999999,
+        "exit_time": "2025-11-13 16:05:00",
+        "profit": -1748.25,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-14 14:15:00",
+        "entry_price": 4125.93,
+        "sl": 4109.643214285715,
+        "tp": 4166.646964285714,
+        "size": 1.06,
+        "score_bullish": 16,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 4173.06000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 41.6,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4109.643214285715,
+        "exit_time": "2025-11-14 14:35:00",
+        "profit": -1726.4,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-14 15:15:00",
+        "entry_price": 4086.28,
+        "sl": 4066.559285714286,
+        "tp": 4135.581785714286,
+        "size": 0.87,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 4173.06000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 21.9,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4066.559285714286,
+        "exit_time": "2025-11-14 15:20:00",
+        "profit": -1715.7,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-17 04:00:00",
+        "entry_price": 4091.11,
+        "sl": 4067.25918,
+        "tp": 4150.737050000001,
+        "size": 0.71,
+        "score_bullish": 16,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 4081.47000",
+          "OB Bearish @ 4085.27000",
+          "BOS Bullish",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 27.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4067.25918,
+        "exit_time": "2025-11-17 07:15:00",
+        "profit": -1693.41,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-17 14:45:00",
+        "entry_price": 4082.68,
+        "sl": 4057.323571428571,
+        "tp": 4146.0710714285715,
+        "size": 0.66,
+        "score_bullish": 15,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 4076.75000",
+          "OB Bearish @ 4089.32000",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 23.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4057.323571428571,
+        "exit_time": "2025-11-17 18:00:00",
+        "profit": -1673.52,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-18 01:15:00",
+        "entry_price": 4050.29,
+        "sl": 4016.182142857143,
+        "tp": 4135.5596428571425,
+        "size": 0.49,
+        "score_bullish": 16,
+        "score_bearish": 2,
+        "entry_reasons": [
+          "OB Bullish @ 4042.61000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 18.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4016.182142857143,
+        "exit_time": "2025-11-18 04:55:00",
+        "profit": -1671.28,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-18 06:15:00",
+        "entry_price": 4011.06,
+        "sl": 3996.0471428571427,
+        "tp": 4048.592142857143,
+        "size": 1.1,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 4010.16000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 2.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4048.592142857143,
+        "exit_time": "2025-11-18 12:45:00",
+        "profit": 4128.54,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-18 13:15:00",
+        "entry_price": 4045.59,
+        "sl": 4019.014285714286,
+        "tp": 4112.029285714286,
+        "size": 0.64,
+        "score_bullish": 15,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 4038.51000",
+          "OB Bearish @ 4024.80000",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 19.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4112.029285714286,
+        "exit_time": "2025-11-19 11:55:00",
+        "profit": 4252.11,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-21 03:30:00",
+        "entry_price": 4061.91,
+        "sl": 4050.1499999999996,
+        "tp": 4091.3100000000004,
+        "size": 1.47,
+        "score_bullish": 15,
+        "score_bearish": 6,
+        "entry_reasons": [
+          "OB Bullish @ 4076.50000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 47.4,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4050.1499999999996,
+        "exit_time": "2025-11-21 05:20:00",
+        "profit": -1728.72,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-24 07:00:00",
+        "entry_price": 4043.97,
+        "sl": 4032.58866,
+        "tp": 4072.4233499999996,
+        "size": 1.51,
+        "score_bullish": 15,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 4040.67000",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 19.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4072.4233499999996,
+        "exit_time": "2025-11-24 11:10:00",
+        "profit": 4296.46,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-11-26 04:00:00",
+        "entry_price": 4148.32,
+        "sl": 4132.096428571428,
+        "tp": 4188.878928571428,
+        "size": 1.08,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4138.54000",
+          "OB Bearish @ 4159.24000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 92.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4188.878928571428,
+        "exit_time": "2025-11-28 03:00:00",
+        "profit": 4380.36,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-01 02:45:00",
+        "entry_price": 4231.83,
+        "sl": 4210.172142857143,
+        "tp": 4285.974642857143,
+        "size": 0.83,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4222.07000",
+          "OB Bearish @ 4209.06000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 81.1,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4210.172142857143,
+        "exit_time": "2025-12-02 03:05:00",
+        "profit": -1797.6,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-03 05:30:00",
+        "entry_price": 4225.62,
+        "sl": 4206.942857142857,
+        "tp": 4272.312857142857,
+        "size": 0.96,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4219.24000",
+          "OB Bearish @ 4216.06000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 71.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4206.942857142857,
+        "exit_time": "2025-12-03 07:40:00",
+        "profit": -1793.01,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-04 02:30:00",
+        "entry_price": 4211.69,
+        "sl": 4199.627857142857,
+        "tp": 4241.845357142857,
+        "size": 1.46,
+        "score_bullish": 15,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 4204.00000",
+          "OB Bearish @ 4209.57000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 48.0,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4199.627857142857,
+        "exit_time": "2025-12-04 04:05:00",
+        "profit": -1761.07,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-04 15:15:00",
+        "entry_price": 4187.34,
+        "sl": 4175.12302,
+        "tp": 4217.882450000001,
+        "size": 1.43,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 4179.37000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 23.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4217.882450000001,
+        "exit_time": "2025-12-04 18:15:00",
+        "profit": 4367.57,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-05 03:00:00",
+        "entry_price": 4201.72,
+        "sl": 4192.902142857143,
+        "tp": 4223.7646428571425,
+        "size": 2.03,
+        "score_bullish": 16,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 4205.41000",
+          "OB Bearish @ 4209.71000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 47.2,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4223.7646428571425,
+        "exit_time": "2025-12-05 08:05:00",
+        "profit": 4475.06,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-08 02:45:00",
+        "entry_price": 4209.22,
+        "sl": 4193.59,
+        "tp": 4248.295,
+        "size": 1.18,
+        "score_bullish": 15,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 4196.91000",
+          "OB Bearish @ 4202.83000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 40.7,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4193.59,
+        "exit_time": "2025-12-08 17:00:00",
+        "profit": -1844.34,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-09 02:15:00",
+        "entry_price": 4192.74,
+        "sl": 4182.0771428571425,
+        "tp": 4219.397142857143,
+        "size": 1.71,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 4190.67000",
+          "OB Bearish @ 4193.22000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 21.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 4182.0771428571425,
+        "exit_time": "2025-12-09 07:30:00",
+        "profit": -1823.35,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-10 03:00:00",
+        "entry_price": 4208.26,
+        "sl": 4200.314285714286,
+        "tp": 4228.124285714286,
+        "size": 2.27,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4208.25000",
+          "OB Bearish @ 4211.64000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 43.1,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4200.314285714286,
+        "exit_time": "2025-12-10 10:10:00",
+        "profit": -1803.68,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-12 01:15:00",
+        "entry_price": 4281.6,
+        "sl": 4263.360000000001,
+        "tp": 4327.2,
+        "size": 0.98,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4272.63000",
+          "OB Bearish @ 4277.56000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 96.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4327.2,
+        "exit_time": "2025-12-12 12:40:00",
+        "profit": 4468.8,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-15 05:15:00",
+        "entry_price": 4323.12,
+        "sl": 4305.602142857142,
+        "tp": 4366.914642857144,
+        "size": 1.04,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4320.91000",
+          "OB Bearish @ 4329.07000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 82.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4305.602142857142,
+        "exit_time": "2025-12-15 18:05:00",
+        "profit": -1821.86,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-16 13:45:00",
+        "entry_price": 4276.38,
+        "sl": 4265.21248,
+        "tp": 4304.2988000000005,
+        "size": 1.62,
+        "score_bullish": 16,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 4275.80000",
+          "OB Bearish @ 4283.64000",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 48.3,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4304.2988000000005,
+        "exit_time": "2025-12-16 15:30:00",
+        "profit": 4522.85,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-18 03:45:00",
+        "entry_price": 4326.82,
+        "sl": 4315.87096,
+        "tp": 4354.1925999999985,
+        "size": 1.69,
+        "score_bullish": 16,
+        "score_bearish": 6,
+        "entry_reasons": [
+          "OB Bullish @ 4328.43000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 70.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4315.87096,
+        "exit_time": "2025-12-18 15:05:00",
+        "profit": -1850.39,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-19 03:30:00",
+        "entry_price": 4313.08,
+        "sl": 4300.900960000001,
+        "tp": 4343.527599999998,
+        "size": 1.51,
+        "score_bullish": 16,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 4328.58000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 40.4,
+          "zone": "DISCOUNT"
+        },
+        "exit_price": 4343.527599999998,
+        "exit_time": "2025-12-19 17:05:00",
+        "profit": 4597.59,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-22 02:15:00",
+        "entry_price": 4359.66,
+        "sl": 4345.9178571428565,
+        "tp": 4394.015357142858,
+        "size": 1.37,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4346.91000",
+          "OB Bearish @ 4345.87000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 71.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4394.015357142858,
+        "exit_time": "2025-12-22 05:45:00",
+        "profit": 4706.68,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-22 07:00:00",
+        "entry_price": 4397.98,
+        "sl": 4381.002142857143,
+        "tp": 4440.424642857142,
+        "size": 1.14,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4393.14000",
+          "OB Bearish @ 4384.83000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 89.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4440.424642857142,
+        "exit_time": "2025-12-22 18:20:00",
+        "profit": 4838.69,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-23 01:15:00",
+        "entry_price": 4455.01,
+        "sl": 4439.928571428572,
+        "tp": 4492.713571428572,
+        "size": 1.31,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 4444.78000",
+          "OB Bearish @ 4438.76000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 80.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4492.713571428572,
+        "exit_time": "2025-12-23 04:30:00",
+        "profit": 4939.17,
+        "result": "TP"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-23 05:45:00",
+        "entry_price": 4486.29,
+        "sl": 4462.1507142857145,
+        "tp": 4546.638214285714,
+        "size": 0.84,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4481.15000",
+          "OB Bearish @ 4497.78000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 93.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4462.1507142857145,
+        "exit_time": "2025-12-23 16:05:00",
+        "profit": -2027.7,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-24 02:00:00",
+        "entry_price": 4503.2,
+        "sl": 4484.839999999999,
+        "tp": 4549.100000000001,
+        "size": 1.09,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4490.73000",
+          "OB Bearish @ 4499.69000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 89.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4484.839999999999,
+        "exit_time": "2025-12-24 04:55:00",
+        "profit": -2001.24,
+        "result": "SL"
+      },
+      {
+        "symbol": "XAUUSD",
+        "signal": "BUY",
+        "entry_time": "2025-12-24 06:45:00",
+        "entry_price": 4499.81,
+        "sl": 4469.274285714287,
+        "tp": 4576.149285714285,
+        "size": 0.65,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 4491.95000",
+          "OB Bearish @ 4511.22000",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 88.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 4469.274285714287,
+        "exit_time": "2025-12-24 16:50:00",
+        "profit": -1984.82,
+        "result": "SL"
+      }
+    ]
+  },
+  "EURJPY": {
+    "symbol": "EURJPY",
+    "name": "EUR/JPY",
+    "period": "2025-07-31 to 2025-12-24",
+    "total_trades": 67,
+    "wins": 29,
+    "win_rate": 43.28,
+    "total_profit": 38978.1,
+    "final_capital": 138978.12,
+    "max_drawdown": 4.9,
+    "buy_stats": {
+      "trades": 67,
+      "wins": 29,
+      "profit": 38978.1
+    },
+    "sell_stats": {
+      "trades": 0,
+      "wins": 0,
+      "profit": 0
+    },
+    "trades": [
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-05 00:15:00",
+        "entry_price": 170.047,
+        "sl": 169.80464285714285,
+        "tp": 170.65289285714286,
+        "size": 6.35,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 169.99500",
+          "OB Bearish @ 170.22100",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 12.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 170.65289285714286,
+        "exit_time": "2025-08-05 18:05:00",
+        "profit": 2500.82,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-08 10:15:00",
+        "entry_price": 171.561,
+        "sl": 171.28650000000002,
+        "tp": 172.24724999999998,
+        "size": 5.74,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 171.55600",
+          "OB Bearish @ 171.74500",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 74.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 172.24724999999998,
+        "exit_time": "2025-08-08 16:50:00",
+        "profit": 2560.4,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-11 00:30:00",
+        "entry_price": 171.888,
+        "sl": 171.66192857142858,
+        "tp": 172.45317857142857,
+        "size": 7.15,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 172.11100",
+          "OB Bearish @ 172.13900",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 74.1,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 171.66192857142858,
+        "exit_time": "2025-08-11 10:55:00",
+        "profit": -1050.67,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-12 10:15:00",
+        "entry_price": 172.216,
+        "sl": 171.91342857142857,
+        "tp": 172.97242857142862,
+        "size": 5.29,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 172.07400",
+          "OB Bearish @ 172.51200",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 76.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 172.97242857142862,
+        "exit_time": "2025-08-13 05:20:00",
+        "profit": 2600.98,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-13 10:15:00",
+        "entry_price": 172.776,
+        "sl": 172.52592857142858,
+        "tp": 173.4011785714286,
+        "size": 6.56,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 172.91200",
+          "OB Bearish @ 172.82300",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 85.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 172.52592857142858,
+        "exit_time": "2025-08-13 11:45:00",
+        "profit": -1066.3,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-14 05:15:00",
+        "entry_price": 171.585,
+        "sl": 171.19885714285715,
+        "tp": 172.55035714285714,
+        "size": 4.21,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 172.45900",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 17.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 171.19885714285715,
+        "exit_time": "2025-08-14 09:10:00",
+        "profit": -1056.68,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-14 10:15:00",
+        "entry_price": 171.082,
+        "sl": 170.71385714285714,
+        "tp": 172.00235714285714,
+        "size": 4.37,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 171.28000",
+          "OB Bearish @ 171.27700",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 5.9,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 172.00235714285714,
+        "exit_time": "2025-08-14 17:45:00",
+        "profit": 2614.27,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-20 00:30:00",
+        "entry_price": 171.829,
+        "sl": 171.56671428571428,
+        "tp": 172.48471428571432,
+        "size": 6.28,
+        "score_bullish": 20,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 172.50500",
+          "OB Bearish @ 171.98500",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 27.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 171.56671428571428,
+        "exit_time": "2025-08-20 04:35:00",
+        "profit": -1070.65,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-20 05:15:00",
+        "entry_price": 171.562,
+        "sl": 171.25235714285716,
+        "tp": 172.33610714285714,
+        "size": 5.27,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 171.80700",
+          "OB Bearish @ 171.97000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 8.0,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 171.25235714285716,
+        "exit_time": "2025-08-20 09:10:00",
+        "profit": -1060.68,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-21 00:15:00",
+        "entry_price": 171.572,
+        "sl": 171.34185714285715,
+        "tp": 172.14735714285712,
+        "size": 7.02,
+        "score_bullish": 18,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 171.63800",
+          "OB Bearish @ 171.78700",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 29.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 172.14735714285712,
+        "exit_time": "2025-08-21 12:35:00",
+        "profit": 2625.35,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-26 00:15:00",
+        "entry_price": 171.542,
+        "sl": 171.29342857142856,
+        "tp": 172.1634285714286,
+        "size": 6.66,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 171.57300",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 16.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 171.29342857142856,
+        "exit_time": "2025-08-27 11:30:00",
+        "profit": -1076.07,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-28 14:15:00",
+        "entry_price": 171.356,
+        "sl": 171.0905,
+        "tp": 172.01975,
+        "size": 6.17,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 171.30900",
+          "OB Bearish @ 171.55100",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 15.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 172.01975,
+        "exit_time": "2025-09-01 02:25:00",
+        "profit": 2661.97,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-02 10:15:00",
+        "entry_price": 173.233,
+        "sl": 172.90878571428573,
+        "tp": 174.0435357142857,
+        "size": 5.18,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 172.75200",
+          "OB Bearish @ 172.82100",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 92.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 172.90878571428573,
+        "exit_time": "2025-09-02 11:25:00",
+        "profit": -1091.63,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-02 14:15:00",
+        "entry_price": 172.81,
+        "sl": 172.35035714285715,
+        "tp": 173.95910714285714,
+        "size": 3.62,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 172.73700",
+          "OB Bearish @ 173.01100",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 74.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 172.35035714285715,
+        "exit_time": "2025-09-09 11:30:00",
+        "profit": -1081.54,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-09 14:15:00",
+        "entry_price": 172.241,
+        "sl": 171.78374399999998,
+        "tp": 173.3841400000001,
+        "size": 3.6,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 172.93000",
+          "OB Bearish @ 172.32300",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 6.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 173.3841400000001,
+        "exit_time": "2025-09-12 11:40:00",
+        "profit": 2674.95,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-17 00:15:00",
+        "entry_price": 173.541,
+        "sl": 173.31192857142858,
+        "tp": 174.11367857142852,
+        "size": 7.37,
+        "score_bullish": 19,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 173.63200",
+          "OB Bearish @ 173.77500",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 76.1,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 173.31192857142858,
+        "exit_time": "2025-09-17 12:40:00",
+        "profit": -1097.37,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-18 05:15:00",
+        "entry_price": 173.735,
+        "sl": 173.4545,
+        "tp": 174.43625000000006,
+        "size": 5.96,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 173.64400",
+          "OB Bearish @ 173.65500",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 88.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 174.43625000000006,
+        "exit_time": "2025-09-18 11:50:00",
+        "profit": 2716.64,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-19 05:30:00",
+        "entry_price": 174.287,
+        "sl": 174.07785714285717,
+        "tp": 174.80985714285708,
+        "size": 8.19,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 174.37000",
+          "OB Bearish @ 174.39900",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 85.8,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 174.07785714285717,
+        "exit_time": "2025-09-19 06:45:00",
+        "profit": -1113.37,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-22 15:15:00",
+        "entry_price": 174.203,
+        "sl": 173.9702857142857,
+        "tp": 174.78478571428576,
+        "size": 7.28,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 174.04500",
+          "OB Bearish @ 174.24800",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 79.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 174.78478571428576,
+        "exit_time": "2025-09-25 02:45:00",
+        "profit": 2753.01,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-25 05:15:00",
+        "entry_price": 174.622,
+        "sl": 174.38135714285715,
+        "tp": 175.22360714285716,
+        "size": 7.22,
+        "score_bullish": 17,
+        "score_bearish": 14,
+        "entry_reasons": [
+          "OB Bullish @ 174.49000",
+          "OB Bearish @ 174.74700",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 86.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 174.38135714285715,
+        "exit_time": "2025-09-29 09:10:00",
+        "profit": -1129.34,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-29 10:45:00",
+        "entry_price": 174.262,
+        "sl": 173.95428571428573,
+        "tp": 175.03128571428567,
+        "size": 5.59,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 174.61000",
+          "OB Bearish @ 174.44400",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 26.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 173.95428571428573,
+        "exit_time": "2025-09-30 08:25:00",
+        "profit": -1118.08,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-30 10:15:00",
+        "entry_price": 173.86,
+        "sl": 173.5432857142857,
+        "tp": 174.65178571428578,
+        "size": 5.38,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 174.23200",
+          "OB Bearish @ 174.05400",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 12.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 173.5432857142857,
+        "exit_time": "2025-09-30 16:05:00",
+        "profit": -1107.55,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-01 00:15:00",
+        "entry_price": 173.443,
+        "sl": 173.24307142857145,
+        "tp": 173.9428214285714,
+        "size": 8.43,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 173.53000",
+          "OB Bearish @ 173.61100",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 3.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 173.24307142857145,
+        "exit_time": "2025-10-01 09:10:00",
+        "profit": -1095.51,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-02 05:45:00",
+        "entry_price": 172.693,
+        "sl": 172.38764285714288,
+        "tp": 173.45639285714284,
+        "size": 5.47,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 172.48900",
+          "OB Bearish @ 172.63800",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 17.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 172.38764285714288,
+        "exit_time": "2025-10-02 12:35:00",
+        "profit": -1085.7,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-03 00:30:00",
+        "entry_price": 172.47,
+        "sl": 172.2987857142857,
+        "tp": 172.8980357142857,
+        "size": 9.65,
+        "score_bullish": 16,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 172.49600",
+          "OB Bearish @ 172.47400",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 11.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 172.8980357142857,
+        "exit_time": "2025-10-03 04:05:00",
+        "profit": 2684.85,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-07 10:15:00",
+        "entry_price": 175.95,
+        "sl": 175.66671428571428,
+        "tp": 176.65821428571428,
+        "size": 5.98,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 175.94900",
+          "OB Bearish @ 176.07900",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 90.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 176.65821428571428,
+        "exit_time": "2025-10-07 19:40:00",
+        "profit": 2752.83,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-08 10:15:00",
+        "entry_price": 177.061,
+        "sl": 176.70935714285713,
+        "tp": 177.9401071428572,
+        "size": 4.94,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 176.95200",
+          "OB Bearish @ 177.05700",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 91.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 176.70935714285713,
+        "exit_time": "2025-10-10 06:50:00",
+        "profit": -1129.13,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-13 14:15:00",
+        "entry_price": 176.231,
+        "sl": 175.94299999999998,
+        "tp": 176.95100000000002,
+        "size": 5.97,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 176.44300",
+          "OB Bearish @ 176.55800",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 23.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 175.94299999999998,
+        "exit_time": "2025-10-13 14:55:00",
+        "profit": -1117.58,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-13 15:15:00",
+        "entry_price": 176.011,
+        "sl": 175.72214285714284,
+        "tp": 176.73314285714287,
+        "size": 5.89,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 176.44300",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 13.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 175.72214285714284,
+        "exit_time": "2025-10-14 09:00:00",
+        "profit": -1105.89,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-14 10:15:00",
+        "entry_price": 175.628,
+        "sl": 175.194908,
+        "tp": 176.71072999999996,
+        "size": 3.89,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 176.23000",
+          "OB Bearish @ 176.01500",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 11.0,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 175.194908,
+        "exit_time": "2025-10-17 10:00:00",
+        "profit": -1095.07,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-23 00:15:00",
+        "entry_price": 176.364,
+        "sl": 176.14907142857143,
+        "tp": 176.90132142857144,
+        "size": 7.76,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 176.10700",
+          "OB Bearish @ 176.37600",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 80.8,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 176.90132142857144,
+        "exit_time": "2025-10-23 09:45:00",
+        "profit": 2710.25,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-23 10:30:00",
+        "entry_price": 176.768,
+        "sl": 176.50635714285715,
+        "tp": 177.4221071428571,
+        "size": 6.53,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 176.69900",
+          "OB Bearish @ 176.98100",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 86.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 177.4221071428571,
+        "exit_time": "2025-10-23 19:10:00",
+        "profit": 2776.36,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-24 00:15:00",
+        "entry_price": 177.184,
+        "sl": 177.0157857142857,
+        "tp": 177.60453571428576,
+        "size": 10,
+        "score_bullish": 19,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 177.19200",
+          "OB Bearish @ 177.23300",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 88.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 177.60453571428576,
+        "exit_time": "2025-10-24 09:40:00",
+        "profit": 2733.48,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-24 10:15:00",
+        "entry_price": 177.348,
+        "sl": 177.07992857142858,
+        "tp": 178.0181785714286,
+        "size": 6.69,
+        "score_bullish": 17,
+        "score_bearish": 13,
+        "entry_reasons": [
+          "OB Bullish @ 177.50400",
+          "OB Bearish @ 177.62000",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 89.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 178.0181785714286,
+        "exit_time": "2025-10-27 01:00:00",
+        "profit": 2914.27,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-27 06:00:00",
+        "entry_price": 177.922,
+        "sl": 177.60635714285715,
+        "tp": 178.71110714285712,
+        "size": 5.83,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 177.79700",
+          "OB Bearish @ 178.14100",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 90.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 177.60635714285715,
+        "exit_time": "2025-10-28 04:05:00",
+        "profit": -1196.13,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-28 16:00:00",
+        "entry_price": 177.085,
+        "sl": 176.81478571428573,
+        "tp": 177.7605357142857,
+        "size": 6.74,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 177.14700",
+          "OB Bearish @ 177.27000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 26.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 176.81478571428573,
+        "exit_time": "2025-10-29 03:00:00",
+        "profit": -1183.81,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-29 05:15:00",
+        "entry_price": 176.986,
+        "sl": 176.51692857142856,
+        "tp": 178.15867857142854,
+        "size": 3.84,
+        "score_bullish": 16,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 176.69600",
+          "OB Bearish @ 176.99300",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 22.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 178.15867857142854,
+        "exit_time": "2025-10-30 09:40:00",
+        "profit": 2927.01,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-30 10:30:00",
+        "entry_price": 178.151,
+        "sl": 177.4802857142857,
+        "tp": 179.82778571428577,
+        "size": 2.75,
+        "score_bullish": 15,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 177.81800",
+          "OB Bearish @ 177.77700",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 73.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 177.4802857142857,
+        "exit_time": "2025-10-31 18:05:00",
+        "profit": -1198.9,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-04 06:00:00",
+        "entry_price": 177.397,
+        "sl": 177.1342857142857,
+        "tp": 178.0537857142857,
+        "size": 6.96,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 177.38200",
+          "OB Bearish @ 177.52500",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 29.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 177.1342857142857,
+        "exit_time": "2025-11-04 06:35:00",
+        "profit": -1188.52,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-04 10:15:00",
+        "entry_price": 176.877,
+        "sl": 176.4482142857143,
+        "tp": 177.94896428571428,
+        "size": 4.22,
+        "score_bullish": 15,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 176.81500",
+          "OB Bearish @ 177.07400",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 17.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 176.4482142857143,
+        "exit_time": "2025-11-04 12:00:00",
+        "profit": -1176.16,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-04 14:15:00",
+        "entry_price": 176.409,
+        "sl": 176.0202857142857,
+        "tp": 177.3807857142857,
+        "size": 4.61,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 176.81500",
+          "OB Bearish @ 176.56900",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 6.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 176.0202857142857,
+        "exit_time": "2025-11-05 02:55:00",
+        "profit": -1164.78,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-05 10:45:00",
+        "entry_price": 176.4,
+        "sl": 175.99842857142858,
+        "tp": 177.4039285714286,
+        "size": 4.42,
+        "score_bullish": 19,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 176.34800",
+          "OB Bearish @ 176.60600",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 24.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 177.4039285714286,
+        "exit_time": "2025-11-07 15:55:00",
+        "profit": 2884.29,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-11 10:15:00",
+        "entry_price": 178.31,
+        "sl": 178.0862857142857,
+        "tp": 178.86928571428575,
+        "size": 8.13,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 178.17400",
+          "OB Bearish @ 178.29800",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 90.9,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 178.86928571428575,
+        "exit_time": "2025-11-12 06:20:00",
+        "profit": 2955.55,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-12 10:30:00",
+        "entry_price": 179.244,
+        "sl": 178.93992857142857,
+        "tp": 180.00417857142858,
+        "size": 6.13,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 179.02100",
+          "OB Bearish @ 178.52800",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 98.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 180.00417857142858,
+        "exit_time": "2025-11-17 17:55:00",
+        "profit": 3028.93,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-18 00:15:00",
+        "entry_price": 179.87,
+        "sl": 179.67714285714285,
+        "tp": 180.3521428571429,
+        "size": 9.91,
+        "score_bullish": 19,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 179.77600",
+          "OB Bearish @ 179.93700",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 86.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 179.67714285714285,
+        "exit_time": "2025-11-18 06:15:00",
+        "profit": -1242.29,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-18 14:30:00",
+        "entry_price": 179.966,
+        "sl": 179.6942857142857,
+        "tp": 180.64528571428576,
+        "size": 6.96,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 179.94200",
+          "OB Bearish @ 179.91900",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 88.6,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 180.64528571428576,
+        "exit_time": "2025-11-19 12:35:00",
+        "profit": 3073.09,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-19 14:15:00",
+        "entry_price": 180.86,
+        "sl": 180.4732142857143,
+        "tp": 181.82696428571427,
+        "size": 5.01,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 180.67900",
+          "OB Bearish @ 180.26000",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 94.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 181.82696428571427,
+        "exit_time": "2025-11-20 16:05:00",
+        "profit": 3148.92,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-24 00:15:00",
+        "entry_price": 180.083,
+        "sl": 179.78814285714287,
+        "tp": 180.8201428571428,
+        "size": 6.74,
+        "score_bullish": 18,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 180.00100",
+          "OB Bearish @ 180.18200",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 14.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 180.8201428571428,
+        "exit_time": "2025-11-24 10:35:00",
+        "profit": 3229.42,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-25 10:45:00",
+        "entry_price": 180.407,
+        "sl": 180.10828571428573,
+        "tp": 181.15378571428573,
+        "size": 6.82,
+        "score_bullish": 17,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 180.39200",
+          "OB Bearish @ 180.57100",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 28.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 180.10828571428573,
+        "exit_time": "2025-11-25 11:45:00",
+        "profit": -1324.2,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-25 15:30:00",
+        "entry_price": 180.376,
+        "sl": 179.99264285714284,
+        "tp": 181.33439285714292,
+        "size": 5.26,
+        "score_bullish": 16,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 180.27600",
+          "OB Bearish @ 180.48500",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 27.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 181.33439285714292,
+        "exit_time": "2025-11-26 16:55:00",
+        "profit": 3276.75,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-27 14:15:00",
+        "entry_price": 181.08,
+        "sl": 180.84192857142858,
+        "tp": 181.6751785714286,
+        "size": 8.68,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 180.96100",
+          "OB Bearish @ 181.07300",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 72.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 180.84192857142858,
+        "exit_time": "2025-11-28 05:10:00",
+        "profit": -1343.2,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-01 05:15:00",
+        "entry_price": 180.215,
+        "sl": 179.848582,
+        "tp": 181.13104500000003,
+        "size": 5.59,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 180.89100",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 2.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 181.13104500000003,
+        "exit_time": "2025-12-02 10:25:00",
+        "profit": 3328.45,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-02 14:30:00",
+        "entry_price": 181.138,
+        "sl": 180.9052857142857,
+        "tp": 181.71978571428576,
+        "size": 9.02,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 180.99700",
+          "OB Bearish @ 181.10300",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 73.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 180.9052857142857,
+        "exit_time": "2025-12-02 17:50:00",
+        "profit": -1364.4,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-03 05:30:00",
+        "entry_price": 181.192,
+        "sl": 180.96978571428573,
+        "tp": 181.74753571428568,
+        "size": 9.35,
+        "score_bullish": 17,
+        "score_bearish": 14,
+        "entry_reasons": [
+          "OB Bullish @ 181.07700",
+          "OB Bearish @ 181.20300",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 76.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 180.96978571428573,
+        "exit_time": "2025-12-03 18:00:00",
+        "profit": -1350.51,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-04 05:30:00",
+        "entry_price": 181.278,
+        "sl": 180.97092857142857,
+        "tp": 182.04567857142854,
+        "size": 6.7,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 181.06600",
+          "OB Bearish @ 181.15700",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 87.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 180.97092857142857,
+        "exit_time": "2025-12-04 07:55:00",
+        "profit": -1337.3,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-04 14:15:00",
+        "entry_price": 180.465,
+        "sl": 180.13992857142858,
+        "tp": 181.27767857142857,
+        "size": 6.26,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 180.71800",
+          "OB Bearish @ 180.54900",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 25.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 180.13992857142858,
+        "exit_time": "2025-12-05 08:35:00",
+        "profit": -1322.72,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-05 10:15:00",
+        "entry_price": 180.491,
+        "sl": 180.0864285714286,
+        "tp": 181.50242857142854,
+        "size": 4.98,
+        "score_bullish": 16,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 180.13500",
+          "OB Bearish @ 180.31800",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 29.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 181.50242857142854,
+        "exit_time": "2025-12-09 01:15:00",
+        "profit": 3273.99,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-09 15:45:00",
+        "entry_price": 181.957,
+        "sl": 181.66771428571428,
+        "tp": 182.68021428571427,
+        "size": 7.14,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 181.81700",
+          "OB Bearish @ 181.95300",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 91.2,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 182.68021428571427,
+        "exit_time": "2025-12-11 21:15:00",
+        "profit": 3356.44,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-12 01:00:00",
+        "entry_price": 182.578,
+        "sl": 182.41642857142855,
+        "tp": 182.98192857142863,
+        "size": 10,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 182.64200",
+          "OB Bearish @ 182.69700",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 81.1,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 182.98192857142863,
+        "exit_time": "2025-12-12 14:50:00",
+        "profit": 2625.54,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-12 15:15:00",
+        "entry_price": 182.963,
+        "sl": 182.73585714285713,
+        "tp": 183.53085714285714,
+        "size": 9.5,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 182.79600",
+          "OB Bearish @ 182.88900",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 96.8,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 182.73585714285713,
+        "exit_time": "2025-12-12 18:30:00",
+        "profit": -1402.61,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-15 10:15:00",
+        "entry_price": 181.977,
+        "sl": 181.6257857142857,
+        "tp": 182.85503571428575,
+        "size": 6.08,
+        "score_bullish": 18,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 182.95500",
+          "OB Bearish @ 182.16200",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 11.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 181.6257857142857,
+        "exit_time": "2025-12-17 02:55:00",
+        "profit": -1388.0,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-17 06:00:00",
+        "entry_price": 181.821,
+        "sl": 181.5032142857143,
+        "tp": 182.6154642857142,
+        "size": 6.65,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 181.56500",
+          "OB Bearish @ 181.99300",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 16.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 182.6154642857142,
+        "exit_time": "2025-12-17 16:40:00",
+        "profit": 3434.07,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-18 00:45:00",
+        "entry_price": 182.69,
+        "sl": 182.5115,
+        "tp": 183.13624999999996,
+        "size": 10,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 182.76400",
+          "OB Bearish @ 182.79000",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 75.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 182.5115,
+        "exit_time": "2025-12-18 02:00:00",
+        "profit": -1160.25,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-18 10:30:00",
+        "entry_price": 182.813,
+        "sl": 182.54021428571428,
+        "tp": 183.49496428571425,
+        "size": 7.88,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 182.98600",
+          "OB Bearish @ 183.11200",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 78.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 182.54021428571428,
+        "exit_time": "2025-12-18 14:15:00",
+        "profit": -1397.21,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-19 05:15:00",
+        "entry_price": 182.693,
+        "sl": 182.41657142857144,
+        "tp": 183.38407142857142,
+        "size": 7.7,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 182.55700",
+          "OB Bearish @ 182.68200",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 70.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 183.38407142857142,
+        "exit_time": "2025-12-19 09:50:00",
+        "profit": 3458.81,
+        "result": "TP"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-22 00:30:00",
+        "entry_price": 184.564,
+        "sl": 184.34692857142855,
+        "tp": 185.1066785714286,
+        "size": 10,
+        "score_bullish": 19,
+        "score_bearish": 15,
+        "entry_reasons": [
+          "OB Bullish @ 184.59700",
+          "OB Bearish @ 184.72900",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 94.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 184.34692857142855,
+        "exit_time": "2025-12-22 00:50:00",
+        "profit": -1410.96,
+        "result": "SL"
+      },
+      {
+        "symbol": "EURJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-22 05:45:00",
+        "entry_price": 184.348,
+        "sl": 184.02100000000002,
+        "tp": 185.1655,
+        "size": 6.6,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 184.26600",
+          "OB Bearish @ 184.48900",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 87.5,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 184.02100000000002,
+        "exit_time": "2025-12-23 04:35:00",
+        "profit": -1402.83,
+        "result": "SL"
+      }
+    ]
+  },
+  "GBPJPY": {
+    "symbol": "GBPJPY",
+    "name": "GBP/JPY",
+    "period": "2025-07-31 to 2025-12-24",
+    "total_trades": 44,
+    "wins": 20,
+    "win_rate": 45.45,
+    "total_profit": 28737.2,
+    "final_capital": 128737.2,
+    "max_drawdown": 4.9,
+    "buy_stats": {
+      "trades": 36,
+      "wins": 16,
+      "profit": 22593.63
+    },
+    "sell_stats": {
+      "trades": 8,
+      "wins": 4,
+      "profit": 6143.57
+    },
+    "trades": [
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-01 16:00:00",
+        "entry_price": 197.436,
+        "sl": 197.05310400000002,
+        "tp": 198.39324,
+        "size": 4.02,
+        "score_bullish": 15,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 197.91100",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 19.0,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 197.05310400000002,
+        "exit_time": "2025-08-01 16:05:00",
+        "profit": -1000.51,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-04 06:00:00",
+        "entry_price": 196.279,
+        "sl": 195.78335714285714,
+        "tp": 197.51810714285713,
+        "size": 3.07,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 196.03200",
+          "OB Bearish @ 195.52800",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 23.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 195.78335714285714,
+        "exit_time": "2025-08-04 15:05:00",
+        "profit": -989.06,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-04 15:30:00",
+        "entry_price": 195.794,
+        "sl": 195.33714285714285,
+        "tp": 196.9361428571429,
+        "size": 3.3,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 196.30900",
+          "OB Bearish @ 196.34700",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 12.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 195.33714285714285,
+        "exit_time": "2025-08-04 19:00:00",
+        "profit": -979.96,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-05 10:30:00",
+        "entry_price": 195.709,
+        "sl": 195.35071428571428,
+        "tp": 196.60471428571432,
+        "size": 4.17,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 195.26100",
+          "OB Bearish @ 195.37800",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 15.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 196.60471428571432,
+        "exit_time": "2025-08-06 13:05:00",
+        "profit": 2427.83,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-14 10:45:00",
+        "entry_price": 198.767,
+        "sl": 198.27457142857145,
+        "tp": 199.99807142857136,
+        "size": 3.11,
+        "score_bullish": 15,
+        "score_bearish": 9,
+        "entry_reasons": [
+          "OB Bullish @ 198.62300",
+          "OB Bearish @ 198.96900",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 28.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.99807142857136,
+        "exit_time": "2025-08-14 18:05:00",
+        "profit": 2488.61,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-20 02:30:00",
+        "entry_price": 199.237,
+        "sl": 198.93699999999998,
+        "tp": 199.98700000000002,
+        "size": 5.23,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 198.94600",
+          "OB Bearish @ 199.15900",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 29.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 198.93699999999998,
+        "exit_time": "2025-08-20 03:55:00",
+        "profit": -1019.85,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-20 05:15:00",
+        "entry_price": 198.7,
+        "sl": 198.33849999999998,
+        "tp": 199.60375,
+        "size": 4.3,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 198.94600",
+          "OB Bearish @ 199.01300",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 4.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 198.33849999999998,
+        "exit_time": "2025-08-20 16:50:00",
+        "profit": -1010.39,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-20 17:15:00",
+        "entry_price": 198.27,
+        "sl": 197.807592,
+        "tp": 199.42602000000005,
+        "size": 3.32,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 198.74800",
+          "OB Bearish @ 198.76800",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 17.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.42602000000005,
+        "exit_time": "2025-08-22 12:20:00",
+        "profit": 2494.69,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-08-22 14:15:00",
+        "entry_price": 199.353,
+        "sl": 199.66071428571428,
+        "tp": 198.58371428571434,
+        "size": 5.12,
+        "score_bullish": 9,
+        "score_bearish": 18,
+        "entry_reasons": [
+          "OB Bullish @ 199.17900",
+          "OB Bearish @ 199.47000",
+          "BOS Bearish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 75.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 198.58371428571434,
+        "exit_time": "2025-08-22 17:15:00",
+        "profit": 2560.18,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-08-25 15:00:00",
+        "entry_price": 199.16,
+        "sl": 199.45892857142857,
+        "tp": 198.41267857142856,
+        "size": 5.4,
+        "score_bullish": 8,
+        "score_bearish": 19,
+        "entry_reasons": [
+          "OB Bullish @ 198.76900",
+          "OB Bearish @ 198.99700",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 78.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 198.41267857142856,
+        "exit_time": "2025-08-26 03:00:00",
+        "profit": 2623.1,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-08-29 02:45:00",
+        "entry_price": 198.357,
+        "sl": 198.05764285714287,
+        "tp": 199.10539285714282,
+        "size": 5.53,
+        "score_bullish": 17,
+        "score_bearish": 13,
+        "entry_reasons": [
+          "OB Bullish @ 198.28600",
+          "OB Bearish @ 198.60700",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 9.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 198.05764285714287,
+        "exit_time": "2025-08-29 11:20:00",
+        "profit": -1076.04,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-04 02:45:00",
+        "entry_price": 198.847,
+        "sl": 198.55578571428572,
+        "tp": 199.57503571428572,
+        "size": 5.63,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 198.91100",
+          "OB Bearish @ 199.15100",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 28.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.57503571428572,
+        "exit_time": "2025-09-04 16:40:00",
+        "profit": 2664.25,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-05 17:45:00",
+        "entry_price": 198.746,
+        "sl": 198.31757,
+        "tp": 199.81707500000005,
+        "size": 3.92,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 199.06500",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 28.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.81707500000005,
+        "exit_time": "2025-09-08 00:05:00",
+        "profit": 2729.1,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-09 15:30:00",
+        "entry_price": 199.072,
+        "sl": 198.65735714285714,
+        "tp": 200.10860714285718,
+        "size": 4.15,
+        "score_bullish": 16,
+        "score_bearish": 2,
+        "entry_reasons": [
+          "OB Bullish @ 198.89100",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 24.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 200.10860714285718,
+        "exit_time": "2025-09-12 11:25:00",
+        "profit": 2796.25,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-17 02:30:00",
+        "entry_price": 199.818,
+        "sl": 199.52528571428573,
+        "tp": 200.54978571428572,
+        "size": 6.03,
+        "score_bullish": 18,
+        "score_bearish": 13,
+        "entry_reasons": [
+          "OB Bullish @ 199.87600",
+          "OB Bearish @ 200.00700",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 16.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.52528571428573,
+        "exit_time": "2025-09-17 13:55:00",
+        "profit": -1147.29,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-17 15:15:00",
+        "entry_price": 199.802,
+        "sl": 199.4797142857143,
+        "tp": 200.60771428571422,
+        "size": 5.42,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 199.47800",
+          "OB Bearish @ 199.66700",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 25.4,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 200.60771428571422,
+        "exit_time": "2025-09-18 10:55:00",
+        "profit": 2838.53,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-19 15:15:00",
+        "entry_price": 199.535,
+        "sl": 199.13278571428572,
+        "tp": 200.54053571428568,
+        "size": 4.45,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 199.48900",
+          "OB Bearish @ 199.82500",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 9.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.13278571428572,
+        "exit_time": "2025-09-22 00:05:00",
+        "profit": -1163.4,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-22 03:00:00",
+        "entry_price": 199.382,
+        "sl": 199.1229285714286,
+        "tp": 200.02967857142855,
+        "size": 6.84,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 199.27400",
+          "OB Bearish @ 199.35800",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 14.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 200.02967857142855,
+        "exit_time": "2025-09-24 17:55:00",
+        "profit": 2879.58,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-09-26 15:30:00",
+        "entry_price": 200.049,
+        "sl": 200.34685714285717,
+        "tp": 199.3043571428571,
+        "size": 6.1,
+        "score_bullish": 13,
+        "score_bearish": 18,
+        "entry_reasons": [
+          "OB Bullish @ 200.03200",
+          "OB Bearish @ 200.12900",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 77.8,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 200.34685714285717,
+        "exit_time": "2025-09-26 16:30:00",
+        "profit": -1181.0,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-29 10:45:00",
+        "entry_price": 199.783,
+        "sl": 199.42385714285714,
+        "tp": 200.6808571428571,
+        "size": 5.01,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 199.98300",
+          "OB Bearish @ 200.05200",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 26.0,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.42385714285714,
+        "exit_time": "2025-09-29 17:25:00",
+        "profit": -1169.55,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-09-29 17:45:00",
+        "entry_price": 199.46,
+        "sl": 199.08542857142857,
+        "tp": 200.3964285714286,
+        "size": 4.75,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 199.89700",
+          "OB Bearish @ 199.99100",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 11.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 199.08542857142857,
+        "exit_time": "2025-09-30 09:55:00",
+        "profit": -1156.49,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-01 03:00:00",
+        "entry_price": 198.967,
+        "sl": 198.7141428571429,
+        "tp": 199.59914285714282,
+        "size": 6.97,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 198.78000",
+          "OB Bearish @ 198.86400",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 20.7,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 198.7141428571429,
+        "exit_time": "2025-10-01 07:50:00",
+        "profit": -1145.57,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-01 15:15:00",
+        "entry_price": 198.143,
+        "sl": 197.80914285714286,
+        "tp": 198.97764285714285,
+        "size": 5.23,
+        "score_bullish": 17,
+        "score_bearish": 14,
+        "entry_reasons": [
+          "OB Bullish @ 198.10700",
+          "OB Bearish @ 198.31400",
+          "BOS Bullish",
+          "Liquidity Sweep Low",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 8.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 197.80914285714286,
+        "exit_time": "2025-10-02 13:25:00",
+        "profit": -1134.95,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-03 02:45:00",
+        "entry_price": 197.797,
+        "sl": 197.50342857142857,
+        "tp": 198.53092857142855,
+        "size": 5.89,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 197.73500",
+          "OB Bearish @ 197.85600",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 13.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 198.53092857142855,
+        "exit_time": "2025-10-03 06:05:00",
+        "profit": 2809.85,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-10 15:15:00",
+        "entry_price": 202.644,
+        "sl": 202.1727857142857,
+        "tp": 203.82203571428573,
+        "size": 3.76,
+        "score_bullish": 17,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 203.10300",
+          "OB Bearish @ 202.74400",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 16.9,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 202.1727857142857,
+        "exit_time": "2025-10-10 23:50:00",
+        "profit": -1151.65,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-13 15:30:00",
+        "entry_price": 202.826,
+        "sl": 202.46514285714284,
+        "tp": 203.72814285714287,
+        "size": 4.86,
+        "score_bullish": 17,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 202.82600",
+          "OB Bearish @ 203.08700",
+          "BOS Bearish",
+          "Liquidity Sweep Low"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 29.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 202.46514285714284,
+        "exit_time": "2025-10-14 08:35:00",
+        "profit": -1139.95,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-14 10:30:00",
+        "entry_price": 201.477,
+        "sl": 200.954286,
+        "tp": 202.78378500000002,
+        "size": 3.32,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 203.29700",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 4.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 202.78378500000002,
+        "exit_time": "2025-10-16 08:20:00",
+        "profit": 2820.04,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-10-16 15:00:00",
+        "entry_price": 203.268,
+        "sl": 203.66892857142855,
+        "tp": 202.26567857142862,
+        "size": 4.44,
+        "score_bullish": 9,
+        "score_bearish": 18,
+        "entry_reasons": [
+          "OB Bullish @ 203.01800",
+          "OB Bearish @ 203.35400",
+          "BOS Bearish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 89.0,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 202.26567857142862,
+        "exit_time": "2025-10-16 19:20:00",
+        "profit": 2892.7,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-17 18:00:00",
+        "entry_price": 201.444,
+        "sl": 200.7520714285714,
+        "tp": 203.17382142857144,
+        "size": 2.64,
+        "score_bullish": 15,
+        "score_bearish": 3,
+        "entry_reasons": [
+          "OB Bullish @ 201.40400",
+          "BOS Bullish",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 28.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 203.17382142857144,
+        "exit_time": "2025-10-21 12:30:00",
+        "profit": 2968.37,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-10-27 15:15:00",
+        "entry_price": 203.762,
+        "sl": 204.12392857142856,
+        "tp": 202.8571785714286,
+        "size": 5.17,
+        "score_bullish": 8,
+        "score_bearish": 19,
+        "entry_reasons": [
+          "OB Bullish @ 203.53600",
+          "OB Bearish @ 204.05500",
+          "BOS Bearish",
+          "Liquidity Sweep High",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 85.7,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 204.12392857142856,
+        "exit_time": "2025-10-27 16:40:00",
+        "profit": -1216.26,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-28 16:00:00",
+        "entry_price": 202.093,
+        "sl": 201.68392857142857,
+        "tp": 203.11567857142853,
+        "size": 4.52,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 202.95800",
+          "OB Bearish @ 202.34300",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 2.0,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 201.68392857142857,
+        "exit_time": "2025-10-28 17:25:00",
+        "profit": -1201.85,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-28 17:45:00",
+        "entry_price": 201.716,
+        "sl": 201.264664,
+        "tp": 202.84434,
+        "size": 4.06,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 202.95800",
+          "OB Bearish @ 202.21600",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 2.1,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 201.264664,
+        "exit_time": "2025-10-29 03:00:00",
+        "profit": -1191.08,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-29 04:00:00",
+        "entry_price": 201.249,
+        "sl": 200.74864285714287,
+        "tp": 202.4998928571428,
+        "size": 3.63,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 201.23300",
+          "OB Bearish @ 201.61400",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 4.3,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 200.74864285714287,
+        "exit_time": "2025-10-29 16:25:00",
+        "profit": -1180.59,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-10-30 05:45:00",
+        "entry_price": 201.288,
+        "sl": 200.84051399999998,
+        "tp": 202.40671500000008,
+        "size": 4.01,
+        "score_bullish": 16,
+        "score_bearish": 8,
+        "entry_reasons": [
+          "OB Bullish @ 201.13900",
+          "OB Bearish @ 201.69600",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 19.9,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 202.40671500000008,
+        "exit_time": "2025-10-30 09:40:00",
+        "profit": 2915.93,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-11-03 14:45:00",
+        "entry_price": 202.566,
+        "sl": 202.93264285714287,
+        "tp": 201.64939285714286,
+        "size": 5.02,
+        "score_bullish": 8,
+        "score_bearish": 22,
+        "entry_reasons": [
+          "OB Bullish @ 202.29200",
+          "OB Bearish @ 202.51800",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep High",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 74.3,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 201.64939285714286,
+        "exit_time": "2025-11-04 08:10:00",
+        "profit": 2990.89,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-11-07 15:30:00",
+        "entry_price": 201.124,
+        "sl": 201.578352,
+        "tp": 199.98811999999998,
+        "size": 4.15,
+        "score_bullish": 8,
+        "score_bearish": 19,
+        "entry_reasons": [
+          "OB Bullish @ 200.64200",
+          "OB Bearish @ 200.99600",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 76.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 201.578352,
+        "exit_time": "2025-11-07 16:20:00",
+        "profit": -1225.61,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-14 15:15:00",
+        "entry_price": 202.561,
+        "sl": 202.08202599999998,
+        "tp": 203.75843500000008,
+        "size": 3.9,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 203.37200",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 14.2,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 203.75843500000008,
+        "exit_time": "2025-11-17 09:20:00",
+        "profit": 3035.5,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-11-21 17:30:00",
+        "entry_price": 204.649,
+        "sl": 204.043096,
+        "tp": 206.16376000000002,
+        "size": 3.16,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 204.51200",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 25.8,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 206.16376000000002,
+        "exit_time": "2025-11-26 10:15:00",
+        "profit": 3111.32,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-01 05:15:00",
+        "entry_price": 205.588,
+        "sl": 205.156864,
+        "tp": 206.66583999999995,
+        "size": 4.55,
+        "score_bullish": 17,
+        "score_bearish": 5,
+        "entry_reasons": [
+          "OB Bullish @ 206.40700",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 17.0,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 206.66583999999995,
+        "exit_time": "2025-12-03 11:35:00",
+        "profit": 3187.71,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-12 18:00:00",
+        "entry_price": 208.165,
+        "sl": 207.725716,
+        "tp": 209.26320999999996,
+        "size": 4.58,
+        "score_bullish": 17,
+        "score_bearish": 10,
+        "entry_reasons": [
+          "OB Bullish @ 208.46800",
+          "OB Bearish @ 208.61400",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 27.9,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 207.725716,
+        "exit_time": "2025-12-15 05:00:00",
+        "profit": -1307.75,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-15 05:15:00",
+        "entry_price": 207.622,
+        "sl": 207.23157142857144,
+        "tp": 208.59807142857144,
+        "size": 5.1,
+        "score_bullish": 15,
+        "score_bearish": 7,
+        "entry_reasons": [
+          "OB Bullish @ 208.21700",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 27.5,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 207.23157142857144,
+        "exit_time": "2025-12-15 07:25:00",
+        "profit": -1294.27,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-15 10:30:00",
+        "entry_price": 207.47,
+        "sl": 207.0467857142857,
+        "tp": 208.52803571428575,
+        "size": 4.66,
+        "score_bullish": 16,
+        "score_bearish": 11,
+        "entry_reasons": [
+          "OB Bullish @ 207.23200",
+          "OB Bearish @ 207.41100",
+          "BOS Bullish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 21.6,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 207.0467857142857,
+        "exit_time": "2025-12-16 03:35:00",
+        "profit": -1281.92,
+        "result": "SL"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "BUY",
+        "entry_time": "2025-12-16 04:00:00",
+        "entry_price": 207.013,
+        "sl": 206.57585714285716,
+        "tp": 208.10585714285713,
+        "size": 4.46,
+        "score_bullish": 15,
+        "score_bearish": 12,
+        "entry_reasons": [
+          "OB Bullish @ 207.55900",
+          "OB Bearish @ 207.31600",
+          "BOS Bearish",
+          "Liquidity Sweep Low",
+          "LTF M5 Bearish"
+        ],
+        "htf_analysis": {
+          "trend": "BULLISH",
+          "price_position": 1.9,
+          "zone": "DEEP_DISCOUNT"
+        },
+        "exit_price": 208.10585714285713,
+        "exit_time": "2025-12-17 17:35:00",
+        "profit": 3168.19,
+        "result": "TP"
+      },
+      {
+        "symbol": "GBPJPY",
+        "signal": "SELL",
+        "entry_time": "2025-12-18 14:45:00",
+        "entry_price": 208.528,
+        "sl": 209.02321428571426,
+        "tp": 207.28996428571432,
+        "size": 4.04,
+        "score_bullish": 10,
+        "score_bearish": 20,
+        "entry_reasons": [
+          "OB Bullish @ 207.97200",
+          "OB Bearish @ 208.12000",
+          "BOS Bullish",
+          "BOS Bearish",
+          "Liquidity Sweep High",
+          "LTF M5 Bullish"
+        ],
+        "htf_analysis": {
+          "trend": "BEARISH",
+          "price_position": 79.4,
+          "zone": "DEEP_PREMIUM"
+        },
+        "exit_price": 209.02321428571426,
+        "exit_time": "2025-12-19 08:40:00",
+        "profit": -1300.43,
+        "result": "SL"
+      }
+    ]
+  }
+}

@@ -1,0 +1,1268 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+Paper Position Monitor
+======================
+Background asyncio task — polls every 15s, checks SL/TP of all open
+paper positions using live MT5 bid/ask prices.
+
+On close:
+  1. Sends detailed Telegram message [PAPER] via post_trade_notifier
+  2. Saves JSON to executed-trade/{symbol}_{ticket}_PAPER.json
+  3. Triggers AI post-trade analysis (AIAnalysisScheduler)
+  4. Sends AI Telegram summary 5s later
+"""
+
+import asyncio
+import importlib.util
+import logging
+import os
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set
+
+import aiohttp
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+# ── Telegram config ───────────────────────────────────────────────────────────
+_TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw")
+_TG_CHAT  = os.environ.get("TELEGRAM_CHAT_ID",  "-1002724439915")
+_TG_URL   = f"https://api.telegram.org/bot{_TG_TOKEN}/sendMessage"
+
+# ── Lazy-load post_trade_notifier ─────────────────────────────────────────────
+_backend_dir = Path(__file__).parent.parent
+
+def _load_module(name: str, filepath: str):
+    try:
+        spec = importlib.util.spec_from_file_location(name, filepath)
+        mod  = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        logger.warning(f"Could not load {name}: {e}")
+        return None
+
+_ptn_mod = _load_module(
+    "post_trade_notifier",
+    str(_backend_dir / "post_trade_notifier.py"),
+)
+_ais_mod = _load_module(
+    "ai_analysis_scheduler",
+    str(_backend_dir / "ai_analysis_scheduler.py"),
+)
+
+_send_detailed_analysis = getattr(_ptn_mod, "send_detailed_analysis", None)
+_build_analysis         = getattr(_ptn_mod, "build_analysis", None)
+_ai_scheduler           = getattr(_ais_mod, "ai_analysis_scheduler", None)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Telegram helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+async def _tg_send(session: aiohttp.ClientSession, text: str) -> None:
+    try:
+        payload = {
+            "chat_id":    _TG_CHAT,
+            "text":       text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        async with session.post(_TG_URL, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as r:
+            if r.status != 200:
+                body = await r.text()
+                logger.warning(f"[PAPER] Telegram error {r.status}: {body[:200]}")
+    except Exception as e:
+        logger.warning(f"[PAPER] Telegram send failed: {e}")
+
+
+async def _send_paper_open_notification(
+    session:  aiohttp.ClientSession,
+    position: Dict,
+    balance:  float,
+) -> None:
+    """Telegram message when a paper position is opened."""
+    symbol  = position.get("symbol", "?")
+    action  = position.get("action", "?")
+    volume  = position.get("volume", 0.01)
+    entry   = position.get("entry_price", 0)
+    sl      = position.get("stop_loss",   0)
+    tp      = position.get("take_profit",  0)
+    ticket  = position.get("ticket", 0)
+    meta    = position.get("signal_metadata", {}) or {}
+    dp      = 3 if "JPY" in symbol.upper() else (2 if "XAU" in symbol.upper() else 5)
+
+    h4_dir   = meta.get("h4_direction", "N/A")
+    h4_conf  = meta.get("score_bullish", 0) if action == "BUY" else meta.get("score_bearish", 0)
+    h4_opp   = meta.get("score_bearish", 0) if action == "BUY" else meta.get("score_bullish", 0)
+    h4_ratio = h4_opp / (h4_conf + h4_opp) if (h4_conf + h4_opp) > 0 else 0
+    m15_conf = meta.get("m15_confluence", 0)
+    m15_opp  = meta.get("m15_opposing",   0)
+    m15_ratio = float(meta.get("opposing_ratio", 0) or 0)
+
+    try:
+        sl_dist = abs(entry - sl)
+        tp_dist = abs(tp - entry)
+        rr = f"1:{tp_dist/sl_dist:.1f}" if sl_dist else "N/A"
+    except Exception:
+        rr = "N/A"
+
+    action_emoji = "🟢" if action == "BUY" else "🔴"
+    text = (
+        f"<b>[PAPER] 🔵 TRADE OUVERT — {symbol}</b>\n"
+        f"📊 {action_emoji} {action} | {volume} lots | R:R {rr} | #{ticket}\n"
+        f"📍 Entry: <code>{entry:.{dp}f}</code> | SL: <code>{sl:.{dp}f}</code> | TP: <code>{tp:.{dp}f}</code>\n"
+        f"🧠 H4: {h4_dir} | Conf: {int(h4_conf)} | Opp: {int(h4_opp)} ({h4_ratio:.0%})\n"
+        f"📊 M15: Conf: {m15_conf} | Opp: {m15_opp} ({m15_ratio:.0%})\n"
+        f"💰 Virtual Balance: <b>${balance:.2f}</b>"
+    )
+    await _tg_send(session, text)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PaperPositionMonitor
+# ─────────────────────────────────────────────────────────────────────────────
+
+class PaperPositionMonitor:
+    """
+    Async background monitor for paper positions.
+    - Every POLL_INTERVAL (15s): checks SL/TP of open positions
+    - Every SIGNAL_INTERVAL (60s): runs strategy signal generation
+    """
+
+    POLL_INTERVAL   = 15   # seconds — position SL/TP check
+    SIGNAL_INTERVAL = 60   # seconds — strategy signal generation
+
+    def __init__(self):
+        self._task:               Optional[asyncio.Task] = None
+        self._running:            bool                   = False
+        self._db                  = None
+        self._mt5_conn            = None
+        self._processed_signals:  Set[str]               = set()
+        self._last_signal_check:  float                  = 0.0
+
+    def set_dependencies(self, db, mt5_conn) -> None:
+        self._db       = db
+        self._mt5_conn = mt5_conn
+
+    def start(self, db=None, mt5_conn=None) -> bool:
+        if self._running:
+            logger.info("[PAPER] Monitor already running")
+            return False
+        if db is not None:
+            self._db = db
+        if mt5_conn is not None:
+            self._mt5_conn = mt5_conn
+        self._running = True
+        self._task = asyncio.create_task(self._loop())
+        logger.info("[PAPER] Position monitor started")
+        return True
+
+    async def stop(self) -> None:
+        self._running = False
+        if self._task and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        logger.info("[PAPER] Position monitor stopped")
+
+    async def _loop(self) -> None:
+        import time
+        logger.info("[PAPER] Monitor loop running")
+        while self._running:
+            try:
+                await self._check_all_positions()
+
+                now = time.monotonic()
+                if now - self._last_signal_check >= self.SIGNAL_INTERVAL:
+                    self._last_signal_check = now
+                    await self._check_signals()
+
+            except Exception as e:
+                logger.error(f"[PAPER] Monitor loop error: {e}")
+            await asyncio.sleep(self.POLL_INTERVAL)
+        logger.info("[PAPER] Monitor loop exited")
+
+    # ── Strategy signal generation ────────────────────────────────────────────
+
+    # ── Dedicated paper signal log collection ────────────────────────────────
+    PAPER_SIGNAL_COL = "paper_signal_logs"
+    MOMENTUM_REBALANCE_COL = "paper_momentum_rebalance"  # FIX 4: track rebalance dates
+
+    async def _log_paper_signal(
+        self,
+        db,
+        account_id:    str,
+        strategy_name: str,
+        symbol:        str,
+        signal_value:  str,   # "BUY" | "SELL" | "HOLD"
+        confidence:    float,
+        entry_price:   float,
+        executed:      bool,
+        reason:        str,
+        reasons_list:  List[str],
+    ) -> None:
+        """Write one row to paper_signal_logs (completely isolated from signal_logs)."""
+        if db is None:
+            return
+        try:
+            await db[self.PAPER_SIGNAL_COL].insert_one({
+                "account_id":    account_id,
+                "strategy_name": strategy_name,
+                "symbol":        symbol,
+                "signal":        signal_value,
+                "confidence":    round(confidence, 2),
+                "entry_price":   entry_price,
+                "executed":      executed,
+                "reason":        reason,
+                "reasons":       reasons_list[:6],   # first 6 reasons
+                "timestamp":     datetime.now(timezone.utc).isoformat(),
+                "is_paper":      True,
+            })
+        except Exception as e:
+            logger.debug(f"[PAPER] Signal log write failed: {e}")
+
+    # ── FIX 4: MOMENTUM_CROSS_ASSET rebalance tracking ─────────────────────────
+
+    async def _get_momentum_last_rebalance(
+        self,
+        db,
+        account_id: str,
+    ) -> Optional[str]:
+        """Get last rebalance month (e.g. '2026-02') for MOMENTUM_CROSS_ASSET."""
+        if db is None:
+            return None
+        try:
+            doc = await db[self.MOMENTUM_REBALANCE_COL].find_one(
+                {"account_id": account_id}
+            )
+            return doc.get("last_rebalance_month") if doc else None
+        except Exception:
+            return None
+
+    async def _set_momentum_last_rebalance(
+        self,
+        db,
+        account_id: str,
+        month_str:  str,   # e.g. "2026-02"
+    ) -> None:
+        """Update last rebalance month for MOMENTUM_CROSS_ASSET."""
+        if db is None:
+            return
+        try:
+            await db[self.MOMENTUM_REBALANCE_COL].update_one(
+                {"account_id": account_id},
+                {
+                    "$set": {
+                        "last_rebalance_month": month_str,
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                },
+                upsert=True,
+            )
+            logger.info(f"[PAPER] MOMENTUM_CROSS_ASSET rebalance recorded: {account_id} → {month_str}")
+        except Exception as e:
+            logger.debug(f"[PAPER] Rebalance tracking write failed: {e}")
+
+    async def _check_signals(self) -> None:
+        """
+        Run strategy analysis for each running paper account.
+        Logs ALL signals (BUY/SELL/HOLD) to paper_signal_logs.
+        Opens paper positions only for actionable BUY/SELL signals.
+        """
+        from paper_trading.paper_engine import paper_engine
+
+        db = self._db
+        if db is None:
+            return
+
+        try:
+            from strategies.strategy_factory import StrategyFactory
+            from strategies.base_strategy import Signal
+        except Exception as _imp_err:
+            logger.error(
+                f"[PAPER] Strategy imports failed — skipping signal check: {_imp_err}",
+                exc_info=True,
+            )
+            return
+
+        try:
+            accounts = await paper_engine.list_accounts(db)
+        except Exception as _db_err:
+            logger.error(f"[PAPER] Cannot load accounts: {_db_err}", exc_info=True)
+            return
+
+        running = [a for a in accounts if a.get("is_running")]
+        if not running:
+            logger.debug("[PAPER] No running accounts — skip signal check")
+            return
+
+        logger.info(
+            f"[PAPER] Signal check: {len(running)} running account(s) — "
+            + ", ".join(f"{a.get('strategy','')}[{','.join(a.get('symbols',[]))}]" for a in running)
+        )
+
+        # Refresh USDJPY rate at the start of every signal cycle so JPY lot sizes
+        # use the current market rate (not the stale default 155.0)
+        try:
+            from paper_trading.paper_engine import update_usdjpy_rate
+            _usdjpy_df = await self._get_candles("USDJPY", 5, 5)
+            if _usdjpy_df is not None and not _usdjpy_df.empty:
+                update_usdjpy_rate(float(_usdjpy_df["close"].iloc[-1]))
+        except Exception:
+            pass
+
+        # Fetch ForexFactory news events (shared cache, async)
+        # MACRO_NEWS_SNIPER's internal urllib fetcher gets HTTP 429 in Docker,
+        # so we fetch once here and pass via kwargs.
+        _news_events: List[Dict] = []
+        try:
+            import time as _time
+            _FF_URL   = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+            _LOCAL_URL = "http://127.0.0.1:8000/api/economic-calendar/events"
+            _now_t    = _time.time()
+            if not hasattr(self, "_news_cache"):
+                self._news_cache = {"events": [], "fetched_at": 0.0, "retry_after": 0.0}
+            _cache = self._news_cache
+            _ttl = 1800  # 30 min normal TTL
+            _need_refresh = (_now_t - _cache["fetched_at"] > _ttl) and (_now_t > _cache.get("retry_after", 0))
+            if _need_refresh:
+                _fetched = False
+                async with aiohttp.ClientSession() as _sess:
+                    # Try 1: ForexFactory direct
+                    try:
+                        async with _sess.get(_FF_URL, timeout=aiohttp.ClientTimeout(total=10)) as _resp:
+                            if _resp.status == 200:
+                                _all_events = await _resp.json()
+                                _news_events = [e for e in _all_events if e.get("impact") == "High"]
+                                _cache.update({"events": _news_events, "fetched_at": _now_t, "retry_after": 0})
+                                logger.info(f"[PAPER] ForexFactory news refreshed: {len(_news_events)} high-impact events")
+                                _fetched = True
+                            else:
+                                logger.debug(f"[PAPER] ForexFactory returned {_resp.status}")
+                    except Exception:
+                        pass
+                    # Try 2: local backend API (avoids rate-limit)
+                    if not _fetched:
+                        try:
+                            async with _sess.get(_LOCAL_URL, timeout=aiohttp.ClientTimeout(total=5)) as _resp2:
+                                if _resp2.status == 200:
+                                    _data = await _resp2.json()
+                                    _all_events = _data.get("events", [])
+                                    _news_events = [e for e in _all_events if e.get("impact") == "High"]
+                                    _cache.update({"events": _news_events, "fetched_at": _now_t, "retry_after": 0})
+                                    logger.info(f"[PAPER] News via local API: {len(_news_events)} high-impact events")
+                                    _fetched = True
+                        except Exception:
+                            pass
+                    # Backoff on complete failure: retry in 5 min (not every 15s cycle)
+                    if not _fetched:
+                        _cache["retry_after"] = _now_t + 300
+                        logger.warning("[PAPER] News fetch failed (429/timeout) — retry in 5 min")
+                _news_events = _cache.get("events", [])
+            else:
+                _news_events = _cache.get("events", [])
+        except Exception as _nws_err:
+            logger.debug(f"[PAPER] News fetch error: {_nws_err}")
+            _news_events = getattr(self, "_news_cache", {}).get("events", [])
+
+        # Strategies that need H4 + M5 (standard SMC bundle)
+        _SMC_STRATEGY_NAMES = {
+            "TRADING_SASHA",
+            "SMC_ICT_LIQUIDITY", "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_BEST",
+            "ICT_KILLZONE_JUDAS",
+            "TJR",
+            "BB_SQUEEZE_SCALPING",  # needs H4 regime + M5 for squeeze detection
+        }
+
+        # Strategies paused/disabled — skip signal generation entirely
+        _DISABLED_STRATEGIES = {
+            "STATISTICAL_ARBITRAGE",  # 0W/11L on 24 fev — disabled pending review
+        }
+
+        # BB_SQUEEZE daily trade cap: max 5 trades per symbol per day
+        _BB_SQUEEZE_MAX_DAILY = 5
+        _today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        # Extra timeframes per strategy: {strategy_name: {kwarg_name: mt5_tf_constant}}
+        # H1=16385  D1=16408  W1=32769
+        _EXTRA_TF: Dict[str, Dict[str, int]] = {
+            "JUAN_SWING_FIB":           {"df_h1": 16385, "df_d1": 16408},
+            "PEPIJN_PYRAMID":           {"df_h1": 16385, "df_m5": 5},
+            "PAUL_COT_FUNDAMENTAL":     {"df_h1": 16385, "df_h4": 16388},  # H4 added for trend bias
+            "CHOON_SCALP":              {"df_h1": 16385, "df_m5": 5, "df_h4": 16388},  # H4 added
+            "MACRO_NEWS_SNIPER":        {"df_h1": 16385, "df_m5": 5},
+            "TRIPLE_RSI_MEAN_REVERSION":{"df_d1": 16408, "df_h4": 16388},  # H4 fallback + D1 primary
+            "STATISTICAL_ARBITRAGE":    {"df_h1": 16385},   # disabled — kept for data integrity
+            "MOMENTUM_CROSS_ASSET":     {"df_d1": 16408},   # D1 for 12-mo momentum
+            # New high-edge strategies
+            "ASIAN_RANGE_BREAKOUT":     {"df_h4": 16388},                       # H4 for trend + swing targets
+            "EMA_PULLBACK_TREND":       {"df_h4": 16388, "df_m5": 5},           # H4 EMA stack + M5 reversal candle
+            "KILLZONE_ORDER_BLOCK":     {"df_h4": 16388, "df_m5": 5},           # H4 bias + M5 displacement
+            # Leaderboard-grade strategies
+            "ICT_SILVER_BULLET":        {"df_h4": 16388, "df_m5": 5},           # H4 bias + M5 sweep/FVG/MSS
+            "ICT_KILLZONE_JUDAS":       {"df_h4": 16388, "df_m5": 5},           # H4 bias + M5 Judas/MSS/FVG
+            "ORB_LONDON_OPEN":          {"df_h4": 16388, "df_m5": 5},           # H4 EMA50 + M5 ORB range build
+            "LIQUIDITY_SWEEP_REVERSAL": {"df_h4": 16388, "df_m5": 5},           # H4 levels + M5 FVG trigger
+            "VWAP_INSTITUTIONAL_REVERSAL": {"df_h4": 16388, "df_m5": 5},       # H4 bias + M5 rejection candle
+            "QNN_REGIME":                  {"df_h4": 16388, "df_m5": 5},       # H4 RF regime training + M5 displacement
+        }
+
+        # Multi-symbol basket strategies: pre-fetch all basket members' data
+        # {strategy_name: {"tf": mt5_tf_const, "count": bars, "symbols": [...]}}
+        _BASKET_STRATEGIES: Dict[str, Dict] = {
+            "STATISTICAL_ARBITRAGE": {
+                "tf":      16385,  # H1
+                "count":   120,
+                "kwarg":   "df_basket",
+                "symbols": ["EURUSD", "GBPUSD", "AUDUSD", "NZDUSD",
+                            "USDJPY", "GBPJPY", "EURJPY",
+                            "XAUUSD", "XAGUSD", "US100.cash", "US30.cash"],
+            },
+            "MOMENTUM_CROSS_ASSET": {
+                "tf":      16408,  # D1
+                "count":   310,
+                "kwarg":   "df_basket",
+                "symbols": ["EURUSD", "GBPUSD", "USDJPY",
+                            "GBPJPY", "EURJPY", "AUDUSD", "NZDUSD",
+                            "XAUUSD", "XAGUSD", "US100.cash", "US30.cash"],
+            },
+        }
+
+        for account in running:
+            strategy_name = account.get("strategy", "")
+            symbols       = account.get("symbols", [])
+            account_id    = account.get("account_id", "")
+
+            # Skip disabled strategies entirely
+            if strategy_name in _DISABLED_STRATEGIES:
+                logger.info(f"[PAPER] {strategy_name} is disabled — skipping")
+                continue
+
+            for symbol in symbols:
+                try:
+                    logger.info(f"[PAPER] Scanning {strategy_name} / {symbol} ...")
+
+                    # Fetch M15 data (main timeframe)
+                    df_m15 = await self._get_candles(symbol, 15, 300)
+                    if df_m15 is None or df_m15.empty:
+                        msg = (
+                            f"No M15 candle data for {symbol}. "
+                            "Check: 1) symbol name matches MT5 exactly, "
+                            "2) MT5 bridge is running, "
+                            "3) symbol is in Market Watch."
+                        )
+                        logger.warning(f"[PAPER] {msg}")
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            "HOLD", 0, 0, False, msg, [],
+                        )
+                        continue
+
+                    # Build indicators dict expected by strategies that use the
+                    # legacy analyze(df, index, indicators, **kwargs) signature
+                    # (e.g. TRADING_SASHA).  Strategies with the newer signature
+                    # ignore unknown kwargs via **kwargs.
+                    _last = df_m15.iloc[-1]
+                    def _safe(col: str):
+                        v = _last.get(col) if hasattr(_last, "get") else getattr(_last, col, None)
+                        import math
+                        return float(v) if v is not None and not (isinstance(v, float) and math.isnan(v)) else None
+                    _indicators = {
+                        "atr":    _safe("atr"),
+                        "sma_20": _safe("sma_20"),
+                        "sma_50": _safe("sma_50"),
+                        "rsi":    _safe("rsi"),
+                        # Empty SMC lists — strategy will compute them from df itself
+                        "fvg_bullish": [], "fvg_bearish": [],
+                        "ob_bullish":  [], "ob_bearish":  [],
+                        "bos": [], "mss": [], "sweeps": [],
+                    }
+
+                    market_data = {
+                        "df":         df_m15,
+                        "symbol":     symbol,
+                        "timeframe":  15,
+                        "index":      len(df_m15) - 1,
+                        "indicators": _indicators,
+                    }
+                    extra_kwargs: Dict = {}
+
+                    if strategy_name in _SMC_STRATEGY_NAMES:
+                        df_h4 = await self._get_candles(symbol, 16388, 200)
+                        if df_h4 is not None and not df_h4.empty:
+                            extra_kwargs["df_h4"] = df_h4
+                        df_m5 = await self._get_candles(symbol, 5, 300)
+                        if df_m5 is not None and not df_m5.empty:
+                            extra_kwargs["df_m5"] = df_m5
+                        extra_kwargs["current_time"] = datetime.now(timezone.utc)
+
+                    # Fetch extra timeframes for new strategies (H1, D1, etc.)
+                    if strategy_name in _EXTRA_TF:
+                        for kwarg_name, tf_const in _EXTRA_TF[strategy_name].items():
+                            count_extra = 310 if tf_const == 16408 else 260  # D1 needs more bars
+                            df_extra = await self._get_candles(symbol, tf_const, count_extra)
+                            if df_extra is not None and not df_extra.empty:
+                                extra_kwargs[kwarg_name] = df_extra
+                        extra_kwargs.setdefault("current_time", datetime.now(timezone.utc))
+                        # New strategies also benefit from H4 + M5 if not already fetched
+                        if "df_h4" not in extra_kwargs:
+                            df_h4_extra = await self._get_candles(symbol, 16388, 200)
+                            if df_h4_extra is not None and not df_h4_extra.empty:
+                                extra_kwargs["df_h4"] = df_h4_extra
+                        if "df_m5" not in extra_kwargs:
+                            df_m5_extra = await self._get_candles(symbol, 5, 300)
+                            if df_m5_extra is not None and not df_m5_extra.empty:
+                                extra_kwargs["df_m5"] = df_m5_extra
+
+                    # Fetch basket data for multi-symbol strategies (parallel coroutines)
+                    if strategy_name in _BASKET_STRATEGIES:
+                        cfg       = _BASKET_STRATEGIES[strategy_name]
+                        b_tf      = cfg["tf"]
+                        b_count   = cfg["count"]
+                        b_kwarg   = cfg["kwarg"]
+                        b_symbols = [s for s in cfg["symbols"] if s != symbol]
+
+                        # Fetch all basket members concurrently
+                        basket_tasks = [
+                            self._get_candles(s, b_tf, b_count)
+                            for s in b_symbols
+                        ]
+                        basket_results = await asyncio.gather(*basket_tasks, return_exceptions=True)
+
+                        df_basket: Dict[str, "pd.DataFrame"] = {}
+                        for s, res in zip(b_symbols, basket_results):
+                            if isinstance(res, pd.DataFrame) and not res.empty:
+                                df_basket[s] = res
+                            elif not isinstance(res, Exception) and res is not None:
+                                pass  # None or empty → skip
+
+                        if df_basket:
+                            extra_kwargs[b_kwarg] = df_basket
+                            logger.debug(
+                                f"[PAPER] {strategy_name} basket loaded: "
+                                f"{len(df_basket)}/{len(b_symbols)} symbols"
+                            )
+
+                        extra_kwargs.setdefault("current_time", datetime.now(timezone.utc))
+
+                    # TJR: fetch SMT correlated pair H4 data (df_smt)
+                    if strategy_name == "TJR":
+                        _TJR_SMT_PAIRS = {
+                            "EURUSD": "GBPUSD", "GBPUSD": "EURUSD",
+                            "USDJPY": "GBPJPY", "GBPJPY": "USDJPY",
+                            "XAUUSD": "XAGUSD", "XAGUSD": "XAUUSD",
+                        }
+                        smt_pair = _TJR_SMT_PAIRS.get(symbol.upper())
+                        if smt_pair:
+                            df_smt = await self._get_candles(smt_pair, 16388, 200)
+                            if df_smt is not None and not df_smt.empty:
+                                extra_kwargs["df_smt"] = df_smt
+
+                    # Pass pre-fetched news events to MACRO_NEWS_SNIPER
+                    if strategy_name == "MACRO_NEWS_SNIPER" and _news_events:
+                        extra_kwargs["news_events"] = _news_events
+
+                    # FIX 4: MOMENTUM_CROSS_ASSET — fetch last rebalance date
+                    if strategy_name == "MOMENTUM_CROSS_ASSET":
+                        last_rebal = await self._get_momentum_last_rebalance(db, account_id)
+                        extra_kwargs["last_rebalance_date"] = last_rebal
+
+                    # BB_SQUEEZE daily cap: count today's executed trades for this symbol
+                    if strategy_name == "BB_SQUEEZE_SCALPING":
+                        _bb_today_count = await db["paper_trades"].count_documents({
+                            "account_id": account_id,
+                            "symbol":     symbol,
+                            "opened_at":  {"$gte": f"{_today_str}T00:00:00"},
+                        })
+                        if _bb_today_count >= _BB_SQUEEZE_MAX_DAILY:
+                            await self._log_paper_signal(
+                                db, account_id, strategy_name, symbol,
+                                "HOLD", 0, 0, False,
+                                f"BB_SQUEEZE daily cap reached ({_bb_today_count}/{_BB_SQUEEZE_MAX_DAILY} trades today)",
+                                [],
+                            )
+                            continue
+
+                    strategy = StrategyFactory.create(strategy_name, symbol, 15)
+                    if not strategy:
+                        available = StrategyFactory.list_strategies()
+                        msg = (
+                            f"Strategy '{strategy_name}' not found in registry. "
+                            f"Available: {available}"
+                        )
+                        logger.error(f"[PAPER] {msg}")
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            "HOLD", 0, 0, False, msg, [],
+                        )
+                        continue
+
+                    signal = strategy.analyze(**market_data, **extra_kwargs)
+
+                    # Ensure signal.symbol is set for correct _calc_volume() pip lookup
+                    if not getattr(signal, "symbol", None):
+                        signal.symbol = symbol
+
+                    sig_value   = signal.signal.value   # "BUY" | "SELL" | "HOLD"
+                    confidence  = signal.confidence or 0
+                    entry_price = signal.entry_price or float(df_m15.iloc[-1]["close"])
+                    reasons     = getattr(signal, "reasons", []) or []
+                    reason_str  = " | ".join(reasons[:4]) if reasons else "No setup detected"
+
+                    logger.debug(
+                        f"[PAPER] {strategy_name}/{symbol} → {sig_value} "
+                        f"conf={confidence:.1f}% | {reason_str[:120]}"
+                    )
+
+                    # ── HOLD: log and skip ────────────────────────────────────
+                    if signal.signal == Signal.HOLD:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            "HOLD", confidence, entry_price, False, reason_str, reasons,
+                        )
+                        continue
+
+                    # ── BUY / SELL: deduplication (1 per symbol per hour) ─────
+                    sig_key = (
+                        f"{account_id}_{symbol}_{sig_value}_"
+                        f"{datetime.now(timezone.utc).strftime('%Y%m%d%H')}"
+                    )
+                    if sig_key in self._processed_signals:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price,
+                            False, "Duplicate signal — already processed this hour", reasons,
+                        )
+                        continue
+
+                    # ── Check for existing open position on this symbol ───────
+                    open_pos = await paper_engine.get_open_positions(db, account_id)
+                    if any(p["symbol"] == symbol for p in open_pos):
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price,
+                            False, f"Position already open on {symbol}", reasons,
+                        )
+                        continue
+
+                    self._processed_signals.add(sig_key)
+                    if len(self._processed_signals) > 500:
+                        self._processed_signals.clear()
+
+                    # Fill price: prefer signal.entry_price (set by strategy), fall back to M15 close
+                    market_close = float(df_m15["close"].iloc[-1])
+                    sig_entry    = signal.entry_price or 0
+                    actual_entry = sig_entry if sig_entry > 0 else market_close
+                    sl_price = signal.stop_loss or 0
+                    tp_price = signal.take_profit or 0
+
+                    # Reject if current market already breaches SL
+                    if sl_price > 0:
+                        if sig_value == "BUY" and actual_entry <= sl_price:
+                            await self._log_paper_signal(
+                                db, account_id, strategy_name, symbol,
+                                sig_value, confidence, actual_entry, False,
+                                f"Rejected: market {actual_entry:.5f} already at/below SL {sl_price:.5f}",
+                                reasons,
+                            )
+                            continue
+                        if sig_value == "SELL" and actual_entry >= sl_price:
+                            await self._log_paper_signal(
+                                db, account_id, strategy_name, symbol,
+                                sig_value, confidence, actual_entry, False,
+                                f"Rejected: market {actual_entry:.5f} already at/above SL {sl_price:.5f}",
+                                reasons,
+                            )
+                            continue
+
+                    # Reject if current market already breaches TP
+                    if tp_price > 0:
+                        if sig_value == "BUY" and actual_entry >= tp_price:
+                            await self._log_paper_signal(
+                                db, account_id, strategy_name, symbol,
+                                sig_value, confidence, actual_entry, False,
+                                f"Rejected: market {actual_entry:.5f} already at/above TP {tp_price:.5f}",
+                                reasons,
+                            )
+                            continue
+                        if sig_value == "SELL" and actual_entry <= tp_price:
+                            await self._log_paper_signal(
+                                db, account_id, strategy_name, symbol,
+                                sig_value, confidence, actual_entry, False,
+                                f"Rejected: market {actual_entry:.5f} already at/below TP {tp_price:.5f}",
+                                reasons,
+                            )
+                            continue
+
+                    volume   = self._calc_volume(account, signal, extra_kwargs.get("df_h4"), current_symbol=symbol, actual_entry=actual_entry)
+                    sig_data = {
+                        "symbol":          symbol,
+                        "action":          sig_value,
+                        "entry_price":     actual_entry,
+                        "stop_loss":       sl_price,
+                        "take_profit":     tp_price,
+                        "volume":          volume,
+                        "strategy":        strategy_name,
+                        "confidence":      confidence,
+                        "signal_metadata": getattr(signal, "metadata", {}) or {},
+                        "signal_reasons":  reasons,
+                    }
+
+                    position = await paper_engine.open_position(db, account_id, sig_data)
+                    if position:
+                        position.pop("_id", None)
+                        acc_data = await paper_engine.get_account(db, account_id)
+                        balance  = acc_data.get("balance", 0) if acc_data else 0
+                        async with aiohttp.ClientSession() as sess:
+                            await _send_paper_open_notification(sess, position, balance)
+                        exec_reason = f"Order opened | {reason_str}"
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, actual_entry,
+                            True, exec_reason, reasons,
+                        )
+                        logger.info(
+                            f"[PAPER] Signal executed: {symbol} {sig_value} "
+                            f"conf={confidence:.1f}% for {account_id}"
+                        )
+
+                        # FIX 4: Update rebalance date for MOMENTUM_CROSS_ASSET
+                        if strategy_name == "MOMENTUM_CROSS_ASSET":
+                            now_utc = datetime.now(timezone.utc)
+                            month_str = f"{now_utc.year}-{now_utc.month:02d}"
+                            await self._set_momentum_last_rebalance(db, account_id, month_str)
+                    else:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price,
+                            False, "Failed to open paper position", reasons,
+                        )
+
+                except Exception as e:
+                    logger.warning(
+                        f"[PAPER] Signal check error {symbol} / {strategy_name}: {e}",
+                        exc_info=True,
+                    )
+                    await self._log_paper_signal(
+                        db, account_id, strategy_name, symbol,
+                        "HOLD", 0, 0, False,
+                        f"Analysis error: {type(e).__name__}: {e}", [],
+                    )
+
+    # Per-symbol hard caps on max lot size (risk management safety net)
+    _MAX_LOTS_BY_SYMBOL: Dict[str, float] = {
+        "XAUUSD":    2.0,   # Gold: high $ per pip, max 2 lots
+        "XAGUSD":    1.0,   # Silver
+        "US30.cash": 1.0,   # DJ30 index
+        "US30":      1.0,
+        "US100.cash":1.0,   # Nasdaq index
+        "US100":     1.0,
+        "BTCUSD":    0.5,   # Crypto
+    }
+    _MAX_LOTS_FOREX  = 5.0   # EURUSD/GBP/JPY/etc.
+    _MAX_LOTS_GLOBAL = 10.0  # absolute hard ceiling
+
+    def _calc_volume(
+        self,
+        account:        Dict,
+        signal,
+        df_h4:          Optional["pd.DataFrame"] = None,
+        current_symbol: str = "",
+        actual_entry:   float = 0.0,
+    ) -> float:
+        """
+        Volume calculation using proper per-symbol pip specs.
+
+        Formula: volume = risk_usd / (sl_pips × pip_value_per_lot)
+        With optional VolatilityRegimeFilter multiplier.
+        actual_entry: the real fill price (may differ from signal.entry_price);
+                      used so sl_dist matches the true executed price.
+        """
+        try:
+            from paper_trading.paper_engine import _pip_size, _pip_value_per_lot
+
+            balance  = account.get("balance", 10_000.0)
+            risk_pct = account.get("risk_pct", 1.0) / 100
+            risk_usd = balance * risk_pct
+
+            # Use actual fill price for sl_dist when provided, else signal entry
+            entry = actual_entry if actual_entry > 0 else (signal.entry_price or 0)
+
+            # Guard: use stop_loss only if it's a meaningful non-zero price
+            sl_raw = signal.stop_loss
+            if sl_raw and sl_raw > 0 and entry > 0:
+                sl_dist = abs(entry - sl_raw)
+                # Reject SL if too far (>20%) OR too close (<0.2%) from entry.
+                # A too-close SL (e.g. 0.5 pips) makes sl_pips → tiny → volume explodes.
+                if sl_dist > entry * 0.20 or sl_dist < entry * 0.002:
+                    sl_raw = None  # treat as missing
+
+            if not sl_raw or sl_raw <= 0:
+                # Fallback: compute ATR-based SL from df_h4 or use 1% of price
+                sl_dist = 0.0
+                if df_h4 is not None and len(df_h4) >= 14 and entry > 0:
+                    try:
+                        hl = df_h4["high"] - df_h4["low"]
+                        hc = (df_h4["high"] - df_h4["close"].shift()).abs()
+                        lc = (df_h4["low"]  - df_h4["close"].shift()).abs()
+                        atr_h4 = float(pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(14).mean().iloc[-1])
+                        if atr_h4 > 0:
+                            sl_dist = atr_h4 * 2.0  # 2× H4 ATR — conservative lot sizing
+                    except Exception:
+                        pass
+                if sl_dist <= 0 and entry > 0:
+                    sl_dist = entry * 0.01  # 1% of price fallback
+            else:
+                sl_dist = abs(entry - sl_raw)
+
+            if sl_dist < 1e-8:
+                return 0.01
+
+            # Prefer signal.symbol, fall back to current_symbol from the loop
+            symbol   = getattr(signal, "symbol", "") or current_symbol or ""
+            ps       = _pip_size(symbol)
+            sl_pips  = sl_dist / ps
+            pip_val  = _pip_value_per_lot(symbol, entry)
+
+            volume   = risk_usd / (sl_pips * pip_val) if (sl_pips * pip_val) > 0 else 0.01
+
+            # Apply volatility regime multiplier
+            try:
+                from strategies.implementations.volatility_regime_filter import (
+                    get_regime_multiplier,
+                )
+                regime_mult = get_regime_multiplier(df_h4)
+                volume      = volume * regime_mult
+            except Exception:
+                pass
+
+            # Per-symbol max lot cap
+            sym_upper = symbol.upper().replace(" ", "")
+            max_lots  = self._MAX_LOTS_BY_SYMBOL.get(sym_upper, self._MAX_LOTS_FOREX)
+            max_lots  = min(max_lots, self._MAX_LOTS_GLOBAL)
+
+            return max(0.01, min(round(volume, 2), max_lots))
+        except Exception:
+            return 0.01
+
+    # ── Market data fetch (same pattern as live_trading_engine._get_market_data) ──
+
+    async def _get_candles(
+        self, symbol: str, timeframe: int, count: int = 300
+    ) -> Optional["pd.DataFrame"]:
+        """
+        Fetch OHLCV candles and build a fully-featured DataFrame.
+        Uses self._mt5_conn.mt5 (bridge or direct) — same as live_trading_engine.
+        Falls back to bridge HTTP URL from settings if no connection is available.
+        """
+        rates = None
+
+        # ── Path 1: use the MT5ConnectionManager (preferred) ─────────────────
+        if self._mt5_conn is not None:
+            mt5_mod = getattr(self._mt5_conn, "mt5", None)
+            if mt5_mod is not None:
+                try:
+                    if getattr(self._mt5_conn, "is_bridge_mode", False):
+                        rates = await mt5_mod.copy_rates_from_pos(symbol, timeframe, 0, count)
+                    else:
+                        rates = mt5_mod.copy_rates_from_pos(symbol, timeframe, 0, count)
+                except Exception as e:
+                    logger.warning(f"[PAPER] MT5 candle fetch error {symbol}/tf={timeframe}: {e}")
+
+        # ── Path 2: direct HTTP to bridge (fallback) ──────────────────────────
+        if rates is None or (isinstance(rates, list) and len(rates) == 0):
+            try:
+                from config.settings import get_settings
+                bridge_url = get_settings().bridge_url
+            except Exception:
+                bridge_url = "http://localhost:5000"
+
+            try:
+                async with aiohttp.ClientSession() as s:
+                    async with s.post(
+                        f"{bridge_url}/mt5/copy_rates_from_pos",
+                        json={"symbol": symbol, "timeframe": timeframe,
+                              "start_pos": 0, "count": count},
+                        timeout=aiohttp.ClientTimeout(total=15),
+                    ) as r:
+                        if r.status == 200:
+                            data  = await r.json()
+                            rates = data.get("rates", [])
+                        else:
+                            detail = f"HTTP {r.status}"
+                            try:
+                                err = await r.json()
+                                detail = err.get("detail", detail)
+                            except Exception:
+                                pass
+                            logger.warning(
+                                f"[PAPER] Bridge returned error for {symbol}/tf={timeframe}: {detail}"
+                            )
+            except Exception as e:
+                logger.warning(f"[PAPER] HTTP candle fetch failed {symbol}/tf={timeframe}: {e}")
+
+        if rates is None or (isinstance(rates, list) and len(rates) == 0):
+            logger.warning(f"[PAPER] No candle data for {symbol} (tf={timeframe}, count={count})")
+            return None
+
+        # ── Build DataFrame with same structure as live_trading_engine ────────
+        return self._build_df(rates)
+
+    @staticmethod
+    def _build_df(rates) -> Optional["pd.DataFrame"]:
+        """
+        Convert raw rates list to a DataFrame with indicators.
+        Mirrors live_trading_engine._get_market_data() column building.
+        """
+        try:
+            times, opens, highs, lows, closes, volumes = [], [], [], [], [], []
+            for r in rates:
+                if isinstance(r, dict):
+                    times.append(r["time"])
+                    opens.append(float(r["open"]))
+                    highs.append(float(r["high"]))
+                    lows.append(float(r["low"]))
+                    closes.append(float(r["close"]))
+                    volumes.append(r.get("tick_volume", 0))
+                else:
+                    # numpy structured array element
+                    times.append(int(r["time"]))
+                    opens.append(float(r["open"]))
+                    highs.append(float(r["high"]))
+                    lows.append(float(r["low"]))
+                    closes.append(float(r["close"]))
+                    volumes.append(int(r["tick_volume"]))
+
+            # MT5 timestamps are epoch seconds in UTC.
+            time_index = pd.to_datetime(times, unit="s", utc=True)
+            df = pd.DataFrame({
+                "time":   time_index,
+                "open":   opens,
+                "high":   highs,
+                "low":    lows,
+                "close":  closes,
+                "volume": volumes,
+            })
+            df.index = time_index
+
+            # ── Indicators expected by TRADING_SASHA ──────────────────────────
+            df["sma_20"]   = df["close"].rolling(20).mean()
+            df["sma_50"]   = df["close"].rolling(50).mean()
+            df["ma"]       = df["sma_20"]
+            df["ma_fast"]  = df["sma_20"]
+            df["ma_slow"]  = df["sma_50"]
+
+            delta     = df["close"].diff()
+            gain      = delta.where(delta > 0, 0).rolling(14).mean()
+            loss      = (-delta.where(delta < 0, 0)).rolling(14).mean()
+            rs        = gain / loss.replace(0, 1e-10)
+            df["rsi"] = 100 - (100 / (1 + rs))
+
+            hl        = df["high"] - df["low"]
+            hc        = (df["high"] - df["close"].shift()).abs()
+            lc        = (df["low"]  - df["close"].shift()).abs()
+            df["atr"] = pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(14).mean()
+
+            return df
+
+        except Exception as e:
+            logger.warning(f"[PAPER] DataFrame build failed: {e}")
+            return None
+
+    # ── Core check logic ──────────────────────────────────────────────────────
+
+    async def _check_all_positions(self) -> None:
+        from paper_trading.paper_engine import paper_engine
+
+        db = self._db
+        if db is None:
+            return
+
+        positions = await paper_engine.get_all_open_positions(db)
+        if not positions:
+            return
+
+        # Gather unique symbols
+        symbols = list({p["symbol"] for p in positions})
+
+        # Fetch live prices for all symbols at once (sequential to avoid race)
+        prices: Dict[str, Dict[str, float]] = {}
+        for sym in symbols:
+            tick = await self._get_tick(sym)
+            if tick:
+                prices[sym] = tick
+
+        # Keep USDJPY rate fresh for JPY cross-pair pip_value calculations
+        if "USDJPY" in prices:
+            from paper_trading.paper_engine import update_usdjpy_rate
+            update_usdjpy_rate(prices["USDJPY"]["bid"])
+
+        if not prices:
+            logger.warning("[PAPER] No live prices available — skipping SL/TP check")
+            return
+
+        # Check each position
+        async with aiohttp.ClientSession() as session:
+            for pos in positions:
+                sym  = pos["symbol"]
+                tick = prices.get(sym)
+                if not tick:
+                    continue
+
+                bid = tick.get("bid", 0.0)
+                ask = tick.get("ask", 0.0)
+
+                mark_price = bid if pos.get("action", "BUY").upper() == "BUY" else ask
+                acct_id = pos.get("account_id", "")
+
+                await paper_engine.update_unrealized_pnl(
+                    db, pos["ticket"], mark_price, account_id=acct_id
+                )
+
+                close_reason = self._check_sl_tp(pos, bid, ask)
+
+                # ── FIX 1: TRIPLE_RSI dynamic exit on RSI(4) > 60 ────────────
+                if close_reason is None and pos.get("strategy") == "TRIPLE_RSI_MEAN_REVERSION":
+                    rsi4_exit = await self._check_triple_rsi_exit(pos)
+                    if rsi4_exit:
+                        close_reason = "RSI4_ABOVE_60"
+
+                if close_reason:
+                    exit_price = bid if pos["action"] == "BUY" else ask
+                    await self._close_and_notify(
+                        session, db, pos, exit_price, close_reason, bid, ask
+                    )
+
+    def _check_sl_tp(self, pos: Dict, bid: float, ask: float) -> Optional[str]:
+        """
+        Returns 'SL', 'TP' or None.
+
+        BUY exits at BID  → TP hit when bid >= tp, SL hit when bid <= sl
+        SELL exits at ASK  → TP hit when ask <= tp, SL hit when ask >= sl
+        """
+        action = pos.get("action", "BUY").upper()
+        sl = pos.get("stop_loss",  0.0)
+        tp = pos.get("take_profit", 0.0)
+
+        if not sl and not tp:
+            return None
+
+        if action == "BUY":
+            if tp > 0 and bid >= tp:
+                return "TP"
+            if sl > 0 and bid <= sl:
+                return "SL"
+        else:  # SELL
+            if tp > 0 and ask <= tp:
+                return "TP"
+            if sl > 0 and ask >= sl:
+                return "SL"
+        return None
+
+    async def _check_triple_rsi_exit(self, pos: Dict) -> bool:
+        """
+        FIX 1: Dynamic TP for TRIPLE_RSI_MEAN_REVERSION.
+        Checks if RSI(4) > 60 → close position (as per Larry Connors' exit rule).
+
+        Returns True if position should be closed.
+        """
+        try:
+            sym = pos.get("symbol", "")
+            # Fetch D1 or H4 data for RSI calculation (prefer D1)
+            df = await self._get_candles(sym, 16408, 60)  # D1=16408
+            if df is None or len(df) < 10:
+                df = await self._get_candles(sym, 16388, 60)  # H4=16388
+
+            if df is None or len(df) < 10:
+                return False
+
+            # Calculate RSI(4) using pandas
+            close = df["close"]
+            delta = close.diff()
+            gain  = delta.where(delta > 0, 0.0).ewm(alpha=1/4, adjust=False).mean()
+            loss  = (-delta.where(delta < 0, 0.0)).ewm(alpha=1/4, adjust=False).mean()
+            rs    = gain / loss.replace(0, 1e-10)
+            rsi4  = 100 - (100 / (1 + rs))
+
+            rsi4_val = float(rsi4.iloc[-1])
+
+            if rsi4_val > 60:
+                logger.info(
+                    f"[PAPER] TRIPLE_RSI dynamic exit: {sym} RSI(4)={rsi4_val:.1f} > 60 "
+                    f"— closing position #{pos.get('ticket')}"
+                )
+                # Send Telegram notification
+                async with aiohttp.ClientSession() as sess:
+                    text = (
+                        f"✅ <b>[PAPER] TRIPLE_RSI closed</b>\n"
+                        f"📊 {sym} | RSI(4) crossed 60\n"
+                        f"RSI(4) = <b>{rsi4_val:.1f}</b> > 60\n"
+                        f"Ticket: #{pos.get('ticket', '?')}"
+                    )
+                    await _tg_send(sess, text)
+                return True
+
+            return False
+
+        except Exception as e:
+            logger.debug(f"[PAPER] TRIPLE_RSI exit check error: {e}")
+            return False
+
+    async def _close_and_notify(
+        self,
+        session:      aiohttp.ClientSession,
+        db,
+        pos:          Dict,
+        exit_price:   float,
+        reason:       str,
+        bid:          float,
+        ask:          float,
+    ) -> None:
+        from paper_trading.paper_engine import paper_engine
+
+        trade_doc = await paper_engine.close_position(
+            db, pos["ticket"], exit_price, reason, bid, ask,
+            account_id_hint=pos.get("account_id", ""),
+        )
+        if not trade_doc:
+            return
+
+        # Build trade_data compatible with post_trade_notifier
+        trade_data = self._build_trade_data(pos, trade_doc)
+
+        # 1) Detailed Telegram message + save JSON/TXT (Prompt 1 format)
+        analysis = None
+        if _send_detailed_analysis and _build_analysis:
+            try:
+                analysis = await _send_detailed_analysis(trade_data)
+                logger.info(
+                    f"[PAPER] Post-trade notification sent for "
+                    f"{pos['symbol']} #{pos['ticket']}"
+                )
+            except Exception as e:
+                logger.warning(f"[PAPER] post_trade_notifier error: {e}")
+                await self._fallback_close_notification(session, trade_doc)
+        else:
+            await self._fallback_close_notification(session, trade_doc)
+
+        # 2) AI post-trade analysis in background thread (Prompt 2 format)
+        if _ai_scheduler and analysis:
+            try:
+                threading.Thread(
+                    target=_ai_scheduler.trigger,
+                    args=(analysis,),
+                    daemon=True,
+                ).start()
+            except Exception as e:
+                logger.warning(f"[PAPER] AI scheduler error: {e}")
+
+    def _build_trade_data(self, pos: Dict, trade_doc: Dict) -> Dict:
+        """Build trade_data dict compatible with post_trade_notifier.build_analysis()."""
+        deal_reason = trade_doc.get("deal_reason", 0)
+        return {
+            "ticket":          pos["ticket"],
+            "symbol":          pos["symbol"],
+            "action":          pos["action"],
+            "entry_price":     pos["entry_price"],
+            "exit_price":      trade_doc.get("exit_price", 0),
+            "stop_loss":       pos["stop_loss"],
+            "take_profit":     pos["take_profit"],
+            "profit":          trade_doc.get("profit", 0),
+            "volume":          pos["volume"],
+            "deal_reason":     deal_reason,
+            "open_time":       pos.get("opened_at"),
+            "close_time":      trade_doc.get("closed_at", datetime.now(timezone.utc).isoformat()),
+            "strategy":        pos.get("strategy", "PAPER"),
+            "confidence":      pos.get("confidence", 0),
+            "signal_metadata": pos.get("signal_metadata", {}),
+            "signal_reasons":  pos.get("signal_reasons", []),
+            "is_paper":        True,
+            "paper_account":   pos.get("account_id", ""),
+            "commission":      trade_doc.get("commission", 0),
+            "swap":            0.0,
+        }
+
+    async def _fallback_close_notification(
+        self,
+        session:   aiohttp.ClientSession,
+        trade_doc: Dict,
+    ) -> None:
+        """Minimal Telegram message if post_trade_notifier is unavailable."""
+        sym    = trade_doc.get("symbol", "?")
+        action = trade_doc.get("action", "?")
+        profit = trade_doc.get("profit", 0)
+        result = "TP ✅" if profit >= 0 else "SL ❌"
+        p_str  = f"+{profit:.2f}" if profit >= 0 else f"{profit:.2f}"
+        text   = (
+            f"<b>[PAPER] Trade fermé — {sym}</b>\n"
+            f"{action} | {result} | P&L: <b>{p_str}$</b>\n"
+            f"Ticket: #{trade_doc.get('ticket', '?')}"
+        )
+        await _tg_send(session, text)
+
+    # ── MT5 price fetch ───────────────────────────────────────────────────────
+
+    async def _get_tick(self, symbol: str) -> Optional[Dict[str, float]]:
+        """
+        Get live bid/ask from MT5.
+        Uses self._mt5_conn.mt5 with is_bridge_mode check — same pattern as live engine.
+        Falls back to direct bridge HTTP call.
+        """
+        # ── Path 1: MT5ConnectionManager ──────────────────────────────────────
+        if self._mt5_conn is not None:
+            mt5_mod = getattr(self._mt5_conn, "mt5", None)
+            if mt5_mod is not None:
+                try:
+                    if getattr(self._mt5_conn, "is_bridge_mode", False):
+                        tick = await mt5_mod.symbol_info_tick(symbol)
+                    else:
+                        tick = mt5_mod.symbol_info_tick(symbol)
+                    if tick is not None:
+                        bid = getattr(tick, "bid", None) or (tick.get("bid") if isinstance(tick, dict) else None)
+                        ask = getattr(tick, "ask", None) or (tick.get("ask") if isinstance(tick, dict) else None)
+                        if bid and ask:
+                            return {"bid": float(bid), "ask": float(ask)}
+                except Exception as e:
+                    logger.debug(f"[PAPER] MT5 tick fetch error {symbol}: {e}")
+
+        # ── Path 2: direct HTTP to bridge (fallback) ──────────────────────────
+        try:
+            from config.settings import get_settings
+            bridge_url = get_settings().bridge_url
+        except Exception:
+            bridge_url = "http://localhost:5000"
+
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.post(
+                    f"{bridge_url}/mt5/symbol_info",
+                    json={"symbol": symbol},
+                    timeout=aiohttp.ClientTimeout(total=3),
+                ) as r:
+                    if r.status == 200:
+                        data = await r.json()
+                        if data.get("success"):
+                            return {
+                                "bid": float(data.get("bid", 0)),
+                                "ask": float(data.get("ask", 0)),
+                            }
+        except Exception:
+            pass
+
+        return None
+
+    # ── Public: send open notification (called from API route) ───────────────
+
+    async def notify_open(self, position: Dict, balance: float) -> None:
+        async with aiohttp.ClientSession() as session:
+            await _send_paper_open_notification(session, position, balance)
+
+
+# ── Singleton ──────────────────────────────────────────────────────────────────
+paper_monitor = PaperPositionMonitor()

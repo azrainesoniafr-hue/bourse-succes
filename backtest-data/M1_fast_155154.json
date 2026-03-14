@@ -1,0 +1,78 @@
+{
+  "EURJPY": {
+    "0": {
+      "symbol": "EURJPY",
+      "delay": 0,
+      "trades": 224,
+      "wins": 62,
+      "wr": 27.7,
+      "pnl": -8552.56,
+      "max_dd": 36.3
+    },
+    "5": {
+      "symbol": "EURJPY",
+      "delay": 5,
+      "trades": 231,
+      "wins": 66,
+      "wr": 28.6,
+      "pnl": -2625.08,
+      "max_dd": 34.4
+    },
+    "10": {
+      "symbol": "EURJPY",
+      "delay": 10,
+      "trades": 224,
+      "wins": 64,
+      "wr": 28.6,
+      "pnl": -2195.83,
+      "max_dd": 31.8
+    },
+    "15": {
+      "symbol": "EURJPY",
+      "delay": 15,
+      "trades": 232,
+      "wins": 59,
+      "wr": 25.4,
+      "pnl": -23945.95,
+      "max_dd": 39.7
+    }
+  },
+  "EURUSD": {
+    "0": {
+      "symbol": "EURUSD",
+      "delay": 0,
+      "trades": 1,
+      "wins": 0,
+      "wr": 0.0,
+      "pnl": -1001.21,
+      "max_dd": 1.0
+    },
+    "5": {
+      "symbol": "EURUSD",
+      "delay": 5,
+      "trades": 1,
+      "wins": 0,
+      "wr": 0.0,
+      "pnl": -1001.21,
+      "max_dd": 1.0
+    },
+    "10": {
+      "symbol": "EURUSD",
+      "delay": 10,
+      "trades": 1,
+      "wins": 0,
+      "wr": 0.0,
+      "pnl": -1001.21,
+      "max_dd": 1.0
+    },
+    "15": {
+      "symbol": "EURUSD",
+      "delay": 15,
+      "trades": 1,
+      "wins": 0,
+      "wr": 0.0,
+      "pnl": -1001.21,
+      "max_dd": 1.0
+    }
+  }
+}

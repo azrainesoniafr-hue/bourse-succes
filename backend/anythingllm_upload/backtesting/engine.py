@@ -1,0 +1,687 @@
+"""
+Unified backtesting engine with REALISTIC simulation.
+
+Key features:
+  - Multi-Timeframe support: H4, M15, M5 data aligned per bar
+  - Slippage model (configurable per symbol)
+  - Spread simulation
+  - Execution delay simulation
+  - Proper candle close handling (M5 uses only closed candles)
+  - High/Low intra-bar SL/TP hit detection
+"""
+from typing import Dict, Any, List, Optional, Tuple
+from datetime import datetime, timezone, timedelta
+import pandas as pd
+import numpy as np
+import uuid
+import random
+from dataclasses import dataclass, asdict, field
+
+from config.logging_config import get_logger
+from strategies.strategy_factory import StrategyFactory
+from strategies.base_strategy import Signal
+from .metrics import BacktestMetrics
+from .data_provider import DataProvider
+
+logger = get_logger("backtest_engine")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# REALISTIC EXECUTION PARAMETERS
+# ═══════════════════════════════════════════════════════════════════════════
+
+SYMBOL_EXECUTION: Dict[str, Dict[str, float]] = {
+    "EURUSD":   {"spread_pips": 1.0,  "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "USDJPY":   {"spread_pips": 1.0,  "slippage_pips": 0.3, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
+    "GBPJPY":   {"spread_pips": 2.0,  "slippage_pips": 0.5, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
+    "XAUUSD":   {"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "GBPUSD":   {"spread_pips": 1.2,  "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "XAGUSD":   {"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.01,   "pip_value_per_lot": 50.0},
+    "US30.cash": {"spread_pips": 2.0, "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "EURJPY":   {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
+}
+
+DEFAULT_EXECUTION = {"spread_pips": 1.5, "slippage_pips": 0.5, "pip_size": 0.0001, "pip_value_per_lot": 10.0}
+
+
+@dataclass
+class BacktestConfig:
+    """Backtesting configuration."""
+    strategy_name: str
+    symbol: str
+    timeframe: str            # Primary timeframe string, e.g., "M15"
+    start_date: str
+    end_date: str
+    initial_capital: float = 10000.0
+    risk_per_trade: float = 0.5  # percentage
+    parameters: Optional[Dict[str, Any]] = None
+    # Realistic simulation toggles
+    enable_spread: bool = True
+    enable_slippage: bool = True
+    slippage_mode: str = "random"  # "random" | "worst_case" | "none"
+    execution_delay_bars: int = 0  # Bars delay before execution (0 = immediate)
+
+    def __post_init__(self):
+        if self.parameters is None:
+            self.parameters = {}
+
+
+@dataclass
+class Trade:
+    """Single trade record."""
+    entry_time: str
+    exit_time: str
+    entry_price: float
+    exit_price: float
+    lot_size: float
+    pnl: float
+    return_pct: float
+    exit_reason: str
+    signal_type: str
+    spread_cost: float = 0.0
+    slippage_cost: float = 0.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class BacktestResult:
+    """Backtesting results."""
+    id: str
+    job_id: Optional[str]
+    strategy_name: str
+    symbol: str
+    timeframe: str
+    initial_capital: float
+    final_capital: float
+    total_trades: int
+    winning_trades: int
+    losing_trades: int
+    win_rate: float
+    profit_factor: float
+    max_drawdown: float
+    sharpe_ratio: float
+    total_return: float
+    trades: List[Dict[str, Any]]
+    created_at: str
+    total_spread_cost: float = 0.0
+    total_slippage_cost: float = 0.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+class BacktestEngine:
+    """
+    Realistic backtesting engine with multi-timeframe support.
+    """
+
+    def __init__(self, data_provider: DataProvider):
+        self.data_provider = data_provider
+        self.logger = logger
+
+    async def run_backtest(
+        self,
+        config: BacktestConfig,
+        job_id: Optional[str] = None
+    ) -> BacktestResult:
+        job_id = job_id or str(uuid.uuid4())
+
+        self.logger.info(
+            f"Starting backtest {job_id}: "
+            f"{config.strategy_name} on {config.symbol} ({config.timeframe})"
+        )
+
+        try:
+            # Validate symbol is supported by the execution params
+            if config.symbol not in SYMBOL_EXECUTION:
+                raise ValueError(
+                    f"Symbol '{config.symbol}' is not supported for backtesting. "
+                    f"Supported: {list(SYMBOL_EXECUTION.keys())}"
+                )
+
+            # Load primary (M15) data
+            df_m15, tf_int = await self._load_data(config)
+            if df_m15 is None or len(df_m15) == 0:
+                raise ValueError("No historical data available for M15")
+
+            # Load H4 and M5 data for MTF strategies
+            df_h4, df_m5 = await self._load_mtf_data(config)
+
+            # Initialize strategy
+            strategy = StrategyFactory.create(
+                strategy_name=config.strategy_name,
+                symbol=config.symbol,
+                timeframe=tf_int,
+                parameters=config.parameters
+            )
+            if strategy is None:
+                raise ValueError(f"Strategy not found: {config.strategy_name}")
+
+            # Calculate indicators on M15
+            indicators = await self._calculate_indicators(df_m15, config.strategy_name, tf_int)
+            df_m15 = self._merge_indicators(df_m15, indicators)
+
+            # Also calculate indicators on H4 if available
+            if df_h4 is not None and len(df_h4) > 20:
+                h4_indicators = await self._calculate_indicators(df_h4, config.strategy_name, 16388)
+                df_h4 = self._merge_indicators(df_h4, h4_indicators)
+
+            # Run simulation
+            trades = await self._simulate_trading(
+                df_m15=df_m15,
+                df_h4=df_h4,
+                df_m5=df_m5,
+                strategy=strategy,
+                indicators=indicators,
+                config=config,
+                timeframe_int=tf_int
+            )
+
+            result = self._calculate_results(trades, config, job_id)
+
+            self.logger.info(
+                f"Backtest {job_id} completed: "
+                f"{result.total_trades} trades, "
+                f"{result.win_rate:.1f}% WR, "
+                f"{result.total_return:.2f}% return, "
+                f"spread cost: ${result.total_spread_cost:.2f}, "
+                f"slippage cost: ${result.total_slippage_cost:.2f}"
+            )
+
+            return result
+
+        except Exception as e:
+            self.logger.error(f"Backtest {job_id} failed: {e}")
+            import traceback
+            self.logger.error(traceback.format_exc())
+            raise
+
+    async def _load_data(self, config: BacktestConfig) -> Tuple[Optional[pd.DataFrame], int]:
+        start_date = datetime.strptime(config.start_date, "%Y-%m-%d")
+        end_date = datetime.strptime(config.end_date, "%Y-%m-%d")
+
+        df = await self.data_provider.get_data(
+            symbol=config.symbol,
+            timeframe=config.timeframe,
+            start_date=start_date,
+            end_date=end_date
+        )
+        timeframe_int = self.data_provider.get_timeframe_int(config.timeframe)
+        return df, timeframe_int
+
+    async def _load_mtf_data(self, config: BacktestConfig) -> Tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]:
+        """Load H4 and M5 data for multi-timeframe analysis."""
+        start_date = datetime.strptime(config.start_date, "%Y-%m-%d")
+        end_date = datetime.strptime(config.end_date, "%Y-%m-%d")
+
+        # Load with extra lookback for H4
+        h4_start = start_date - timedelta(days=30)
+        df_h4 = None
+        df_m5 = None
+
+        try:
+            df_h4 = await self.data_provider.get_data(
+                symbol=config.symbol,
+                timeframe="H4",
+                start_date=h4_start,
+                end_date=end_date
+            )
+            self.logger.info(f"H4 data loaded: {len(df_h4) if df_h4 is not None else 0} bars")
+        except Exception as e:
+            self.logger.warning(f"Could not load H4 data: {e}")
+
+        try:
+            df_m5 = await self.data_provider.get_data(
+                symbol=config.symbol,
+                timeframe="M5",
+                start_date=start_date,
+                end_date=end_date
+            )
+            self.logger.info(f"M5 data loaded: {len(df_m5) if df_m5 is not None else 0} bars")
+        except Exception as e:
+            self.logger.warning(f"Could not load M5 data: {e}")
+
+        return df_h4, df_m5
+
+    async def _calculate_indicators(
+        self,
+        df: pd.DataFrame,
+        strategy_name: str,
+        timeframe: int
+    ) -> Dict[str, Any]:
+        """
+        Calculate indicators directly on the DataFrame.
+        Mirrors the live engine logic in live_trading_engine._get_market_data().
+        """
+        indicators = {}
+        try:
+            # Moving averages
+            df['sma_20'] = df['close'].rolling(20).mean()
+            df['sma_50'] = df['close'].rolling(50).mean()
+            df['ma'] = df['sma_20']
+            df['ma_fast'] = df['sma_20']
+            df['ma_slow'] = df['sma_50']
+
+            # RSI (14)
+            delta = df['close'].diff()
+            gain = delta.where(delta > 0, 0).rolling(14).mean()
+            loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
+            rs = gain / loss.replace(0, 1e-10)
+            df['rsi'] = 100 - (100 / (1 + rs))
+
+            # ATR (14)
+            high_low = df['high'] - df['low']
+            high_close = (df['high'] - df['close'].shift()).abs()
+            low_close = (df['low'] - df['close'].shift()).abs()
+            true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+            df['atr'] = true_range.rolling(14).mean()
+
+            # Build indicators dict from last values
+            indicators = {
+                'sma_20': df['sma_20'].iloc[-1] if pd.notna(df['sma_20'].iloc[-1]) else None,
+                'sma_50': df['sma_50'].iloc[-1] if pd.notna(df['sma_50'].iloc[-1]) else None,
+                'rsi': df['rsi'].iloc[-1] if pd.notna(df['rsi'].iloc[-1]) else None,
+                'atr': df['atr'].iloc[-1] if pd.notna(df['atr'].iloc[-1]) else None,
+            }
+
+        except Exception as e:
+            self.logger.warning(f"Error calculating indicators: {e}")
+
+        return indicators
+
+    def _merge_indicators(
+        self,
+        df: pd.DataFrame,
+        indicators: Dict[str, Any]
+    ) -> pd.DataFrame:
+        """Indicators are already merged into df during _calculate_indicators."""
+        return df
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # REALISTIC EXECUTION SIMULATION
+    # ═══════════════════════════════════════════════════════════════════════
+
+    def _get_execution_params(self, symbol: str) -> Dict[str, float]:
+        return SYMBOL_EXECUTION.get(symbol, DEFAULT_EXECUTION)
+
+    def _apply_spread(self, price: float, direction: str, symbol: str,
+                      enable: bool) -> Tuple[float, float]:
+        """Apply bid/ask spread. Returns (adjusted_price, spread_cost_per_lot)."""
+        if not enable:
+            return price, 0.0
+        params = self._get_execution_params(symbol)
+        spread = params["spread_pips"] * params["pip_size"]
+        half_spread = spread / 2
+
+        if direction == "buy":
+            # BUY at ask (higher)
+            return price + half_spread, spread * params["pip_value_per_lot"]
+        else:
+            # SELL at bid (lower)
+            return price - half_spread, spread * params["pip_value_per_lot"]
+
+    def _apply_slippage(self, price: float, direction: str, symbol: str,
+                        mode: str) -> Tuple[float, float]:
+        """Apply slippage. Always unfavorable. Returns (adjusted_price, slippage_cost_per_lot)."""
+        if mode == "none":
+            return price, 0.0
+        params = self._get_execution_params(symbol)
+        max_slip = params["slippage_pips"] * params["pip_size"]
+
+        if mode == "worst_case":
+            slip = max_slip
+        else:  # random
+            slip = random.uniform(0, max_slip)
+
+        # Slippage is always unfavorable
+        if direction == "buy":
+            return price + slip, slip / params["pip_size"] * params["pip_value_per_lot"]
+        else:
+            return price - slip, slip / params["pip_size"] * params["pip_value_per_lot"]
+
+    def _check_intrabar_hit(self, position: Dict, bar: pd.Series) -> Optional[str]:
+        """
+        Check if SL or TP was hit within the bar using High/Low.
+        Returns 'stop_loss', 'take_profit', or None.
+
+        For realistic simulation, if both SL and TP could be hit in the same bar,
+        we assume the WORST case (SL hit first).
+        """
+        pos_type = position["type"]
+        sl = position["stop_loss"]
+        tp = position["take_profit"]
+        bar_high = float(bar["high"])
+        bar_low = float(bar["low"])
+
+        sl_hit = False
+        tp_hit = False
+
+        if pos_type == "buy":
+            sl_hit = bar_low <= sl
+            tp_hit = bar_high >= tp
+        else:  # sell
+            sl_hit = bar_high >= sl
+            tp_hit = bar_low <= tp
+
+        if sl_hit and tp_hit:
+            # Both hit — assume worst case (SL first)
+            return "stop_loss"
+        elif sl_hit:
+            return "stop_loss"
+        elif tp_hit:
+            return "take_profit"
+        return None
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # MAIN SIMULATION LOOP
+    # ═══════════════════════════════════════════════════════════════════════
+
+    async def _simulate_trading(
+        self,
+        df_m15: pd.DataFrame,
+        df_h4: Optional[pd.DataFrame],
+        df_m5: Optional[pd.DataFrame],
+        strategy,
+        indicators: Dict[str, Any],
+        config: BacktestConfig,
+        timeframe_int: int
+    ) -> List[Trade]:
+        trades = []
+        capital = config.initial_capital
+        position = None
+
+        min_period = self._calculate_min_period(indicators)
+        cooldown_bars = self._get_cooldown_bars(timeframe_int)
+        last_trade_bar = -cooldown_bars
+
+        self.logger.debug(
+            f"Simulating: {len(df_m15)} bars, start={min_period}, cooldown={cooldown_bars}"
+        )
+
+        for i in range(min_period, len(df_m15)):
+            current_bar = df_m15.iloc[i]
+            current_price = float(current_bar["close"])
+            current_time = current_bar["time"] if "time" in current_bar.index else (
+                current_bar.name if hasattr(current_bar, "name") else datetime.now(timezone.utc)
+            )
+
+            # Skip Sunday
+            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
+                continue
+
+            # ── Check exit for open position ──
+            if position is not None:
+                exit_result = self._check_exit_realistic(
+                    position=position,
+                    current_bar=current_bar,
+                    current_time=current_time,
+                    config=config,
+                )
+                if exit_result:
+                    trade, pnl = exit_result
+                    trades.append(trade)
+                    capital += pnl
+                    position = None
+                    last_trade_bar = i
+                    continue
+
+            # ── Cooldown check ──
+            if position is None and (i - last_trade_bar) < cooldown_bars:
+                continue
+
+            # ── Generate signal with MTF data ──
+            if position is None:
+                # Build per-bar indicators dict (ATR at this specific bar)
+                bar_indicators = {}
+                for col in ['atr', 'rsi', 'sma_20', 'sma_50']:
+                    if col in df_m15.columns and pd.notna(df_m15[col].iloc[i]):
+                        bar_indicators[col] = float(df_m15[col].iloc[i])
+
+                # Pass H4 and M5 data as kwargs for MTF strategies
+                kwargs = {}
+                if df_h4 is not None:
+                    kwargs["df_h4"] = df_h4
+                if df_m5 is not None:
+                    kwargs["df_m5"] = df_m5
+                kwargs["current_time"] = current_time
+
+                signal_result = strategy.analyze(
+                    df=df_m15,
+                    index=i,
+                    indicators=bar_indicators,
+                    **kwargs
+                )
+
+                if signal_result.signal != Signal.HOLD and strategy.validate_signal(signal_result):
+                    # Apply execution delay
+                    if config.execution_delay_bars > 0:
+                        exec_bar = i + config.execution_delay_bars
+                        if exec_bar >= len(df_m15):
+                            continue
+                        exec_price = float(df_m15.iloc[exec_bar]["close"])
+                    else:
+                        exec_price = current_price
+
+                    position = self._open_position_realistic(
+                        signal=signal_result,
+                        execution_price=exec_price,
+                        current_time=current_time,
+                        capital=capital,
+                        risk_per_trade=config.risk_per_trade,
+                        symbol=config.symbol,
+                        config=config,
+                    )
+
+        # Close remaining position
+        if position is not None:
+            final_bar = df_m15.iloc[-1]
+            final_price = float(final_bar["close"])
+            final_time = final_bar["time"] if "time" in final_bar.index else (
+                final_bar.name if hasattr(final_bar, "name") else datetime.now(timezone.utc)
+            )
+            trade, pnl = self._close_position_realistic(
+                position, final_price, final_time, "end_of_period", config
+            )
+            trades.append(trade)
+            capital += pnl
+
+        return trades
+
+    def _calculate_min_period(self, indicators: Dict[str, Any]) -> int:
+        min_period = 50
+        for key, value in indicators.items():
+            if value is not None and hasattr(value, '__len__') and not isinstance(value, (str, dict, list)):
+                try:
+                    first_valid = next(
+                        (i for i, v in enumerate(value) if not np.isnan(v)),
+                        None
+                    )
+                    if first_valid is not None:
+                        min_period = max(min_period, first_valid + 1)
+                except (TypeError, StopIteration):
+                    pass
+        return min_period
+
+    def _get_cooldown_bars(self, timeframe: int) -> int:
+        if timeframe == 15:   # M15
+            return 16  # 4 hours
+        elif timeframe == 16385:  # H1
+            return 4
+        elif timeframe == 5:   # M5
+            return 48
+        else:
+            return 4
+
+    def _open_position_realistic(
+        self, signal, execution_price: float, current_time,
+        capital: float, risk_per_trade: float, symbol: str,
+        config: BacktestConfig
+    ) -> Dict[str, Any]:
+        """Open position with spread + slippage applied."""
+        direction = signal.signal.value.lower()
+
+        # Apply spread
+        entry_price, spread_cost = self._apply_spread(
+            execution_price, direction, symbol, config.enable_spread
+        )
+        # Apply slippage
+        entry_price, slippage_cost = self._apply_slippage(
+            entry_price, direction, symbol,
+            config.slippage_mode if config.enable_slippage else "none"
+        )
+
+        # Position sizing
+        params = self._get_execution_params(symbol)
+        pip_value = params["pip_size"]
+        pip_value_per_lot = params["pip_value_per_lot"]
+
+        risk_amount = capital * (risk_per_trade / 100.0)
+        stop_loss_distance = abs(entry_price - signal.stop_loss)
+        stop_loss_pips = stop_loss_distance / pip_value
+
+        if stop_loss_pips > 0:
+            lot_size = risk_amount / (stop_loss_pips * pip_value_per_lot)
+            # Safety caps: min 0.01, max based on capital AND absolute max 10 lots
+            max_lots = min(capital / 1000, 10.0)
+            lot_size = max(0.01, min(lot_size, max_lots))
+        else:
+            lot_size = 0.01
+
+        # Safety: cap risk_amount to prevent >5% loss on a single trade
+        max_potential_loss = stop_loss_pips * lot_size * pip_value_per_lot
+        if max_potential_loss > capital * 0.05:
+            lot_size = (capital * 0.05) / (stop_loss_pips * pip_value_per_lot) if stop_loss_pips > 0 else 0.01
+            lot_size = max(0.01, round(lot_size, 2))
+
+        position = {
+            "type": direction,
+            "entry_price": entry_price,
+            "entry_time": current_time,
+            "lot_size": round(lot_size, 2),
+            "stop_loss": signal.stop_loss,
+            "take_profit": signal.take_profit,
+            "risk_amount": risk_amount,
+            "symbol": symbol,
+            "spread_cost": spread_cost * lot_size,
+            "slippage_cost": slippage_cost * lot_size,
+        }
+
+        self.logger.debug(
+            f"Open {direction}: {entry_price:.5f}, "
+            f"SL: {signal.stop_loss:.5f}, TP: {signal.take_profit:.5f}, "
+            f"Lot: {lot_size:.2f}, Spread: ${spread_cost * lot_size:.2f}"
+        )
+
+        return position
+
+    def _check_exit_realistic(
+        self, position: Dict, current_bar: pd.Series,
+        current_time, config: BacktestConfig
+    ) -> Optional[Tuple[Trade, float]]:
+        """Check exit using intra-bar high/low for realistic SL/TP detection."""
+        hit = self._check_intrabar_hit(position, current_bar)
+
+        if hit == "stop_loss":
+            return self._close_position_realistic(
+                position, position["stop_loss"], current_time, "stop_loss", config
+            )
+        elif hit == "take_profit":
+            return self._close_position_realistic(
+                position, position["take_profit"], current_time, "take_profit", config
+            )
+
+        return None
+
+    def _close_position_realistic(
+        self, position: Dict, exit_price: float, exit_time,
+        exit_reason: str, config: BacktestConfig
+    ) -> Tuple[Trade, float]:
+        """Close with spread and slippage on exit too."""
+        symbol = position["symbol"]
+        direction = position["type"]
+
+        # Exit spread + slippage (opposite direction)
+        close_dir = "sell" if direction == "buy" else "buy"
+        adj_exit, exit_spread = self._apply_spread(
+            exit_price, close_dir, symbol, config.enable_spread
+        )
+        adj_exit, exit_slip = self._apply_slippage(
+            adj_exit, close_dir, symbol,
+            config.slippage_mode if config.enable_slippage else "none"
+        )
+
+        params = self._get_execution_params(symbol)
+        pip_value = params["pip_size"]
+        pip_value_per_lot = params["pip_value_per_lot"]
+
+        if direction == "buy":
+            price_diff = adj_exit - position["entry_price"]
+        else:
+            price_diff = position["entry_price"] - adj_exit
+
+        pips = price_diff / pip_value
+        pnl = pips * position["lot_size"] * pip_value_per_lot
+        return_pct = (pnl / position["risk_amount"]) * 100 if position["risk_amount"] > 0 else 0
+
+        total_spread = position.get("spread_cost", 0) + exit_spread * position["lot_size"]
+        total_slip = position.get("slippage_cost", 0) + exit_slip * position["lot_size"]
+
+        trade = Trade(
+            entry_time=position["entry_time"].isoformat() if hasattr(position["entry_time"], "isoformat") else str(position["entry_time"]),
+            exit_time=exit_time.isoformat() if hasattr(exit_time, "isoformat") else str(exit_time),
+            entry_price=float(position["entry_price"]),
+            exit_price=float(adj_exit),
+            lot_size=float(position["lot_size"]),
+            pnl=float(pnl),
+            return_pct=float(return_pct),
+            exit_reason=exit_reason,
+            signal_type=direction,
+            spread_cost=float(total_spread),
+            slippage_cost=float(total_slip),
+        )
+
+        self.logger.debug(
+            f"Close {direction}: {adj_exit:.5f}, "
+            f"PnL: {pnl:.2f} ({return_pct:.1f}%), Reason: {exit_reason}, "
+            f"Spread: ${total_spread:.2f}, Slip: ${total_slip:.2f}"
+        )
+
+        return trade, pnl
+
+    def _calculate_results(
+        self, trades: List[Trade], config: BacktestConfig, job_id: str
+    ) -> BacktestResult:
+        metrics_calculator = BacktestMetrics(
+            trades=trades,
+            initial_capital=config.initial_capital
+        )
+        metrics = metrics_calculator.calculate()
+
+        total_spread = sum(t.spread_cost for t in trades)
+        total_slip = sum(t.slippage_cost for t in trades)
+
+        result = BacktestResult(
+            id=str(uuid.uuid4()),
+            job_id=job_id,
+            strategy_name=config.strategy_name,
+            symbol=config.symbol,
+            timeframe=config.timeframe,
+            initial_capital=config.initial_capital,
+            final_capital=metrics["final_capital"],
+            total_trades=metrics["total_trades"],
+            winning_trades=metrics["winning_trades"],
+            losing_trades=metrics["losing_trades"],
+            win_rate=metrics["win_rate"],
+            profit_factor=metrics["profit_factor"],
+            max_drawdown=metrics["max_drawdown"],
+            sharpe_ratio=metrics["sharpe_ratio"],
+            total_return=metrics["total_return"],
+            trades=[t.to_dict() for t in trades[:200]],
+            created_at=datetime.now(timezone.utc).isoformat(),
+            total_spread_cost=round(total_spread, 2),
+            total_slippage_cost=round(total_slip, 2),
+        )
+
+        return result

@@ -1,7 +1,8 @@
+
 services:
   mongodb:
     image: mongo:7
-    container_name: msi-meta5-mongodb
+    container_name: trading-bot-mongodb
     restart: unless-stopped
     ports:
       - "27017:27017"
@@ -16,14 +17,32 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: msi-meta5-backend
+    container_name: trading-bot-backend
     restart: unless-stopped
     ports:
-      - "8001:8001"
+      - "8000:8000"
     environment:
-      MONGO_URL: mongodb://mongodb:27017
-      DB_NAME: msi_meta5_db
-      CORS_ORIGINS: "*"
+      # Database
+      MONGODB_URL: mongodb://mongodb:27017
+      MONGODB_DATABASE: msi_meta5_db
+      # MT5 credentials (override secrets.env to escape $ correctly for Docker)
+      MT5_LOGIN: "1512652037"
+      MT5_PASSWORD: "G@!rh@?KW2"
+      MT5_SERVER: "FTMO-Demo"
+      # Bridge Configuration
+      BRIDGE_URL: http://host.docker.internal:5000
+      BRIDGE_TIMEOUT: 5
+      # Risk Management
+      DEFAULT_RISK_PER_TRADE: 0.5
+      MAX_POSITIONS: 5
+      MAX_CORRELATION: 0.7
+      # Logging
+      LOG_LEVEL: INFO
+      # Trading Mode (use bridge when available)
+      USE_REAL_MT5: "true"
+    env_file:
+      - ./secrets.env  # Load ALL credentials from secrets.env (no variable substitution)
+      - ./backend/.env  # Optional: override with local .env
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -32,18 +51,20 @@ services:
       - msi-meta5-network
     volumes:
       - ./backend:/app
-    command: uvicorn server:app --host 0.0.0.0 --port 8001 --reload
+      - ./backend/logs:/app/logs
+      - ./backtest-data:/backtest-data:ro
+    command: uvicorn server:app --host 0.0.0.0 --port 8000
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: msi-meta5-frontend
+    container_name: trading-bot-frontend
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
-      REACT_APP_BACKEND_URL: http://localhost:8001
+      REACT_APP_BACKEND_URL: http://localhost:8000
       CHOKIDAR_USEPOLLING: "true"
     depends_on:
       - backend
@@ -51,12 +72,13 @@ services:
       - msi-meta5-network
     volumes:
       - ./frontend:/app
-      - /app/node_modules
+      - frontend_node_modules:/app/node_modules
     stdin_open: true
     tty: true
 
 volumes:
   mongodb_data:
+  frontend_node_modules:
 
 networks:
   msi-meta5-network:

@@ -59,7 +59,7 @@ _mt5_connected = False
 _mt5_credentials = {
     "account": os.getenv("MT5_LOGIN"),
     "password": os.getenv("MT5_PASSWORD"),
-    "server": os.getenv("MT5_SERVER", "FTMO-Demo")
+    "server": os.getenv("MT5_SERVER", "FTMO-Server")
 }
 
 def find_mt5_terminal():
@@ -216,6 +216,9 @@ class MT5OrderRequest(BaseModel):
 class SymbolRequest(BaseModel):
     symbol: str
 
+class ClosePositionRequest(BaseModel):
+    ticket: int
+
 # Health check
 @app.get("/")
 async def root():
@@ -258,11 +261,44 @@ async def connect_mt5(request: MT5LoginRequest):
     logger.info("=" * 80)
     
     try:
-        # Initialize MT5
-        if not mt5.initialize(login=request.account, password=request.password, server=request.server):
-            error = mt5.last_error()
-            logger.error(f"[ERROR] MT5 initialization failed: {error}")
-            raise HTTPException(status_code=500, detail=f"MT5 initialization failed: {error}")
+        # Check if already connected to the same account
+        account_info = None
+        try:
+            account_info = mt5.account_info()
+        except:
+            pass
+            
+        if account_info and account_info.login == request.account and account_info.server == request.server:
+            logger.info(f"[OK] Already connected to account {request.account}@{request.server}")
+            logger.info(f"   Balance: {account_info.balance}")
+            _mt5_credentials["account"] = str(request.account)
+            _mt5_credentials["password"] = request.password
+            _mt5_credentials["server"] = request.server
+            _mt5_connected = True
+            return {
+                "success": True,
+                "message": "Already connected",
+                "account": account_info.login,
+                "server": account_info.server,
+                "balance": account_info.balance
+            }
+        
+        # If not connected or different account, DO NOT try to reinitialize
+        # MT5 doesn't allow multiple connections or reconnections on Windows
+        if account_info and account_info.login != request.account:
+            logger.error(f"[ERROR] MT5 already connected to different account: {account_info.login}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"MT5 already connected to account {account_info.login}. Cannot switch accounts."
+            )
+        
+        # If not connected at all, we can't help from Docker - need manual MT5 connection
+        if not account_info:
+            logger.error("[ERROR] MT5 not connected. Please ensure MT5 is running and logged in.")
+            raise HTTPException(
+                status_code=503,
+                detail="MT5 not connected. Please start MT5 terminal and login manually."
+            )
         
         # Get account info
         account_info = mt5.account_info()
@@ -383,6 +419,42 @@ async def get_account_info():
         logger.error(f"[ERROR] Error getting account info: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# POST version for compatibility with bridge_client
+@app.post("/account_info")
+async def post_account_info():
+    """Get current MT5 account information (POST method for bridge_client compatibility)"""
+    global _mt5_connected
+    
+    if not MT5_AVAILABLE:
+        raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
+    
+    if not _mt5_connected:
+        raise HTTPException(status_code=503, detail="MT5 not connected")
+    
+    try:
+        account_info = mt5.account_info()
+        if not account_info:
+            raise HTTPException(status_code=500, detail="Failed to get account info")
+        
+        return {
+            "success": True,
+            "account": {
+                "login": account_info.login,
+                "server": account_info.server,
+                "balance": float(account_info.balance),
+                "equity": float(account_info.equity),
+                "margin": float(account_info.margin),
+                "margin_free": float(account_info.margin_free),
+                "margin_level": float(account_info.margin_level) if account_info.margin_level else 0,
+                "profit": float(account_info.profit),
+                "currency": account_info.currency,
+                "trade_allowed": getattr(account_info, 'trade_allowed', True)
+            }
+        }
+    except Exception as e:
+        logger.error(f"[ERROR] Error getting account info: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 # Get historical rates
 @app.post("/mt5/copy_rates_from_pos")
 async def copy_rates_from_pos(request: Dict[str, Any]):
@@ -435,6 +507,94 @@ async def copy_rates_from_pos(request: Dict[str, Any]):
         logger.error(f"[ERROR] Error getting rates: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# Get tick data for a symbol
+@app.get("/mt5/tick/{symbol}")
+async def get_tick(symbol: str):
+    """Get current tick (bid/ask) for a symbol"""
+    if not MT5_AVAILABLE:
+        raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
+    
+    if not _mt5_connected:
+        raise HTTPException(status_code=400, detail="MT5 not connected")
+    
+    try:
+        if not mt5.symbol_select(symbol, True):
+            raise HTTPException(status_code=404, detail=f"Symbol {symbol} not found")
+        
+        tick = mt5.symbol_info_tick(symbol)
+        if not tick:
+            raise HTTPException(status_code=500, detail="Failed to get tick")
+        
+        return {
+            "success": True,
+            "symbol": symbol,
+            "bid": float(tick.bid),
+            "ask": float(tick.ask),
+            "last": float(tick.last),
+            "volume": float(tick.volume),
+            "time": int(tick.time)
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[ERROR] Error getting tick: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Get rates (simplified endpoint)
+@app.post("/mt5/rates")
+async def get_rates(request: Dict[str, Any]):
+    """Get historical rates - simplified endpoint"""
+    if not MT5_AVAILABLE:
+        raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
+    
+    if not _mt5_connected:
+        raise HTTPException(status_code=400, detail="MT5 not connected")
+    
+    try:
+        symbol = request.get("symbol")
+        timeframe_str = request.get("timeframe", "H4")
+        count = request.get("count", 100)
+        
+        # Map timeframe string to MT5 constant
+        tf_map = {
+            "M1": mt5.TIMEFRAME_M1,
+            "M5": mt5.TIMEFRAME_M5,
+            "M15": mt5.TIMEFRAME_M15,
+            "M30": mt5.TIMEFRAME_M30,
+            "H1": mt5.TIMEFRAME_H1,
+            "H4": mt5.TIMEFRAME_H4,
+            "D1": mt5.TIMEFRAME_D1,
+            "W1": mt5.TIMEFRAME_W1,
+            "MN1": mt5.TIMEFRAME_MN1
+        }
+        timeframe = tf_map.get(timeframe_str, mt5.TIMEFRAME_H4)
+        
+        if not mt5.symbol_select(symbol, True):
+            raise HTTPException(status_code=404, detail=f"Symbol {symbol} not found")
+        
+        rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, count)
+        if rates is None:
+            raise HTTPException(status_code=500, detail="Failed to get rates")
+        
+        rates_list = []
+        for rate in rates:
+            rates_list.append({
+                "time": int(rate[0]),
+                "open": float(rate[1]),
+                "high": float(rate[2]),
+                "low": float(rate[3]),
+                "close": float(rate[4]),
+                "tick_volume": int(rate[5]),
+                "volume": int(rate[5])
+            })
+        
+        return {"success": True, "rates": rates_list}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[ERROR] Error getting rates: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 # Get symbol info
 @app.post("/mt5/symbol_info")
 async def get_symbol_info(request: SymbolRequest):
@@ -460,9 +620,13 @@ async def get_symbol_info(request: SymbolRequest):
             "success": True,
             "symbol": symbol_info.name,
             "digits": symbol_info.digits,
+            "point": float(symbol_info.point),
             "volume_min": symbol_info.volume_min,
             "volume_max": symbol_info.volume_max,
             "volume_step": symbol_info.volume_step,
+            "trade_tick_value": float(symbol_info.trade_tick_value),
+            "trade_tick_size": float(symbol_info.trade_tick_size),
+            "trade_contract_size": float(symbol_info.trade_contract_size),
             "trade_mode": symbol_info.trade_mode,
             "visible": symbol_info.visible,
             "bid": float(tick.bid) if tick else 0,
@@ -581,6 +745,97 @@ async def send_order(request: MT5OrderRequest):
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=str(e))
 
+# Trade endpoint (simplified for live trading)
+@app.post("/mt5/trade")
+async def place_trade(request: Dict[str, Any]):
+    """Simplified trade endpoint for live trading scripts"""
+    if not MT5_AVAILABLE:
+        raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
+    
+    if not _mt5_connected:
+        raise HTTPException(status_code=400, detail="MT5 not connected")
+    
+    try:
+        symbol = request.get('symbol')
+        order_type = request.get('type', 'BUY')
+        lot_size = request.get('lot_size', 0.01)
+        sl = request.get('sl')
+        tp = request.get('tp')
+        comment = request.get('comment', 'VP_FTMO')
+        
+        if not symbol:
+            raise HTTPException(status_code=400, detail="Symbol required")
+        
+        # Enable symbol
+        if not mt5.symbol_select(symbol, True):
+            raise HTTPException(status_code=400, detail=f"Failed to enable symbol {symbol}")
+        
+        # Get tick
+        tick = mt5.symbol_info_tick(symbol)
+        if not tick:
+            raise HTTPException(status_code=500, detail="Failed to get tick")
+        
+        symbol_info = mt5.symbol_info(symbol)
+        if not symbol_info:
+            raise HTTPException(status_code=404, detail=f"Symbol {symbol} not found")
+        
+        # Price
+        price = tick.ask if order_type == 'BUY' else tick.bid
+        
+        # Order type
+        mt5_type = mt5.ORDER_TYPE_BUY if order_type == 'BUY' else mt5.ORDER_TYPE_SELL
+        
+        # Filling mode
+        filling_mode = mt5.ORDER_FILLING_IOC
+        if symbol_info.filling_mode & mt5.ORDER_FILLING_IOC:
+            filling_mode = mt5.ORDER_FILLING_IOC
+        elif symbol_info.filling_mode & mt5.ORDER_FILLING_FOK:
+            filling_mode = mt5.ORDER_FILLING_FOK
+        
+        mt5_request = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": lot_size,
+            "type": mt5_type,
+            "price": price,
+            "deviation": 20,
+            "magic": 123456,
+            "comment": comment,
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": filling_mode,
+        }
+        
+        if sl:
+            mt5_request["sl"] = sl
+        if tp:
+            mt5_request["tp"] = tp
+        
+        logger.info(f"[TRADE] {symbol} {order_type} {lot_size} lots @ {price:.5f}")
+        
+        result = mt5.order_send(mt5_request)
+        
+        if result is None:
+            error = mt5.last_error()
+            logger.error(f"Trade failed: {error}")
+            return {"success": False, "error": str(error)}
+        
+        if result.retcode != mt5.TRADE_RETCODE_DONE:
+            logger.error(f"Trade failed: {result.comment}")
+            return {"success": False, "error": result.comment, "retcode": result.retcode}
+        
+        logger.info(f"[OK] Trade executed: ticket={result.order}")
+        return {
+            "success": True,
+            "order": result.order,
+            "deal": result.deal,
+            "price": price
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Trade error: {e}")
+        return {"success": False, "error": str(e)}
+
 # Get positions
 @app.get("/mt5/positions")
 async def get_positions():
@@ -651,6 +906,348 @@ async def get_positions_filtered(request: Optional[SymbolRequest] = None):
         logger.error(f"[ERROR] Error getting positions: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# Close position
+@app.post("/mt5/close_position")
+async def close_position(request: ClosePositionRequest):
+    """Close an open position by ticket"""
+    if not MT5_AVAILABLE:
+        raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
+    
+    if not _mt5_connected:
+        raise HTTPException(status_code=400, detail="MT5 not connected")
+    
+    logger.info("=" * 80)
+    logger.info(f"🔄 MT5 BRIDGE: Close position request received")
+    logger.info(f"   Ticket: {request.ticket}")
+    logger.info("=" * 80)
+    
+    try:
+        # Get position information
+        positions = mt5.positions_get(ticket=request.ticket)
+        if not positions or len(positions) == 0:
+            raise HTTPException(status_code=404, detail=f"Position {request.ticket} not found")
+        
+        position = positions[0]
+        symbol = position.symbol
+        volume = position.volume
+        position_type = position.type  # 0=BUY, 1=SELL
+        
+        logger.info(f"[INFO] Found position: {symbol} {volume} lots")
+        
+        # Get current price
+        tick = mt5.symbol_info_tick(symbol)
+        if not tick:
+            raise HTTPException(status_code=500, detail=f"Failed to get tick for {symbol}")
+        
+        # Determine close type and price
+        if position_type == mt5.ORDER_TYPE_BUY:
+            close_type = mt5.ORDER_TYPE_SELL
+            close_price = tick.bid
+        else:  # SELL
+            close_type = mt5.ORDER_TYPE_BUY
+            close_price = tick.ask
+        
+        # Create close request
+        close_request = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "position": request.ticket,
+            "symbol": symbol,
+            "volume": volume,
+            "type": close_type,
+            "price": close_price,
+            "deviation": 20,
+            "magic": 0,
+            "comment": "Auto-close by bridge",
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+        
+        logger.info(f"[INFO] Sending close order...")
+        logger.info(f"   Symbol: {symbol}")
+        logger.info(f"   Volume: {volume}")
+        logger.info(f"   Type: {'SELL' if close_type == mt5.ORDER_TYPE_SELL else 'BUY'}")
+        logger.info(f"   Price: {close_price}")
+        
+        # Send order
+        result = mt5.order_send(close_request)
+        
+        if result is None:
+            error = mt5.last_error()
+            logger.error(f"[ERROR] order_send returned None, error: {error}")
+            raise HTTPException(status_code=500, detail=f"MT5 error: {error}")
+        
+        logger.info(f"[INFO] MT5 response received:")
+        logger.info(f"   Return code: {result.retcode}")
+        logger.info(f"   Comment: {result.comment}")
+        
+        if result.retcode != mt5.TRADE_RETCODE_DONE:
+            logger.error(f"[ERROR] Failed to close position: {result.comment}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Failed to close position: {result.comment} (code: {result.retcode})"
+            )
+        
+        logger.info("=" * 80)
+        logger.info(f"✅ MT5 BRIDGE: Position {request.ticket} closed successfully")
+        logger.info(f"   Order: {result.order}")
+        logger.info(f"   Deal: {result.deal if hasattr(result, 'deal') else 'N/A'}")
+        logger.info(f"   Close price: {close_price}")
+        logger.info("=" * 80)
+        
+        return {
+            "success": True,
+            "ticket": request.ticket,
+            "order": result.order,
+            "deal": result.deal if hasattr(result, 'deal') else None,
+            "close_price": float(close_price),
+            "volume": float(volume),
+            "comment": result.comment
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[ERROR] Error closing position: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============== ORDER FLOW ENDPOINTS ==============
+
+@app.post("/get_ticks")
+async def get_ticks(request: dict):
+    """
+    Récupère les ticks pour calcul Order Flow
+    """
+    if not MT5_AVAILABLE:
+        return {"success": False, "error": "MetaTrader5 module not available"}
+    
+    if not _mt5_connected:
+        return {"success": False, "error": "MT5 not connected"}
+    
+    try:
+        symbol = request.get('symbol')
+        timeframe_str = request.get('timeframe', 'M15')
+        bars = request.get('bars', 5)
+        
+        # Convertir timeframe
+        tf_map = {
+            'M1': mt5.TIMEFRAME_M1, 'M5': mt5.TIMEFRAME_M5,
+            'M15': mt5.TIMEFRAME_M15, 'M30': mt5.TIMEFRAME_M30,
+            'H1': mt5.TIMEFRAME_H1, 'H4': mt5.TIMEFRAME_H4
+        }
+        timeframe = tf_map.get(timeframe_str, mt5.TIMEFRAME_M15)
+        
+        # Récupérer bougies pour avoir time range
+        rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, bars)
+        if rates is None or len(rates) == 0:
+            return {"success": False, "error": "No rates data"}
+        
+        from_time = int(rates[0]['time'])
+        to_time = int(rates[-1]['time']) + 3600  # +1h buffer
+        
+        # Récupérer ticks
+        ticks = mt5.copy_ticks_range(symbol, from_time, to_time, mt5.COPY_TICKS_ALL)
+        
+        if ticks is None or len(ticks) == 0:
+            return {"success": False, "error": "No ticks available"}
+        
+        # Formatter ticks
+        ticks_list = []
+        for tick in ticks:
+            ticks_list.append({
+                'time': int(tick['time']),
+                'bid': float(tick['bid']),
+                'ask': float(tick['ask']),
+                'last': float(tick['last']),
+                'volume': int(tick['volume']),
+                'flags': int(tick['flags'])
+            })
+        
+        logger.info(f"📊 Fetched {len(ticks_list)} ticks for {symbol} ({timeframe_str}, {bars} bars)")
+        
+        return {
+            "success": True,
+            "ticks": ticks_list,
+            "total_ticks": len(ticks_list),
+            "from_time": from_time,
+            "to_time": to_time
+        }
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Error getting ticks: {e}")
+        return {"success": False, "error": str(e)}
+
+
+@app.post("/get_positions")
+async def get_positions(request: dict):
+    """
+    Recupere positions ouvertes MT5 pour correlation manager
+    """
+    if not MT5_AVAILABLE:
+        return {"success": False, "error": "MetaTrader5 module not available", "positions": [], "count": 0}
+    
+    if not _mt5_connected:
+        return {"success": False, "error": "MT5 not connected", "positions": [], "count": 0}
+    
+    try:
+        positions = mt5.positions_get()
+        
+        if positions is None:
+            return {
+                "success": True,
+                "positions": [],
+                "count": 0
+            }
+        
+        positions_list = []
+        for pos in positions:
+            positions_list.append({
+                'ticket': pos.ticket,
+                'symbol': pos.symbol,
+                'type': pos.type,  # 0=BUY, 1=SELL
+                'volume': float(pos.volume),
+                'price_open': float(pos.price_open),
+                'price_current': float(pos.price_current),
+                'sl': float(pos.sl),
+                'tp': float(pos.tp),
+                'profit': float(pos.profit),
+                'time': int(pos.time),
+                'swap': float(pos.swap),
+                'commission': float(getattr(pos, 'commission', 0.0)),
+                'magic': int(getattr(pos, 'magic', 0)),
+                'comment': str(getattr(pos, 'comment', '')),
+            })
+        
+        logger.info(f"[OK] Retrieved {len(positions_list)} open positions")
+        
+        return {
+            "success": True,
+            "positions": positions_list,
+            "count": len(positions_list)
+        }
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Error getting positions: {e}")
+        return {"success": False, "error": str(e), "positions": [], "count": 0}
+
+
+@app.post("/get_symbol_info")
+async def get_symbol_info(request: dict):
+    """
+    Récupère infos symbole pour calculs (point, tick_size, etc.)
+    """
+    if not MT5_AVAILABLE:
+        return {"success": False, "error": "MetaTrader5 module not available"}
+    
+    if not _mt5_connected:
+        return {"success": False, "error": "MT5 not connected"}
+    
+    try:
+        symbol = request.get('symbol')
+        info = mt5.symbol_info(symbol)
+        
+        if info is None:
+            return {"success": False, "error": "Symbol not found"}
+        
+        return {
+            "success": True,
+            "symbol": symbol,
+            "point": float(info.point),
+            "digits": int(info.digits),
+            "trade_contract_size": float(info.trade_contract_size),
+            "volume_min": float(info.volume_min),
+            "volume_max": float(info.volume_max),
+            "volume_step": float(info.volume_step),
+            "spread": int(info.spread)
+        }
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Error getting symbol info: {e}")
+        return {"success": False, "error": str(e)}
+
+
+# ============== DEAL HISTORY ENDPOINT ==============
+
+@app.post("/mt5/history_deals")
+async def get_history_deals(request: dict):
+    """
+    Retrieve deal history for a specific position ticket.
+    Used to determine how a trade was closed (SL, TP, manual).
+    """
+    if not MT5_AVAILABLE:
+        return {"success": False, "error": "MetaTrader5 module not available"}
+    
+    if not _mt5_connected:
+        return {"success": False, "error": "MT5 not connected"}
+    
+    try:
+        position_ticket = request.get("position_ticket")
+        hours_back = request.get("hours_back", 48)
+        
+        from datetime import datetime, timedelta, timezone
+        
+        # Search in recent history
+        date_from = datetime.now(timezone.utc) - timedelta(hours=hours_back)
+        date_to = datetime.now(timezone.utc) + timedelta(hours=1)
+        
+        # Get deals for this position
+        if position_ticket:
+            deals = mt5.history_deals_get(position=int(position_ticket))
+        else:
+            deals = mt5.history_deals_get(date_from, date_to)
+        
+        if deals is None or len(deals) == 0:
+            return {"success": True, "deals": [], "count": 0}
+        
+        deals_list = []
+        for deal in deals:
+            deal_data = {
+                "ticket": int(deal.ticket),
+                "order": int(deal.order),
+                "time": int(deal.time),
+                "type": int(deal.type),
+                "entry": int(deal.entry),  # 0=IN, 1=OUT, 2=INOUT, 3=OUT_BY
+                "position_id": int(deal.position_id),
+                "symbol": str(deal.symbol),
+                "volume": float(deal.volume),
+                "price": float(deal.price),
+                "profit": float(deal.profit),
+                "swap": float(deal.swap),
+                "commission": float(deal.commission),
+                "fee": float(getattr(deal, 'fee', 0.0)),
+                "comment": str(deal.comment),
+                "magic": int(deal.magic),
+                "reason": int(deal.reason),  # 0=CLIENT, 1=MOBILE, 2=WEB, 3=EXPERT, 4=SL, 5=TP, 6=SO
+                "external_id": str(getattr(deal, 'external_id', '')),
+            }
+            deals_list.append(deal_data)
+        
+        logger.info(f"[OK] Retrieved {len(deals_list)} deals" + 
+                     (f" for position {position_ticket}" if position_ticket else ""))
+        
+        return {
+            "success": True,
+            "deals": deals_list,
+            "count": len(deals_list)
+        }
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Error getting deal history: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return {"success": False, "error": str(e), "deals": [], "count": 0}
+
+
+@app.get("/mt5/history_deals/{position_ticket}")
+async def get_history_deals_by_ticket(position_ticket: int):
+    """
+    GET version: Retrieve deal history for a specific position ticket.
+    """
+    return await get_history_deals({"position_ticket": position_ticket})
+
+
 if __name__ == "__main__":
     print("=" * 80)
     print("  MT5 BRIDGE SERVICE")
@@ -686,9 +1283,9 @@ if __name__ == "__main__":
     print()
     print("   The Docker backend will connect to this service")
     if _mt5_connected:
-        print("   ✅ MT5 is connected and ready")
+        print("   [OK] MT5 is connected and ready")
     else:
-        print("   ⚠️  MT5 is not connected - use /mt5/connect to connect")
+        print("   [WARNING] MT5 is not connected - use /mt5/connect to connect")
     print()
     print("=" * 80)
     

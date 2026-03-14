@@ -1,0 +1,602 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+Paper Trading API Routes
+========================
+FastAPI router for paper trading operations.
+
+Prefix: /api/paper  (registered in server.py)
+"""
+
+from datetime import datetime, timezone
+from fastapi import APIRouter, HTTPException, Depends
+from pydantic import BaseModel
+from typing import Any, Dict, List, Optional
+
+from config.logging_config import get_logger
+from database.connection import get_database
+from mt5.connection_manager import get_mt5_connection, MT5ConnectionManager
+
+logger = get_logger("paper_trading_routes")
+
+router = APIRouter(prefix="/paper", tags=["Paper Trading"])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Pydantic models
+# ─────────────────────────────────────────────────────────────────────────────
+
+class CreateAccountRequest(BaseModel):
+    strategy:        str
+    initial_balance: float = 10_000.0
+    account_id:      Optional[str] = None
+    symbols:         List[str] = ["EURUSD"]
+    risk_pct:        float = 0.5
+
+
+class StartStrategyRequest(BaseModel):
+    account_id:  str
+    symbols:     List[str]
+    risk_pct:    float = 0.5
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Dependency helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _get_engine():
+    from paper_trading.paper_engine import paper_engine
+    return paper_engine
+
+
+def _get_monitor():
+    from paper_trading.paper_monitor import paper_monitor
+    return paper_monitor
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Accounts
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/accounts")
+async def list_accounts(db=Depends(get_database)):
+    """List all paper trading accounts."""
+    try:
+        engine   = _get_engine()
+        accounts = await engine.list_accounts(db)
+        result   = []
+        for acc in accounts:
+            stats = await engine.get_account_stats(db, acc["account_id"])
+            result.append(stats)
+        return {"success": True, "accounts": result}
+    except Exception as e:
+        logger.error(f"list_accounts error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/accounts")
+async def create_account(
+    body: CreateAccountRequest,
+    db=Depends(get_database),
+):
+    """Create a new paper trading account."""
+    try:
+        engine  = _get_engine()
+        account = await engine.create_account(
+            db,
+            strategy_name=body.strategy,
+            initial_balance=body.initial_balance,
+            account_id=body.account_id,
+            symbols=body.symbols,
+            risk_pct=body.risk_pct,
+        )
+        # Remove MongoDB _id
+        account.pop("_id", None)
+        return {"success": True, "account": account}
+    except Exception as e:
+        logger.error(f"create_account error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/accounts/{account_id}/stats")
+async def get_account_stats(
+    account_id: str,
+    db=Depends(get_database),
+):
+    """Get full statistics for a paper account."""
+    try:
+        engine = _get_engine()
+        stats  = await engine.get_account_stats(db, account_id)
+        if not stats:
+            raise HTTPException(status_code=404, detail="Account not found")
+        return {"success": True, "stats": stats}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"get_account_stats error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/accounts/{account_id}/positions")
+async def get_open_positions(
+    account_id: str,
+    db=Depends(get_database),
+):
+    """Get open paper positions for an account."""
+    try:
+        engine    = _get_engine()
+        positions = await engine.get_open_positions(db, account_id)
+        return {"success": True, "positions": positions, "count": len(positions)}
+    except Exception as e:
+        logger.error(f"get_open_positions error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/accounts/{account_id}/history")
+async def get_trade_history(
+    account_id: str,
+    limit:      int = 100,
+    offset:     int = 0,
+    db=Depends(get_database),
+):
+    """Get closed trade history for a paper account (paginated)."""
+    try:
+        engine = _get_engine()
+        trades = await engine.get_trade_history(db, account_id, limit=limit, offset=offset)
+        return {"success": True, "trades": trades, "count": len(trades)}
+    except Exception as e:
+        logger.error(f"get_trade_history error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/accounts/{account_id}/reset")
+async def reset_account(
+    account_id: str,
+    db=Depends(get_database),
+):
+    """Reset account to initial balance."""
+    try:
+        engine  = _get_engine()
+        success = await engine.reset_account(db, account_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="Account not found")
+        return {"success": True, "message": f"Account {account_id} reset"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"reset_account error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/accounts/{account_id}")
+async def delete_account(
+    account_id: str,
+    db=Depends(get_database),
+):
+    """Delete a paper account and all its data."""
+    try:
+        engine  = _get_engine()
+        monitor = _get_monitor()
+
+        # Mark account stopped before deleting so monitor won't process it
+        await engine.set_running(db, account_id, False)
+
+        success = await engine.delete_account(db, account_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="Account not found")
+
+        # Stop monitor only if no other account is still running
+        accounts = await engine.list_accounts(db)
+        still_running = any(a.get("is_running") for a in accounts)
+        if not still_running:
+            await monitor.stop()
+            logger.info("[PAPER] Monitor stopped (no active accounts after delete)")
+
+        return {"success": True, "message": f"Account {account_id} deleted"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"delete_account error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Strategy start / stop
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.post("/strategies/{strategy_name}/start")
+async def start_paper_strategy(
+    strategy_name: str,
+    body:          StartStrategyRequest,
+    db=Depends(get_database),
+    mt5_conn: MT5ConnectionManager = Depends(get_mt5_connection),
+):
+    """
+    Start a strategy in paper mode.
+    Creates account if it doesn't exist, starts the position monitor.
+    """
+    try:
+        engine  = _get_engine()
+        monitor = _get_monitor()
+
+        account_id = body.account_id
+
+        # Ensure account exists
+        account = await engine.get_account(db, account_id)
+        if not account:
+            account = await engine.create_account(
+                db,
+                strategy_name=strategy_name,
+                account_id=account_id,
+            )
+
+        await engine.set_running(
+            db, account_id, True,
+            symbols=body.symbols,
+            risk_pct=body.risk_pct,
+        )
+
+        # Start monitor if not already running
+        if not monitor._running:
+            monitor.start(db=db, mt5_conn=mt5_conn)
+
+        logger.info(
+            f"[PAPER] Strategy {strategy_name} started for account {account_id} "
+            f"on symbols: {body.symbols}"
+        )
+
+        return {
+            "success":    True,
+            "message":    f"Paper strategy {strategy_name} started",
+            "account_id": account_id,
+            "symbols":    body.symbols,
+        }
+    except Exception as e:
+        logger.error(f"start_paper_strategy error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class StopStrategyRequest(BaseModel):
+    account_id: str
+
+
+@router.post("/strategies/{strategy_name}/stop")
+async def stop_paper_strategy(
+    strategy_name: str,
+    body:          StopStrategyRequest,
+    db=Depends(get_database),
+):
+    """Stop a paper strategy (keeps history intact)."""
+    try:
+        engine  = _get_engine()
+        monitor = _get_monitor()
+        account_id = body.account_id
+
+        await engine.set_running(db, account_id, False)
+
+        # Check if any other account is still running
+        accounts = await engine.list_accounts(db)
+        still_running = any(a.get("is_running") for a in accounts if a["account_id"] != account_id)
+
+        if not still_running:
+            await monitor.stop()
+            logger.info("[PAPER] Monitor stopped (no active accounts)")
+
+        return {
+            "success": True,
+            "message": f"Paper strategy {strategy_name} stopped",
+        }
+    except Exception as e:
+        logger.error(f"stop_paper_strategy error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Strategy comparison
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/accounts/{account_id}/equity-curve")
+async def get_equity_curve(
+    account_id: str,
+    days:       int = 30,
+    db=Depends(get_database),
+):
+    """
+    Return daily equity snapshots for the account.
+    Computed from closed paper trades: cumulative PnL added to initial balance.
+    """
+    try:
+        engine = _get_engine()
+        account = await db[engine.COL_ACCOUNTS].find_one(
+            {"account_id": account_id}, {"_id": 0}
+        )
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found")
+
+        initial_balance = account.get("initial_balance", account.get("balance", 10_000))
+
+        from datetime import timezone as _tz, timedelta
+        cutoff = datetime.now(_tz.utc) - timedelta(days=days)
+
+        trades = await db[engine.COL_TRADES].find(
+            {
+                "account_id": account_id,
+                "closed_at": {"$gte": cutoff.isoformat()},
+            },
+            {"_id": 0, "closed_at": 1, "profit": 1},
+        ).sort("closed_at", 1).to_list(length=5000)
+
+        # Build daily equity curve
+        from collections import defaultdict
+        daily_pnl: Dict[str, float] = defaultdict(float)
+        for t in trades:
+            day = str(t.get("closed_at", ""))[:10]
+            daily_pnl[day] += float(t.get("profit", 0))
+
+        curve = []
+        running = initial_balance
+        for day in sorted(daily_pnl.keys()):
+            running += daily_pnl[day]
+            curve.append({"date": day, "equity": round(running, 2),
+                          "pnl": round(daily_pnl[day], 2)})
+
+        # Add today if no trades today
+        today = datetime.now(_tz.utc).date().isoformat()
+        if not curve or curve[-1]["date"] != today:
+            curve.append({"date": today, "equity": round(running, 2), "pnl": 0.0})
+
+        return {"success": True, "account_id": account_id,
+                "initial_balance": initial_balance,
+                "current_equity": round(running, 2),
+                "curve": curve}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"equity_curve error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/compare")
+async def compare_strategies(db=Depends(get_database)):
+    """Compare all paper strategies side by side."""
+    try:
+        engine = _get_engine()
+        result = await engine.compare_strategies(db)
+        return {"success": True, "comparison": result}
+    except Exception as e:
+        logger.error(f"compare_strategies error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Manual signal injection (for testing / manual paper trades)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class ManualSignalRequest(BaseModel):
+    account_id:      str
+    symbol:          str
+    action:          str   # BUY | SELL
+    entry_price:     float
+    stop_loss:       float
+    take_profit:     float
+    volume:          float = 0.01
+    strategy:        str   = "MANUAL"
+    signal_metadata: Dict[str, Any] = {}
+
+
+@router.post("/accounts/{account_id}/manual-trade")
+async def open_manual_paper_trade(
+    account_id: str,
+    body:       ManualSignalRequest,
+    db=Depends(get_database),
+    mt5_conn: MT5ConnectionManager = Depends(get_mt5_connection),
+):
+    """Manually open a paper trade for an account."""
+    try:
+        engine  = _get_engine()
+        monitor = _get_monitor()
+
+        signal = {
+            "symbol":          body.symbol,
+            "action":          body.action.upper(),
+            "entry_price":     body.entry_price,
+            "stop_loss":       body.stop_loss,
+            "take_profit":     body.take_profit,
+            "volume":          body.volume,
+            "strategy":        body.strategy,
+            "confidence":      0,
+            "signal_metadata": body.signal_metadata,
+            "signal_reasons":  [],
+        }
+
+        position = await engine.open_position(db, account_id, signal)
+        if not position:
+            raise HTTPException(status_code=400, detail="Could not open position")
+
+        position.pop("_id", None)
+
+        # Get updated balance for Telegram notification
+        account = await engine.get_account(db, account_id)
+        balance = account.get("balance", 0) if account else 0
+
+        # Telegram open notification
+        await monitor.notify_open(position, balance)
+
+        # Start monitor if needed
+        if not monitor._running:
+            monitor.start(db=db, mt5_conn=mt5_conn)
+
+        return {"success": True, "position": position}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"open_manual_paper_trade error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/accounts/{account_id}/close-trade/{ticket}")
+async def close_manual_paper_trade(
+    account_id: str,
+    ticket:     int,
+    db=Depends(get_database),
+    mt5_conn: MT5ConnectionManager = Depends(get_mt5_connection),
+):
+    """Manually close a paper trade at current market price."""
+    try:
+        engine  = _get_engine()
+        monitor = _get_monitor()
+
+        # Get live price
+        monitor.set_dependencies(db, mt5_conn)
+        pos  = (await engine.get_open_positions(db, account_id))
+        pos  = next((p for p in pos if p["ticket"] == ticket), None)
+        if not pos:
+            raise HTTPException(status_code=404, detail="Position not found")
+
+        tick = await monitor._get_tick(pos["symbol"])
+        exit_price = (
+            tick.get("bid" if pos["action"] == "BUY" else "ask", 0)
+            if tick else pos["entry_price"]
+        )
+
+        trade_doc = await engine.close_position(
+            db, ticket, exit_price, "MANUAL",
+            account_id_hint=account_id,
+        )
+        if not trade_doc:
+            raise HTTPException(status_code=400, detail="Could not close position")
+
+        trade_doc.pop("_id", None)
+        return {"success": True, "trade": trade_doc}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"close_manual_paper_trade error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Monitor status
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/monitor/status")
+async def get_monitor_status():
+    """Check if the paper position monitor is running."""
+    monitor = _get_monitor()
+    return {
+        "success": True,
+        "running": monitor._running,
+    }
+
+
+class TestSymbolsRequest(BaseModel):
+    symbols: List[str]
+
+
+@router.post("/test-symbols")
+async def test_symbols(
+    body: TestSymbolsRequest,
+    mt5_conn: MT5ConnectionManager = Depends(get_mt5_connection),
+):
+    """
+    Diagnostic endpoint: test whether each symbol is available in MT5.
+    Tries to fetch 5 M15 bars for each symbol and reports success/failure.
+    """
+    monitor = _get_monitor()
+    monitor.set_dependencies(None, mt5_conn)
+
+    results = {}
+    for sym in body.symbols:
+        try:
+            df = await monitor._get_candles(sym, 15, 5)
+            if df is not None and not df.empty:
+                last_close = float(df["close"].iloc[-1])
+                results[sym] = {
+                    "available": True,
+                    "bars": len(df),
+                    "last_close": last_close,
+                }
+            else:
+                results[sym] = {
+                    "available": False,
+                    "error": "No data returned — symbol may not exist in MT5 or is misspelled",
+                }
+        except Exception as e:
+            results[sym] = {"available": False, "error": str(e)}
+
+    all_ok = all(r.get("available") for r in results.values())
+    return {
+        "success": True,
+        "all_symbols_ok": all_ok,
+        "results": results,
+        "hint": (
+            "If a symbol fails, check: "
+            "1) Exact name in MT5 Market Watch (e.g. XAUUSD vs XAUUSDm), "
+            "2) MT5 bridge is running, "
+            "3) Symbol is enabled in Market Watch."
+        ),
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Signal logs (proxied from live signal_logs collection filtered by strategy)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/accounts/{account_id}/signals")
+async def get_paper_signals(
+    account_id:    str,
+    hours:         int = 24,
+    limit:         int = 200,
+    symbol_filter: str = "",
+    signal_filter: str = "",   # "BUY" | "SELL" | "HOLD" | "" (all)
+    db=Depends(get_database),
+):
+    """
+    Return signal logs from paper_signal_logs (100% isolated from live signal_logs).
+    Only signals generated by the paper trading engine appear here.
+    """
+    try:
+        engine  = _get_engine()
+        account = await engine.get_account(db, account_id)
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found")
+
+        if db is None:
+            return {"success": True, "logs": [], "count": 0}
+
+        from datetime import timedelta
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+
+        # Query the DEDICATED paper_signal_logs collection — never touches signal_logs
+        query: Dict[str, Any] = {
+            "account_id": account_id,
+            "is_paper":   True,
+            "timestamp":  {"$gte": cutoff.isoformat()},
+        }
+        if symbol_filter:
+            query["symbol"] = symbol_filter.upper()
+        if signal_filter:
+            query["signal"] = signal_filter.upper()
+
+        cursor = (
+            db["paper_signal_logs"]
+            .find(query, {"_id": 0})
+            .sort("timestamp", -1)
+            .limit(limit)
+        )
+        logs = await cursor.to_list(length=limit)
+
+        return {
+            "success":  True,
+            "logs":     logs,
+            "count":    len(logs),
+            "strategy": account.get("strategy", ""),
+            "symbols":  account.get("symbols", []),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"get_paper_signals error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

@@ -1,0 +1,68 @@
+"""
+Import all strategy implementations to register them.
+"""
+from .moving_average_strategy import MovingAverageStrategy
+from .rsi_strategy import RSIStrategy
+from .smc_ict_strategy import (
+    SMCICTLiquidityStrategy,
+    SMCICTStrategy,
+    SMCICTBoostStrategy,
+    SMCICTBestStrategy
+)
+from .volume_profile_strategy import VolumeProfileStrategy
+from .trading_sasha_strategy import TradingSashaStrategy
+from .tjr_strategy import TJRStrategy
+from .triple_rsi_strategy import TripleRSIMeanReversionStrategy
+from .juan_swing_fib_strategy import JuanSwingFibStrategy
+from .pepijn_pyramid_strategy import PepijnPyramidStrategy
+from .paul_cot_strategy import PaulCOTStrategy
+from .choon_scalp_strategy import ChoonScalpStrategy
+from .macro_news_sniper_strategy import MacroNewsSniperStrategy
+# New quantitative strategies
+from .stat_arb_strategy import StatisticalArbitrageStrategy
+from .momentum_cross_asset_strategy import MomentumCrossAssetStrategy
+from .gamma_scalping_strategy import BBSqueezeScalpingStrategy
+# New high-edge strategies
+from .asian_range_strategy import AsianRangeBreakoutStrategy
+from .ema_pullback_strategy import EMAPullbackTrendStrategy
+from .killzone_ob_strategy import KillzoneOrderBlockStrategy
+# Leaderboard-grade strategies
+from .silver_bullet_strategy import ICTSilverBulletStrategy
+from .orb_strategy import ORBLondonOpenStrategy
+from .liquidity_sweep_strategy import LiquiditySweepReversalStrategy
+from .vwap_reversal_strategy import VWAPInstitutionalReversalStrategy
+# Quantum Wave + RF Regime strategy
+from .qnn_regime_strategy import QNNRegimeStrategy
+from .ict_killzone_judas_strategy import ICTKillzoneJudasStrategy
+from .trend_rsi_pullback_strategy import TrendRSIPullbackStrategy
+
+__all__ = [
+    "MovingAverageStrategy",
+    "RSIStrategy",
+    "SMCICTLiquidityStrategy",
+    "SMCICTStrategy",
+    "SMCICTBoostStrategy",
+    "SMCICTBestStrategy",
+    "VolumeProfileStrategy",
+    "TradingSashaStrategy",
+    "TJRStrategy",
+    "TripleRSIMeanReversionStrategy",
+    "JuanSwingFibStrategy",
+    "PepijnPyramidStrategy",
+    "PaulCOTStrategy",
+    "ChoonScalpStrategy",
+    "MacroNewsSniperStrategy",
+    "StatisticalArbitrageStrategy",
+    "MomentumCrossAssetStrategy",
+    "BBSqueezeScalpingStrategy",
+    "AsianRangeBreakoutStrategy",
+    "EMAPullbackTrendStrategy",
+    "KillzoneOrderBlockStrategy",
+    "ICTSilverBulletStrategy",
+    "ORBLondonOpenStrategy",
+    "LiquiditySweepReversalStrategy",
+    "VWAPInstitutionalReversalStrategy",
+    "QNNRegimeStrategy",
+    "ICTKillzoneJudasStrategy",
+    "TrendRSIPullbackStrategy",
+]

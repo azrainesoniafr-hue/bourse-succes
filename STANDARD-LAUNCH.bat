@@ -20,7 +20,7 @@ if "%ERRORLEVEL%"=="0" (
 
 echo.
 echo [2/6] Demarrage du MT5 Bridge Service (local)...
-start "MT5 Bridge Service" cmd /k "title MT5 Bridge Service && py mt5_bridge_service.py"
+start "MT5 Bridge Service" cmd /k "title MT5 Bridge Service && python mt5_bridge_service.py"
 timeout /t 3 /nobreak >nul
 
 echo.
@@ -53,7 +53,7 @@ echo   BOT DEMARRE AVEC MT5 BRIDGE
 echo ========================================
 echo.
 echo   Frontend:      http://localhost:3000
-echo   Backend:       http://localhost:8001
+echo   Backend:       http://localhost:8000
 echo   MT5 Bridge:    http://localhost:5000
 echo.
 echo   MODE: REAL MT5 via Bridge Service
@@ -67,6 +67,9 @@ echo   2. Fermez la fenetre "MT5 Bridge Service"
 echo.
 echo ========================================
 pause
+
+
+
 
 
 

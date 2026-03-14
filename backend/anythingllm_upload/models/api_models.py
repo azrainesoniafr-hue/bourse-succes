@@ -1,0 +1,45 @@
+"""
+API request/response models.
+"""
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime
+
+
+class LiveTradingStatusResponse(BaseModel):
+    """Live trading status response."""
+    is_running: bool
+    active_strategies: List[str]
+    active_symbols: List[str]
+    open_positions: int
+    total_pnl: float
+    mt5_connected: bool
+    account_balance: Optional[float] = None
+
+
+class StartLiveTradingRequest(BaseModel):
+    """Start live trading request."""
+    strategies: List[str]
+    symbols: List[str]
+    risk_per_trade: float = 0.5
+
+
+class StopLiveTradingRequest(BaseModel):
+    """Stop live trading request."""
+    close_positions: bool = False
+
+
+class CheckTradeRequest(BaseModel):
+    """Check trade correlation request."""
+    symbol: str
+    direction: str
+    max_total: Optional[int] = 2
+    max_jpy: Optional[int] = 2
+    max_gbp: Optional[int] = 1
+
+
+class MT5CredentialsRequest(BaseModel):
+    """MT5 credentials request."""
+    login: str
+    password: str
+    server: str

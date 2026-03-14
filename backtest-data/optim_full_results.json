@@ -1,0 +1,15 @@
+{
+  "XAUUSD": {
+    "cfg": {
+      "sl": "ATR_1.5",
+      "rr": 3.0,
+      "entry": "LIMIT_PULLBACK"
+    },
+    "pnl": 62966.928571428405,
+    "trades": 142,
+    "wr": 38.028169014084504,
+    "buy_pnl": 47516.392857142695,
+    "sell_pnl": 15450.5357142857,
+    "buy_n": 72,
+    "sell_n": 70,
+    "enable_buy": 

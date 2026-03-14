@@ -1,0 +1,81 @@
+## Tradingview visual representation of trades implemenation ##
+
+https://www.tradingview.com/widget-docs/widgets/charts/advanced-chart/ (limit of 2 indicators with no account)(respect free, no account limitations)
+the goal here is to understand the logic behind each executed trade and to have it visually with added explicative short texts, 
+the goal is not to obtain data from trading view but only to use its visual features to understand the already working python built in indicators of the backend
+
+on the front end, make a new section ( Replay TV ) where we basically see Signal Logs by categories ( Not Executed/ executed & Symbol ), when i click on one it will generate a advanced-chart using trading view api above, and will add detailed lines/text e to understand bots logic
+
+
+
+
+
+## Deep implementation Logic, always respect ##
+ When adding new features, make sure to integrate them in the backend and frontend ( Replay TV ) for accurate further analytics and improvements
+
+*
+Use: "Identify buy signals ONLY when: 
+(1) price closes above resistance on a CLOSED candle, 
+(2) RSI and MACD both confirm bullish momentum, 
+(3) volume exceeds 150% of 20-day average, 
+(4) daily timeframe confirms uptrend, 
+(5) 4-hour shows valid pullback pattern, 
+(6) no high-impact news scheduled within next 2 hours"
+
+*
+
+## Good##
+ - fix ma slow & ma fast, curved lines function
+  - Fix bos & choch calculation + display
+#Still###
+
+
+
+ - Hide certain Indicators Used and save config to Database 
+ - Display TP and SL on graphic
+
+- Fix ob_bullish_upper ob_bullish_lower ob_bearish_upper fvg_bullish_lower fvg_bearish_lower and their display as rectangles(rectangles should only affects detected zones, fvg,ob, etc can be detected at multiple places, use financial logic to enhance strategy)
+
+- next to light button in replay tv add button send to telegram ( env TELEGRAM_CHAT_ID ; TELEGRAM_BOT_TOKEN), it sends Signal Analysis ; html to picture chart analysis ; Stop Loss Risk/Reward Take Profit
+
+; 📊 Clicked Bar Analysis ; Bot Logic (use telegram monospace, quote etc for easy reading texts sendouts)
+
+
+
+######## Critical #######
+It detected a trade sell in the graphic (10:00) but at 19:00 when i launched the bot, so the sell was executed at 19:00, it detected a signal in past graphic this is critical, please review the logic and fix, be smart and search every other place where this unlogic happens  
+
+ - Use correct rectangle display functions for tradingview chart
+ - not executed / almost / executed should not disapear after rebuild(not executed dont), should not be twice the same
+
+- Ajouter backtest ( le réparer ) + simulation de la stratégie avec monte Carlo
+
+- fix liquidity
+- remove Bar: 200 / 200
+- proritize ob_bullish_upper + ob_bearish_upper green/Red 
+- calculate all not limited at 1
+- add new section News using api https://nfs.faireconomy.media/ff_calendar_thisweek.json
+
+WARNING:server:⚠️ Erreur activation symboles: 'MT5BridgeClient' object has no attribute 'symbol_select'
+
+
+
+
+
+
+##### Over all fixes  #####
+
+ - Fix bos & choch calculation + display
+ - avoid fake signals, never use unclosed/unfinished candles on M5 minimum
+
+ - Order block bullish bearish shows rectangles +  FVG
+ - Add graphic features blackwhite switch / Drawings toggle
+
+ - Fix strategy controls what strategy is what python file ? Keep only one 
+ - Repair backtest logic with the singular strategy(FTMO_SMC_ICT_BEST.py), optimize for Replay TV, backtest obtains same result as Live trading, 
+ same signal logs logic for further optimization corroboration, no max trades during backtest, only pure signal detection in practice, max 1 month period(default 01-12-2025 to 31-12-2025)
+ high priority for the timeline to be respected system like a live trading, we dont know what will happen next candle, 
+ if timeframe = M15 of imported currency convert 15minutes to 1ms, 
+ basically a new candle appears each 1ms, ensure this will not bug and add what you consider smartly needed
+ BEFORE STARTING TELL ME IF ITS A GOOD IDEA TO FIX THE TIMELINE TIME RESPECTED THIS WAY
+ - 

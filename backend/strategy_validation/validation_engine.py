@@ -1,0 +1,213 @@
+"""
+Validation Engine — orchestrates all strategy × symbol validation runs.
+
+Runs 16 strategies × 10 symbols = up to 160 tests.
+Executes each test in a thread pool (CPU-bound work, no asyncio blocking).
+Progress is tracked in a class-level dict accessible from the API.
+"""
+from typing import List, Dict, Any, Optional, Callable
+from datetime import datetime, timezone
+import asyncio
+import logging
+
+# Max seconds to wait for a single strategy×symbol validation before skipping
+PER_TEST_TIMEOUT = 600  # 10 minutes
+
+logger = logging.getLogger("validation_engine")
+
+# ── Strategy + symbol lists ──────────────────────────────────────────────────
+
+STRATEGIES: List[str] = [
+    # ── Fast strategies first (simple logic, no MTF) — ~1 min/symbol ──────────
+    "TREND_RSI_PULLBACK",
+    "MOVING_AVERAGE",
+    "RSI_STRATEGY",
+    "EMA_PULLBACK",
+    "VWAP_REVERSAL",
+    "ASIAN_RANGE",
+    "MOMENTUM_CROSS_ASSET",
+    "MACRO_NEWS_SNIPER",
+    "VOLUME_PROFILE",
+    "ORB_LONDON_OPEN",
+    # ── SMC / MTF strategies (complex logic) — 3–5 min/symbol ─────────────────
+    "SILVER_BULLET",
+    "TJR_STRATEGY",
+    "LIQUIDITY_SWEEP",
+    "ICT_KILLZONE_JUDAS",
+    "SMC_ICT_LIQUIDITY",
+    "SMC_ICT_BEST",
+    "QNN_REGIME",
+    "TRADING_SASHA",
+]
+
+SYMBOLS: List[str] = [
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY",
+    "EURJPY",
+    "GBPJPY",
+    "XAUUSD",
+    "XAGUSD",
+    "US30.cash",
+    "US100.cash",
+    "AUDUSD",
+]
+
+
+class ValidationEngine:
+    """
+    Orchestrator for all validation runs.
+    Progress is stored as a class-level dict so any request can poll it.
+    """
+
+    _progress: Dict[str, Any] = {
+        "total":   0,
+        "done":    0,
+        "running": False,
+        "current": "",
+        "current_pct": 0,    # % within current test (0-100)
+        "started_at": None,
+        "errors":  [],
+    }
+
+    def __init__(self):
+        from .data_loader import CSVDataLoader
+        from .validator import StrategyValidator
+        self._loader    = CSVDataLoader()
+        self._validator = StrategyValidator(self._loader)
+
+    # ── Public API ───────────────────────────────────────────────────────────
+
+    async def run_all(
+        self,
+        db,
+        strategies: Optional[List[str]] = None,
+        symbols: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Run strategy × symbol combinations and save to MongoDB.
+        Uses asyncio.run_in_executor + per-test timeout to avoid blocking forever.
+        Optional `strategies` / `symbols` lists to run a subset only.
+        """
+        if ValidationEngine._progress["running"]:
+            logger.warning("[Engine] Validation already running — skipping")
+            return []
+
+        strat_list = strategies if strategies else STRATEGIES
+        sym_list   = symbols   if symbols   else SYMBOLS
+        combos     = [(s, sym) for s in strat_list for sym in sym_list]
+
+        ValidationEngine._progress.update({
+            "total":       len(combos),
+            "done":        0,
+            "running":     True,
+            "current":     "",
+            "current_pct": 0,
+            "started_at":  datetime.now(timezone.utc).isoformat(),
+            "errors":      [],
+        })
+
+        results: List[Dict[str, Any]] = []
+        loop = asyncio.get_event_loop()
+
+        # Callback injected into validator to update sub-test progress
+        def _bar_progress(pct: int) -> None:
+            ValidationEngine._progress["current_pct"] = pct
+
+        try:
+            from database.repositories.validation_repository import ValidationRepository
+            repo = ValidationRepository(db) if db is not None else None
+
+            for strategy_name, symbol in combos:
+                if not ValidationEngine._progress["running"]:
+                    # Stop requested externally
+                    logger.info("[Engine] Stop requested — aborting validation")
+                    break
+
+                ValidationEngine._progress["current"]     = f"{strategy_name} × {symbol}"
+                ValidationEngine._progress["current_pct"] = 0
+                try:
+                    # Run CPU-bound validation in thread pool with per-test timeout
+                    fut = loop.run_in_executor(
+                        None,
+                        self._validator.validate,
+                        strategy_name,
+                        symbol,
+                        _bar_progress,
+                    )
+                    result = await asyncio.wait_for(fut, timeout=PER_TEST_TIMEOUT)
+                    results.append(result)
+                    if repo is not None:
+                        await repo.save(result)
+                except asyncio.TimeoutError:
+                    err_msg = f"{strategy_name}×{symbol}: timeout after {PER_TEST_TIMEOUT}s"
+                    logger.error(f"[Engine] {err_msg}")
+                    ValidationEngine._progress["errors"].append(err_msg)
+                    if repo is not None:
+                        await repo.save({
+                            "strategy_name": strategy_name,
+                            "symbol": symbol,
+                            "validated_at": datetime.now(timezone.utc).isoformat(),
+                            "error": f"Timeout after {PER_TEST_TIMEOUT}s",
+                            "tests": {"approved": False, "in_sample_trades": 0},
+                        })
+                except Exception as e:
+                    err_msg = f"{strategy_name}×{symbol}: {e}"
+                    logger.error(f"[Engine] Validation error — {err_msg}")
+                    ValidationEngine._progress["errors"].append(err_msg)
+                finally:
+                    ValidationEngine._progress["done"] += 1
+
+            # Update leaderboard ranks
+            if repo is not None:
+                await repo.update_leaderboard_ranks()
+
+        finally:
+            ValidationEngine._progress["running"] = False
+            ValidationEngine._progress["current"] = ""
+
+        logger.info(
+            f"[Engine] Validation complete — "
+            f"{len(results)}/{len(combos)} successful, "
+            f"{len(ValidationEngine._progress['errors'])} errors"
+        )
+        return results
+
+    async def run_single(
+        self,
+        strategy_name: str,
+        symbol: str,
+        db,
+    ) -> Dict[str, Any]:
+        """Run validation for a single strategy × symbol pair."""
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            None,
+            self._validator.validate,
+            strategy_name,
+            symbol,
+            None,  # no progress callback for single run
+        )
+        if db is not None:
+            try:
+                from database.repositories.validation_repository import ValidationRepository
+                repo = ValidationRepository(db)
+                await repo.save(result)
+            except Exception as e:
+                logger.error(f"[Engine] DB save error: {e}")
+        return result
+
+    @classmethod
+    def get_progress(cls) -> Dict[str, Any]:
+        return dict(cls._progress)
+
+
+# Singleton
+_engine: Optional[ValidationEngine] = None
+
+
+def get_validation_engine() -> ValidationEngine:
+    global _engine
+    if _engine is None:
+        _engine = ValidationEngine()
+    return _engine
