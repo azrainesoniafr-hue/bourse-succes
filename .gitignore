@@ -85,3 +85,7 @@ android-sdk/ -e
 # Environment files
 *.env
 *.env.*
+
+# Large tick data files (>100MB, excluded from GitHub)
+backtest-data/**/*_ticks*.csv
+backtest-data/**/*MT5*.csv
