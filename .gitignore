@@ -89,3 +89,20 @@ android-sdk/ -e
 # Large tick data files (>100MB, excluded from GitHub)
 backtest-data/**/*_ticks*.csv
 backtest-data/**/*MT5*.csv
+
+# Logs
+*.log
+server_output.log
+backend_full_logs*.txt
+PERFORMANCE_REPORT*.txt
+
+# Secrets
+secrets.env
+
+# Upload/analysis staging folders
+**/anythingllm_upload/
+**/code-analysis-upload/
+
+# Dev artifacts
+structure.txt
+files_list.txt
