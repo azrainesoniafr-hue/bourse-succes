@@ -1,29 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# MOD-6: docstring mis à jour
 """
 D1 Signal Engine — FTMO Trading Bot
-====================================
-Tourne en boucle, surveille la clôture des bougies D1 toutes les 5 min.
-A chaque nouvelle bougie D1 détectée, calcule les signaux pour tous les symboles
+=====================================
+Surveille la clôture des bougies D1 toutes les 5 min.
+À chaque nouvelle bougie D1, calcule les signaux pour les 6 symboles
 et envoie les ordres via le MT5 Bridge (http://localhost:5000).
 
-Stratégies validées OOS 2023-2026 :
+Stratégies (validées OOS 2023-2026) :
   - RSI2_MEAN_REVERSION  : RSI(2) < seuil → BUY ; > seuil → SELL
-  - EMA_TREND_PULLBACK   : EMA croisement + filtre RSI direction
+  - EMA_TREND_PULLBACK   : EMA croisement + pullback ±0.5% + filtre RSI
   - BOLLINGER_REVERSION  : Close hors bandes → retour à la moyenne
 
 Règles FTMO intégrées :
-  - Max 2% risque par trade (sizing auto via ATR)
-  - Max 5% drawdown journalier (vérifié avant chaque ordre)
-  - Pas de trading le dimanche
-  - Protection news via Forex Factory calendar (optionnel)
+  - Max 2% risque par trade (sizing auto via ATR + symbol_info)
+  - Max 5% drawdown journalier (vérifié avant chaque scan)
+  - Max 3 positions ouvertes simultanément
+  - Pas de trading vendredi >20h UTC, lundi <2h UTC, dimanche
+  - Retry 2x sur ordre échoué (délai 5s)
+  - Rapport journalier Telegram à 22h UTC
 
 Usage :
-  python d1_signal_engine.py                    # prod
-  python d1_signal_engine.py --dry-run          # simulation (pas d'ordres réels)
-  python d1_signal_engine.py --symbol XAUUSD    # test 1 symbole
+  python backend/d1_signal_engine.py                              # prod
+  python backend/d1_signal_engine.py --dry-run                   # simulation
+  python backend/d1_signal_engine.py --symbol XAUUSD --scan-now  # test 1 symbole
+  python backend/d1_signal_engine.py --dry-run --scan-now        # test tous symboles
 """
-
 from __future__ import annotations
 
 import argparse
@@ -41,9 +44,8 @@ import numpy as np
 from dotenv import load_dotenv
 
 # ---------------------------------------------------------------------------
-# Logging
+# Logging — dossier dédié
 # ---------------------------------------------------------------------------
-# FIXED: log file dans un dossier dédié logs/ au lieu de la racine
 _log_dir = Path(__file__).parent / "logs"
 _log_dir.mkdir(exist_ok=True)
 logging.basicConfig(
@@ -63,78 +65,37 @@ logger = logging.getLogger("d1_engine")
 ROOT_DIR = Path(__file__).parent.parent
 load_dotenv(ROOT_DIR / "secrets.env", override=False)
 
-BRIDGE_URL    = os.getenv("MT5_BRIDGE_URL", "http://localhost:5000")
-TELE_TOKEN    = os.getenv("TELEGRAM_BOT_TOKEN", "")
-TELE_CHAT     = os.getenv("TELEGRAM_CHAT_ID", "")
-
-ACCOUNT_BALANCE   = float(os.getenv("FTMO_BALANCE", "100000"))   # sera remplacé dynamiquement au démarrage
-MAX_RISK_PCT      = 0.02    # 2% max par trade
-MAX_DD_DAILY_PCT  = 0.05    # 5% drawdown journalier max
-CHECK_INTERVAL_S  = 300     # vérification toutes les 5 min
+BRIDGE_URL        = os.getenv("MT5_BRIDGE_URL", "http://localhost:5000")
+TELE_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELE_CHAT         = os.getenv("TELEGRAM_CHAT_ID", "")
+ACCOUNT_BALANCE   = float(os.getenv("FTMO_BALANCE", "100000"))  # remplacé dynamiquement
+MAX_RISK_PCT      = 0.02
+MAX_DD_DAILY_PCT  = 0.05
+MAX_TOTAL_POSITIONS = 3   # MOD-4: limite globale FTMO
+CHECK_INTERVAL_S  = 300
 
 # ---------------------------------------------------------------------------
 # Edges validés OOS 2023-2026
 # ---------------------------------------------------------------------------
 EDGES: dict[str, dict[str, Any]] = {
-    "SPXUSD": {
-        "strategy": "RSI2_MEAN_REVERSION",
-        "timeframe": "D1",
-        "rsi_period": 2,
-        "rsi_oversold": 10,
-        "rsi_overbought": 90,
-        "sl_atr_multiplier": 1.5,
-        "tp_rr": 2.0,
-        "max_concurrent": 1,
-    },
-    "XAUUSD": {
-        "strategy": "EMA_TREND_PULLBACK",
-        "timeframe": "D1",
-        "ema_fast": 20,
-        "ema_slow": 50,
-        "rsi_filter": 50,
-        "sl_atr_multiplier": 2.0,
-        "tp_rr": 3.0,
-        "max_concurrent": 1,
-    },
-    "GBPUSD": {
-        "strategy": "RSI2_MEAN_REVERSION",
-        "timeframe": "D1",
-        "rsi_period": 2,
-        "rsi_oversold": 15,
-        "rsi_overbought": 85,
-        "sl_atr_multiplier": 1.5,
-        "tp_rr": 2.0,
-        "max_concurrent": 1,
-    },
-    "EURUSD": {
-        "strategy": "BOLLINGER_REVERSION",
-        "timeframe": "D1",
-        "bb_period": 20,
-        "bb_std": 2.0,
-        "sl_atr_multiplier": 1.5,
-        "tp_middle_band": True,
-        "max_concurrent": 1,
-    },
-    "USDJPY": {
-        "strategy": "EMA_TREND_PULLBACK",
-        "timeframe": "D1",
-        "ema_fast": 10,
-        "ema_slow": 30,
-        "rsi_filter": 50,
-        "sl_atr_multiplier": 1.5,
-        "tp_rr": 2.5,
-        "max_concurrent": 1,
-    },
-    "NAS100": {
-        "strategy": "RSI2_MEAN_REVERSION",
-        "timeframe": "D1",
-        "rsi_period": 2,
-        "rsi_oversold": 10,
-        "rsi_overbought": 90,
-        "sl_atr_multiplier": 2.0,
-        "tp_rr": 2.0,
-        "max_concurrent": 1,
-    },
+    "SPXUSD": {"strategy": "RSI2_MEAN_REVERSION", "timeframe": "D1",
+               "rsi_period": 2, "rsi_oversold": 10, "rsi_overbought": 90,
+               "sl_atr_multiplier": 1.5, "tp_rr": 2.0, "max_concurrent": 1},
+    "XAUUSD": {"strategy": "EMA_TREND_PULLBACK", "timeframe": "D1",
+               "ema_fast": 20, "ema_slow": 50, "rsi_filter": 50,
+               "sl_atr_multiplier": 2.0, "tp_rr": 3.0, "max_concurrent": 1},
+    "GBPUSD": {"strategy": "RSI2_MEAN_REVERSION", "timeframe": "D1",
+               "rsi_period": 2, "rsi_oversold": 15, "rsi_overbought": 85,
+               "sl_atr_multiplier": 1.5, "tp_rr": 2.0, "max_concurrent": 1},
+    "EURUSD": {"strategy": "BOLLINGER_REVERSION", "timeframe": "D1",
+               "bb_period": 20, "bb_std": 2.0, "sl_atr_multiplier": 1.5,
+               "tp_middle_band": True, "max_concurrent": 1},
+    "USDJPY": {"strategy": "EMA_TREND_PULLBACK", "timeframe": "D1",
+               "ema_fast": 10, "ema_slow": 30, "rsi_filter": 50,
+               "sl_atr_multiplier": 1.5, "tp_rr": 2.5, "max_concurrent": 1},
+    "NAS100": {"strategy": "RSI2_MEAN_REVERSION", "timeframe": "D1",
+               "rsi_period": 2, "rsi_oversold": 10, "rsi_overbought": 90,
+               "sl_atr_multiplier": 2.0, "tp_rr": 2.0, "max_concurrent": 1},
 }
 
 # ---------------------------------------------------------------------------
@@ -155,18 +116,21 @@ class Signal:
     reason: str
 
 
+# MOD-1: last_d1_ts et last_d1_date déplacés dans DailyState — plus de _last_scanned_date global
 @dataclass
 class DailyState:
-    """Track daily drawdown and trade count per session."""
+    """Tracks daily drawdown, trade count, and D1 candle detection state."""
     date: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     realized_pnl: float = 0.0
     trades_sent: int = 0
     symbols_traded: set[str] = field(default_factory=set)
+    last_d1_ts: int = 0      # MOD-1: timestamp de la dernière bougie scannée
+    last_d1_date: str = ""   # MOD-1: date de la dernière bougie scannée
 
     def reset_if_new_day(self) -> None:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         if self.date != today:
-            logger.info(f"New day {today} — resetting daily state (prev PnL: {self.realized_pnl:+.2f})")
+            logger.info(f"New day {today} — reset daily state (prev PnL: {self.realized_pnl:+.2f})")
             self.date = today
             self.realized_pnl = 0.0
             self.trades_sent = 0
@@ -181,32 +145,30 @@ class DailyState:
 # HTTP helpers
 # ---------------------------------------------------------------------------
 async def _get(session: aiohttp.ClientSession, path: str, **params: Any) -> dict | list | None:
-    url = f"{BRIDGE_URL}{path}"
     try:
-        async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=15)) as r:
+        async with session.get(
+            f"{BRIDGE_URL}{path}", params=params, timeout=aiohttp.ClientTimeout(total=15)
+        ) as r:
             if r.status == 200:
                 return await r.json()
             logger.warning(f"GET {path} → {r.status}")
-            return None
     except Exception as exc:
         logger.error(f"GET {path} failed: {exc}")
-        return None
+    return None
 
 
 async def _post(session: aiohttp.ClientSession, path: str, payload: dict) -> dict | None:
-    url = f"{BRIDGE_URL}{path}"
     try:
         async with session.post(
-            url, json=payload, timeout=aiohttp.ClientTimeout(total=20)
+            f"{BRIDGE_URL}{path}", json=payload, timeout=aiohttp.ClientTimeout(total=20)
         ) as r:
             data = await r.json()
             if r.status in (200, 201):
                 return data
             logger.error(f"POST {path} → {r.status}: {data}")
-            return None
     except Exception as exc:
         logger.error(f"POST {path} failed: {exc}")
-        return None
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -215,10 +177,9 @@ async def _post(session: aiohttp.ClientSession, path: str, payload: dict) -> dic
 async def telegram_send(session: aiohttp.ClientSession, text: str) -> None:
     if not (TELE_TOKEN and TELE_CHAT):
         return
-    url = f"https://api.telegram.org/bot{TELE_TOKEN}/sendMessage"
     try:
         async with session.post(
-            url,
+            f"https://api.telegram.org/bot{TELE_TOKEN}/sendMessage",
             json={"chat_id": TELE_CHAT, "text": text, "parse_mode": "HTML"},
             timeout=aiohttp.ClientTimeout(total=10),
         ) as r:
@@ -234,72 +195,37 @@ async def telegram_send(session: aiohttp.ClientSession, text: str) -> None:
 async def fetch_rates(
     session: aiohttp.ClientSession, symbol: str, timeframe: str = "D1", count: int = 250
 ) -> np.ndarray | None:
-    """
-    Retourne un array numpy structuré avec champs: time, open, high, low, close, volume.
-    Le bridge expose POST /mt5/rates body: {"symbol", "timeframe", "count"}
-    → {"success": True, "rates": [{"time","open","high","low","close","tick_volume"}, ...]}
-    """
-    # FIXED BUG 1: endpoint est POST, pas GET — retournait 405 Method Not Allowed
+    """POST /mt5/rates → {"success": True, "rates": [{time,open,high,low,close,tick_volume}]}"""
     data = await _post(session, "/mt5/rates", {"symbol": symbol, "timeframe": timeframe, "count": count})
     if not data or not data.get("success") or "rates" not in data:
         logger.warning(f"{symbol}: réponse rates invalide — {data}")
         return None
-
     raw = data["rates"]
     if len(raw) < 50:
         logger.warning(f"{symbol}: pas assez de barres D1 ({len(raw)})")
         return None
-
     try:
-        arr = np.array(
-            [
-                (
-                    int(b["time"]),
-                    float(b["open"]),
-                    float(b["high"]),
-                    float(b["low"]),
-                    float(b["close"]),
-                    float(b.get("tick_volume", b.get("volume", 0))),
-                )
-                for b in raw
-            ],
-            dtype=[
-                ("time", np.int64),
-                ("open", float),
-                ("high", float),
-                ("low", float),
-                ("close", float),
-                ("volume", float),
-            ],
+        return np.array(
+            [(int(b["time"]), float(b["open"]), float(b["high"]), float(b["low"]),
+              float(b["close"]), float(b.get("tick_volume", b.get("volume", 0)))) for b in raw],
+            dtype=[("time", np.int64), ("open", float), ("high", float),
+                   ("low", float), ("close", float), ("volume", float)],
         )
-        return arr
     except (KeyError, TypeError, ValueError) as exc:
         logger.error(f"{symbol}: format rates invalide — {exc}")
         return None
 
 
-async def fetch_tick(session: aiohttp.ClientSession, symbol: str) -> dict | None:
-    """GET /mt5/tick/{symbol} → {"success": bool, "bid": float, "ask": float, ...}"""
-    data = await _get(session, f"/mt5/tick/{symbol}")
-    if data and isinstance(data, dict) and data.get("success"):
-        return data
-    return None
-
-
 async def fetch_open_positions(session: aiohttp.ClientSession) -> list[dict]:
     """GET /mt5/positions → {"success": bool, "positions": [...]}"""
-    # FIXED BUG 2: le bridge retourne un dict {"success": ..., "positions": [...]}, pas une liste
     data = await _get(session, "/mt5/positions")
     if data and isinstance(data, dict) and data.get("success"):
         return data.get("positions", [])
     return []
 
 
-async def fetch_history_deals(
-    session: aiohttp.ClientSession, hours_back: int = 24
-) -> list[dict]:
+async def fetch_history_deals(session: aiohttp.ClientSession, hours_back: int = 24) -> list[dict]:
     """POST /mt5/history_deals body: {"hours_back": int} → {"success": bool, "deals": [...]}"""
-    # FIXED BUG 3: endpoint est POST avec body {"hours_back"}, pas GET avec query params
     data = await _post(session, "/mt5/history_deals", {"hours_back": hours_back})
     if data and isinstance(data, dict) and data.get("success"):
         return data.get("deals", [])
@@ -307,20 +233,18 @@ async def fetch_history_deals(
 
 
 async def fetch_account_balance(session: aiohttp.ClientSession) -> float:
-    """GET /mt5/account → {"success": bool, "balance": float, ...}
-    AMÉLIORATION 1: balance dynamique depuis MT5 au lieu d'une valeur statique env.
-    """
+    """GET /mt5/account → balance dynamique depuis MT5."""
     data = await _get(session, "/mt5/account")
     if data and isinstance(data, dict) and data.get("success"):
         bal = float(data.get("balance", 100000))
         logger.info(f"Balance récupérée depuis MT5 : ${bal:,.2f}")
         return bal
-    logger.warning("Impossible de récupérer la balance MT5 — utilisation valeur FTMO_BALANCE env")
+    logger.warning("Impossible de récupérer la balance MT5 — utilisation FTMO_BALANCE env")
     return float(os.getenv("FTMO_BALANCE", "100000"))
 
 
 # ---------------------------------------------------------------------------
-# Indicators (pure numpy, no pandas dependency)
+# Indicators (pure numpy)
 # ---------------------------------------------------------------------------
 def _ema(values: np.ndarray, period: int) -> np.ndarray:
     result = np.full_like(values, np.nan)
@@ -335,10 +259,8 @@ def _ema(values: np.ndarray, period: int) -> np.ndarray:
 
 def calc_rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
     delta = np.diff(close)
-    gain = np.where(delta > 0, delta, 0.0)
-    loss = np.where(delta < 0, -delta, 0.0)
-    avg_g = np.full(len(close), np.nan)
-    avg_l = np.full(len(close), np.nan)
+    gain, loss = np.where(delta > 0, delta, 0.0), np.where(delta < 0, -delta, 0.0)
+    avg_g, avg_l = np.full(len(close), np.nan), np.full(len(close), np.nan)
     if len(gain) < period:
         return avg_g
     avg_g[period] = gain[:period].mean()
@@ -352,175 +274,100 @@ def calc_rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
 
 
 def calc_atr(bars: np.ndarray, period: int = 14) -> float:
-    """Retourne l'ATR (dernière valeur) sur les `period` dernières barres."""
-    hi = bars["high"]
-    lo = bars["low"]
-    cl = bars["close"]
+    hi, lo, cl = bars["high"], bars["low"], bars["close"]
     tr = np.maximum(hi[1:] - lo[1:], np.maximum(abs(hi[1:] - cl[:-1]), abs(lo[1:] - cl[:-1])))
     if len(tr) < period:
         return float(np.mean(tr)) if len(tr) > 0 else 0.001
     return float(np.mean(tr[-period:]))
 
 
-def calc_bollinger(close: np.ndarray, period: int = 20, std_mult: float = 2.0) -> tuple[float, float, float]:
-    """Retourne (upper, middle, lower) de la dernière bougie."""
+def calc_bollinger(
+    close: np.ndarray, period: int = 20, std_mult: float = 2.0
+) -> tuple[float, float, float]:
     if len(close) < period:
         return np.nan, np.nan, np.nan
-    window = close[-period:]
-    mid = float(window.mean())
-    std = float(window.std(ddof=0))
+    mid = float(close[-period:].mean())
+    std = float(close[-period:].std(ddof=0))
     return mid + std_mult * std, mid, mid - std_mult * std
 
 
 # ---------------------------------------------------------------------------
 # Lot sizing (FTMO 2% rule)
 # ---------------------------------------------------------------------------
-def calc_lot_size(
-    entry: float,
-    sl: float,
-    sym_info: dict,
-    risk_amount: float,
-) -> float:
-    """
-    Calcule le lot size pour risquer exactement `risk_amount` USD.
-    FIXED BUG 4: utilise sym_info (POST /mt5/symbol_info) qui contient
-    trade_tick_value et trade_tick_size, pas le tick qui ne les a pas.
-
-    sym_info fields: digits, point, trade_tick_value, trade_tick_size,
-                     trade_contract_size, volume_min, bid, ask
-    """
+def calc_lot_size(entry: float, sl: float, sym_info: dict, risk_amount: float) -> float:
+    """Sizing via trade_tick_value / trade_tick_size depuis POST /mt5/symbol_info."""
     sl_pips = abs(entry - sl)
     if sl_pips <= 0:
         return 0.01
-
-    # FIXED: champs corrects depuis /mt5/symbol_info
     tick_value = float(sym_info.get("trade_tick_value", 10.0))
     tick_size  = float(sym_info.get("trade_tick_size", 0.0001))
     vol_min    = float(sym_info.get("volume_min", 0.01))
-
     if tick_size <= 0 or tick_value <= 0:
         return vol_min
-
-    pips_distance = sl_pips / tick_size
-    if pips_distance <= 0:
+    pips_dist = sl_pips / tick_size
+    if pips_dist <= 0:
         return vol_min
-
-    lot = risk_amount / (pips_distance * tick_value)
-    # Arrondir au volume_min et clipper entre volume_min et 10
-    lot = max(vol_min, min(10.0, round(lot / vol_min) * vol_min))
-    return round(lot, 2)
+    lot = risk_amount / (pips_dist * tick_value)
+    return round(max(vol_min, min(10.0, round(lot / vol_min) * vol_min)), 2)
 
 
 # ---------------------------------------------------------------------------
-# Strategy: RSI2 Mean Reversion
+# Strategies
 # ---------------------------------------------------------------------------
 def signal_rsi2(bars: np.ndarray, cfg: dict) -> Signal | None:
     close = bars["close"]
     rsi = calc_rsi(close, period=cfg["rsi_period"])
     atr = calc_atr(bars)
-
     last_rsi = rsi[-1]
     if np.isnan(last_rsi):
         return None
-
-    entry = close[-1]
-    sl_dist = atr * cfg["sl_atr_multiplier"]
-
+    entry, sl_dist = close[-1], atr * cfg["sl_atr_multiplier"]
     if last_rsi < cfg["rsi_oversold"]:
-        sl = entry - sl_dist
-        tp = entry + sl_dist * cfg["tp_rr"]
-        return Signal(
-            symbol="", direction="BUY", entry=entry, sl=sl, tp=tp,
-            lot_size=0.0, strategy="RSI2_MR",
-            reason=f"RSI2={last_rsi:.1f} < {cfg['rsi_oversold']} | ATR={atr:.5f}",
-        )
+        return Signal("", "BUY", entry, entry - sl_dist, entry + sl_dist * cfg["tp_rr"],
+                      0.0, "RSI2_MR", f"RSI2={last_rsi:.1f} < {cfg['rsi_oversold']} | ATR={atr:.5f}")
     if last_rsi > cfg["rsi_overbought"]:
-        sl = entry + sl_dist
-        tp = entry - sl_dist * cfg["tp_rr"]
-        return Signal(
-            symbol="", direction="SELL", entry=entry, sl=sl, tp=tp,
-            lot_size=0.0, strategy="RSI2_MR",
-            reason=f"RSI2={last_rsi:.1f} > {cfg['rsi_overbought']} | ATR={atr:.5f}",
-        )
+        return Signal("", "SELL", entry, entry + sl_dist, entry - sl_dist * cfg["tp_rr"],
+                      0.0, "RSI2_MR", f"RSI2={last_rsi:.1f} > {cfg['rsi_overbought']} | ATR={atr:.5f}")
     return None
 
 
-# ---------------------------------------------------------------------------
-# Strategy: EMA Trend Pullback
-# ---------------------------------------------------------------------------
 def signal_ema_pullback(bars: np.ndarray, cfg: dict) -> Signal | None:
     close = bars["close"]
-    ema_f = _ema(close, cfg["ema_fast"])
-    ema_s = _ema(close, cfg["ema_slow"])
-    rsi   = calc_rsi(close, period=14)
-    atr   = calc_atr(bars)
-
+    ema_f, ema_s = _ema(close, cfg["ema_fast"]), _ema(close, cfg["ema_slow"])
+    rsi, atr = calc_rsi(close, period=14), calc_atr(bars)
     ef, es, r = ema_f[-1], ema_s[-1], rsi[-1]
     if np.isnan(ef) or np.isnan(es) or np.isnan(r):
         return None
-
-    entry    = close[-1]
-    sl_dist  = atr * cfg["sl_atr_multiplier"]
-    uptrend  = ef > es
-    downtrend = ef < es
-
-    # BUY : uptrend + close pullback sous EMA rapide + RSI > 50
-    if uptrend and entry < ef and r > cfg["rsi_filter"]:
-        sl = entry - sl_dist
-        tp = entry + sl_dist * cfg["tp_rr"]
-        return Signal(
-            symbol="", direction="BUY", entry=entry, sl=sl, tp=tp,
-            lot_size=0.0, strategy="EMA_PULLBACK",
-            reason=f"Uptrend EMA{cfg['ema_fast']}/{cfg['ema_slow']} pullback | RSI={r:.1f}",
-        )
-    # SELL : downtrend + close pullback au-dessus EMA rapide + RSI < 50
-    if downtrend and entry > ef and r < (100 - cfg["rsi_filter"]):
-        sl = entry + sl_dist
-        tp = entry - sl_dist * cfg["tp_rr"]
-        return Signal(
-            symbol="", direction="SELL", entry=entry, sl=sl, tp=tp,
-            lot_size=0.0, strategy="EMA_PULLBACK",
-            reason=f"Downtrend EMA{cfg['ema_fast']}/{cfg['ema_slow']} pullback | RSI={r:.1f}",
-        )
+    entry, sl_dist = close[-1], atr * cfg["sl_atr_multiplier"]
+    # MOD-2: tolérance ±0.5% autour de l'EMA rapide pour capter les pullbacks proches
+    ema_tol = ef * 0.005
+    reason_base = f"EMA{cfg['ema_fast']}/{cfg['ema_slow']} pullback | RSI={r:.1f}"
+    if ef > es and entry < (ef + ema_tol) and r > cfg["rsi_filter"]:
+        return Signal("", "BUY", entry, entry - sl_dist, entry + sl_dist * cfg["tp_rr"],
+                      0.0, "EMA_PULLBACK", f"Uptrend {reason_base}")
+    if ef < es and entry > (ef - ema_tol) and r < (100 - cfg["rsi_filter"]):
+        return Signal("", "SELL", entry, entry + sl_dist, entry - sl_dist * cfg["tp_rr"],
+                      0.0, "EMA_PULLBACK", f"Downtrend {reason_base}")
     return None
 
 
-# ---------------------------------------------------------------------------
-# Strategy: Bollinger Reversion
-# ---------------------------------------------------------------------------
 def signal_bollinger(bars: np.ndarray, cfg: dict) -> Signal | None:
     close = bars["close"]
     upper, middle, lower = calc_bollinger(close, cfg["bb_period"], cfg["bb_std"])
     atr = calc_atr(bars)
-
     if np.isnan(upper):
         return None
-
-    entry   = close[-1]
-    sl_dist = atr * cfg["sl_atr_multiplier"]
-
+    entry, sl_dist = close[-1], atr * cfg["sl_atr_multiplier"]
+    use_mid = cfg.get("tp_middle_band")
     if entry < lower:
-        sl = entry - sl_dist
-        tp = middle if cfg.get("tp_middle_band") else entry + sl_dist * 2.0
-        return Signal(
-            symbol="", direction="BUY", entry=entry, sl=sl, tp=tp,
-            lot_size=0.0, strategy="BB_REVERSION",
-            reason=f"Close {entry:.5f} < lower band {lower:.5f} | mid={middle:.5f}",
-        )
+        return Signal("", "BUY", entry, entry - sl_dist, middle if use_mid else entry + sl_dist * 2.0,
+                      0.0, "BB_REVERSION", f"Close {entry:.5f} < lower {lower:.5f} | mid={middle:.5f}")
     if entry > upper:
-        sl = entry + sl_dist
-        tp = middle if cfg.get("tp_middle_band") else entry - sl_dist * 2.0
-        return Signal(
-            symbol="", direction="SELL", entry=entry, sl=sl, tp=tp,
-            lot_size=0.0, strategy="BB_REVERSION",
-            reason=f"Close {entry:.5f} > upper band {upper:.5f} | mid={middle:.5f}",
-        )
+        return Signal("", "SELL", entry, entry + sl_dist, middle if use_mid else entry - sl_dist * 2.0,
+                      0.0, "BB_REVERSION", f"Close {entry:.5f} > upper {upper:.5f} | mid={middle:.5f}")
     return None
 
 
-# ---------------------------------------------------------------------------
-# Strategy dispatcher
-# ---------------------------------------------------------------------------
 STRATEGY_FNS = {
     "RSI2_MEAN_REVERSION": signal_rsi2,
     "EMA_TREND_PULLBACK":  signal_ema_pullback,
@@ -540,119 +387,110 @@ def compute_signal(symbol: str, bars: np.ndarray, cfg: dict) -> Signal | None:
 
 
 # ---------------------------------------------------------------------------
-# D1 candle detection
+# FTMO safety checks
 # ---------------------------------------------------------------------------
 def current_d1_key() -> str:
-    """Retourne la date UTC du jour courant comme clé de bougie D1."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-# ---------------------------------------------------------------------------
-# FTMO safety checks
-# ---------------------------------------------------------------------------
-async def check_ftmo_daily_dd(session: aiohttp.ClientSession, state: DailyState) -> bool:
-    """Retourne True si on peut encore trader (drawdown < 5%).
-    FIXED: appel fetch_history_deals() avec signature corrigée (hours_back seulement).
-    """
-    state.reset_if_new_day()
-
-    # PnL réalisé du jour via history_deals (24h couvre toujours la journée complète)
-    deals = await fetch_history_deals(session, hours_back=24)
-
-    day_pnl = sum(float(d.get("profit", 0)) for d in deals if isinstance(d, dict))
-    state.realized_pnl = day_pnl
-
-    if state.dd_pct >= MAX_DD_DAILY_PCT:
-        logger.warning(
-            f"FTMO DD limit reached: {state.dd_pct:.2%} >= {MAX_DD_DAILY_PCT:.0%} — trading bloqué"
-        )
-        return False
-    logger.debug(f"FTMO DD check: PnL={day_pnl:+.2f} DD={state.dd_pct:.2%} — OK")
-    return True
-
-
-def is_sunday() -> bool:
-    return datetime.now(timezone.utc).weekday() == 6
+# MOD-3: remplace is_sunday() — protection étendue vendredi soir + lundi matin
+def is_dangerous_session() -> bool:
+    """True si session dangereuse pour FTMO (gap week-end, ouverture lundi)."""
+    now = datetime.now(timezone.utc)
+    wd, h = now.weekday(), now.hour
+    if wd == 4 and h >= 20:   # vendredi après 20h UTC
+        logger.info("Session dangereuse : vendredi après 20h UTC — skip")
+        return True
+    if wd == 0 and h < 2:     # lundi avant 2h UTC
+        logger.info("Session dangereuse : lundi avant 2h UTC — skip")
+        return True
+    if wd == 6:                # dimanche
+        return True
+    return False
 
 
 def symbol_already_in_position(positions: list[dict], symbol: str) -> bool:
     return any(p.get("symbol") == symbol for p in positions)
 
 
+async def check_ftmo_daily_dd(session: aiohttp.ClientSession, state: DailyState) -> bool:
+    """Retourne True si drawdown journalier < 5%."""
+    state.reset_if_new_day()
+    deals = await fetch_history_deals(session, hours_back=24)
+    state.realized_pnl = sum(float(d.get("profit", 0)) for d in deals if isinstance(d, dict))
+    if state.dd_pct >= MAX_DD_DAILY_PCT:
+        logger.warning(f"FTMO DD limit: {state.dd_pct:.2%} >= {MAX_DD_DAILY_PCT:.0%} — bloqué")
+        return False
+    logger.debug(f"FTMO DD: PnL={state.realized_pnl:+.2f} DD={state.dd_pct:.2%} — OK")
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Order execution
 # ---------------------------------------------------------------------------
 async def execute_signal(
-    session: aiohttp.ClientSession,
-    sig: Signal,
-    state: DailyState,
-    dry_run: bool = False,
+    session: aiohttp.ClientSession, sig: Signal, state: DailyState, dry_run: bool = False
 ) -> bool:
-    """Envoie l'ordre au bridge MT5. Retourne True si succès.
-    FIXED BUG 5: payload utilise "type" et "lot_size" (contrat bridge réel).
-    AMÉLIORATION 4: 2 tentatives avec 5s de délai entre les deux.
-    """
-    # FIXED BUG 5: le bridge attend "type" (pas "action") et "lot_size" (pas "lot")
+    """Envoie l'ordre. Retry 2x avec délai 5s. Retourne True si succès."""
     payload: dict[str, Any] = {
-        "symbol":   sig.symbol,
-        "type":     sig.direction,    # "BUY" ou "SELL"
-        "lot_size": sig.lot_size,
-        "sl":       round(sig.sl, 5),
-        "tp":       round(sig.tp, 5),
-        "comment":  f"D1_{sig.strategy}",
+        "symbol": sig.symbol, "type": sig.direction, "lot_size": sig.lot_size,
+        "sl": round(sig.sl, 5), "tp": round(sig.tp, 5), "comment": f"D1_{sig.strategy}",
     }
-
     if dry_run:
-        logger.info(
-            f"[DRY-RUN] {sig.symbol} {sig.direction} lot={sig.lot_size} "
-            f"SL={sig.sl:.5f} TP={sig.tp:.5f} | {sig.reason}"
-        )
+        logger.info(f"[DRY-RUN] {sig.symbol} {sig.direction} lot={sig.lot_size} "
+                    f"SL={sig.sl:.5f} TP={sig.tp:.5f} | {sig.reason}")
         return True
-
-    # AMÉLIORATION 4: retry 2x avec délai 5s
+    result: dict | None = None
     for attempt in range(1, 3):
         result = await _post(session, "/mt5/trade", payload)
         if result and result.get("success"):
             state.trades_sent += 1
             state.symbols_traded.add(sig.symbol)
-            order_id = result.get("order", "?")
-            logger.info(
-                f"ORDER OK: {sig.symbol} {sig.direction} lot={sig.lot_size} "
-                f"order={order_id} | {sig.reason}"
-            )
+            logger.info(f"ORDER OK: {sig.symbol} {sig.direction} lot={sig.lot_size} "
+                        f"order={result.get('order', '?')} | {sig.reason}")
             return True
-        logger.warning(
-            f"Tentative {attempt}/2 échouée pour {sig.symbol}: {result}"
-        )
+        logger.warning(f"Tentative {attempt}/2 échouée {sig.symbol}: {result}")
         if attempt < 2:
             await asyncio.sleep(5)
-
     logger.error(f"ORDER FAILED après 2 tentatives: {sig.symbol} — {result}")
     return False
 
 
 # ---------------------------------------------------------------------------
-# Telegram messages
+# Telegram helpers
 # ---------------------------------------------------------------------------
 def fmt_signal_msg(sig: Signal) -> str:
     arrow = "📈" if sig.direction == "BUY" else "📉"
-    return (
-        f"{arrow} <b>{sig.symbol} {sig.direction}</b>\n"
-        f"Strategy : {sig.strategy}\n"
-        f"Entry    : {sig.entry:.5f}\n"
-        f"SL       : {sig.sl:.5f}\n"
-        f"TP       : {sig.tp:.5f}\n"
-        f"Lot      : {sig.lot_size}\n"
-        f"Reason   : {sig.reason}"
-    )
+    return (f"{arrow} <b>{sig.symbol} {sig.direction}</b>\n"
+            f"Strategy : {sig.strategy}\nEntry : {sig.entry:.5f}\n"
+            f"SL : {sig.sl:.5f}\nTP : {sig.tp:.5f}\nLot : {sig.lot_size}\nReason : {sig.reason}")
 
 
-def fmt_no_signal_summary(scanned: list[str]) -> str:
-    return f"🔍 D1 scan terminé — aucun signal\nSymboles : {', '.join(scanned)}"
+# MOD-5: rapport journalier
+async def send_daily_report(session: aiohttp.ClientSession, state: DailyState) -> None:
+    """Envoie un bilan journalier à 22h UTC."""
+    positions = await fetch_open_positions(session)
+    deals     = await fetch_history_deals(session, hours_back=24)
+    closed    = [d for d in deals if isinstance(d, dict) and d.get("profit") is not None]
+    wins      = [d for d in closed if float(d.get("profit", 0)) > 0]
+    losses    = [d for d in closed if float(d.get("profit", 0)) < 0]
+    total_pnl = sum(float(d.get("profit", 0)) for d in closed)
+    win_rate  = len(wins) / len(closed) * 100 if closed else 0
+    msg = (f"📊 <b>Rapport journalier — {state.date}</b>\n"
+           f"━━━━━━━━━━━━━━━━━━\n"
+           f"Trades fermés : {len(closed)}\n"
+           f"Wins / Losses : {len(wins)} / {len(losses)}\n"
+           f"Win rate      : {win_rate:.0f}%\n"
+           f"PnL du jour   : {total_pnl:+.2f} USD\n"
+           f"DD journalier : {state.dd_pct:.2%}\n"
+           f"Positions open: {len(positions)}\n"
+           f"Balance départ: ${ACCOUNT_BALANCE:,.2f}")
+    await telegram_send(session, msg)
+    logger.info(f"Rapport journalier envoyé — PnL={total_pnl:+.2f} WR={win_rate:.0f}%")
 
 
 # ---------------------------------------------------------------------------
-# Main scan loop
+# Main scan
 # ---------------------------------------------------------------------------
 async def scan_once(
     session: aiohttp.ClientSession,
@@ -660,168 +498,132 @@ async def scan_once(
     dry_run: bool = False,
     target_symbol: str | None = None,
 ) -> int:
-    """Effectue un scan D1 complet sur tous les edges.
-    AMÉLIORATION 2: retourne le timestamp de la dernière bougie D1 reçue
-    pour une détection de nouvelle bougie plus robuste que la date UTC seule.
-    Retourne 0 si aucune donnée récupérée.
-    """
-    if is_sunday():
-        logger.info("Dimanche — pas de trading")
+    """Scan D1. Retourne timestamp dernière bougie (0 si rien scanné)."""
+    # MOD-3: protection étendue (remplace is_sunday)
+    if is_dangerous_session():
+        logger.info("Session dangereuse détectée — pas de trading")
         return 0
 
-    # Vérification drawdown FTMO (signature corrigée — plus de from_ts/to_ts)
     if not await check_ftmo_daily_dd(session, state):
-        await telegram_send(
-            session,
-            "⛔ FTMO: drawdown journalier 5% atteint — trading suspendu aujourd'hui",
-        )
+        await telegram_send(session, "⛔ FTMO: drawdown 5% atteint — trading suspendu aujourd'hui")
         return 0
 
     open_positions = await fetch_open_positions(session)
+
+    # MOD-4: limite globale de positions
+    if len(open_positions) >= MAX_TOTAL_POSITIONS and not dry_run:
+        logger.info(f"Max positions atteint ({len(open_positions)}/{MAX_TOTAL_POSITIONS}) — scan annulé")
+        await telegram_send(session,
+            f"ℹ️ Max {MAX_TOTAL_POSITIONS} positions ouvertes — aucun nouveau trade ce cycle")
+        return 0
+
     signals_sent: list[str] = []
     scanned: list[str] = []
     last_bar_ts: int = 0
-
     symbols_to_scan: dict[str, dict[str, Any]] = (
         {target_symbol: EDGES[target_symbol]} if target_symbol else dict(EDGES)
     )
 
     for symbol, cfg in symbols_to_scan.items():
         scanned.append(symbol)
-
-        # Vérifier si déjà en position sur ce symbole
         if symbol_already_in_position(open_positions, symbol) and not dry_run:
             logger.debug(f"{symbol}: déjà en position, skip")
             continue
-
-        # Max concurrent positions par symbole
-        sym_positions = [p for p in open_positions if p.get("symbol") == symbol]
-        if len(sym_positions) >= cfg["max_concurrent"]:
+        sym_pos = [p for p in open_positions if p.get("symbol") == symbol]
+        if len(sym_pos) >= cfg["max_concurrent"]:
             logger.debug(f"{symbol}: max_concurrent={cfg['max_concurrent']} atteint")
             continue
 
-        # Récupérer les barres D1
         bars = await fetch_rates(session, symbol, cfg["timeframe"], count=250)
         if bars is None:
             continue
-
-        # AMÉLIORATION 2: capturer le timestamp de la dernière bougie D1
         bar_ts = int(bars["time"][-1])
         if bar_ts > last_bar_ts:
             last_bar_ts = bar_ts
 
-        # Calculer le signal
         sig = compute_signal(symbol, bars, cfg)
         if sig is None:
             logger.debug(f"{symbol}: aucun signal")
             continue
 
-        # FIXED BUG 4: récupérer symbol_info (pas le tick) pour trade_tick_value/trade_tick_size
         sym_info = await _post(session, "/mt5/symbol_info", {"symbol": symbol})
         if not sym_info or not sym_info.get("success"):
             logger.warning(f"{symbol}: impossible de récupérer symbol_info, skip")
             continue
 
-        # Sizing FTMO 2%
-        risk_amount = ACCOUNT_BALANCE * MAX_RISK_PCT
-        sig.lot_size = calc_lot_size(sig.entry, sig.sl, sym_info, risk_amount)
-
+        sig.lot_size = calc_lot_size(sig.entry, sig.sl, sym_info, ACCOUNT_BALANCE * MAX_RISK_PCT)
         if sig.lot_size <= 0:
             logger.warning(f"{symbol}: lot size invalide, skip")
             continue
 
-        logger.info(
-            f"SIGNAL: {symbol} {sig.direction} | lot={sig.lot_size} | "
-            f"SL={sig.sl:.5f} TP={sig.tp:.5f} | {sig.reason}"
-        )
-
-        # Notifier avant exécution
+        logger.info(f"SIGNAL: {symbol} {sig.direction} | lot={sig.lot_size} | "
+                    f"SL={sig.sl:.5f} TP={sig.tp:.5f} | {sig.reason}")
         await telegram_send(session, fmt_signal_msg(sig))
 
-        # Exécuter
         ok = await execute_signal(session, sig, state, dry_run=dry_run)
         if ok:
             signals_sent.append(f"{symbol} {sig.direction}")
         else:
             await telegram_send(session, f"❌ Ordre {symbol} {sig.direction} ECHOUE — voir logs")
 
-    if not signals_sent:
-        logger.info(f"Scan terminé — {len(scanned)} symboles, 0 signal")
-        # Telegram silencieux si aucun signal (évite le spam)
-    else:
-        summary = "✅ Trades envoyés:\n" + "\n".join(f"  • {s}" for s in signals_sent)
-        await telegram_send(session, summary)
-        logger.info(f"Scan terminé — {len(signals_sent)} ordre(s) envoyé(s)")
-
+    if signals_sent:
+        await telegram_send(session, "✅ Trades envoyés:\n" + "\n".join(f"  • {s}" for s in signals_sent))
+    logger.info(f"Scan terminé — {len(scanned)} symboles, {len(signals_sent)} signal(s)")
     return last_bar_ts
 
 
 # ---------------------------------------------------------------------------
-# Engine principale (boucle 5 min)
+# Engine principale
 # ---------------------------------------------------------------------------
 async def run_engine(dry_run: bool = False, target_symbol: str | None = None) -> None:
-    """Boucle principale de l'engine.
-    AMÉLIORATION 1: balance récupérée dynamiquement depuis MT5 au démarrage.
-    AMÉLIORATION 2: détection de nouvelle bougie D1 par timestamp (robuste au redémarrage).
-    """
     global ACCOUNT_BALANCE
-
+    # MOD-1: état de détection D1 dans DailyState — plus de _last_scanned_date global
     state = DailyState()
-    # AMÉLIORATION 2: tracker par timestamp de bougie, pas seulement par date UTC
-    last_d1_ts: int = 0
 
     logger.info("=" * 60)
     logger.info("D1 Signal Engine démarré")
-    logger.info(f"Bridge : {BRIDGE_URL}")
+    logger.info(f"Bridge : {BRIDGE_URL} | Dry-run : {dry_run}")
     logger.info(f"Symboles : {list(EDGES.keys()) if not target_symbol else [target_symbol]}")
-    logger.info(f"Dry-run : {dry_run}")
     logger.info("=" * 60)
 
     connector = aiohttp.TCPConnector(limit=10, ttl_dns_cache=300)
     async with aiohttp.ClientSession(connector=connector) as session:
-        # AMÉLIORATION 1: récupérer la balance réelle depuis MT5
         ACCOUNT_BALANCE = await fetch_account_balance(session)
-
-        # Notifier démarrage
         mode_str = " [DRY-RUN]" if dry_run else ""
-        await telegram_send(
-            session,
+        await telegram_send(session,
             f"🚀 D1 Signal Engine démarré{mode_str}\n"
             f"Symboles : {', '.join(EDGES.keys() if not target_symbol else [target_symbol])}\n"
-            f"Balance  : ${ACCOUNT_BALANCE:,.2f}\n"
-            f"Bridge   : {BRIDGE_URL}",
-        )
+            f"Balance  : ${ACCOUNT_BALANCE:,.2f}\nBridge : {BRIDGE_URL}")
 
         while True:
             try:
                 current_key = current_d1_key()
-
-                if current_key != _last_scanned_date[0]:
-                    logger.info(f"Nouvelle bougie D1 détectée (date) : {current_key}")
-                    _last_scanned_date[0] = current_key
-                    new_ts = await scan_once(
-                        session, state, dry_run=dry_run, target_symbol=target_symbol
-                    )
-                    # AMÉLIORATION 2: mettre à jour aussi par timestamp
-                    if new_ts > last_d1_ts:
-                        last_d1_ts = new_ts
-                        logger.debug(f"Timestamp dernière bougie D1 : {last_d1_ts}")
+                # MOD-1: comparaison sur state.last_d1_date (plus de _last_scanned_date)
+                if current_key != state.last_d1_date:
+                    logger.info(f"Nouvelle bougie D1 détectée : {current_key}")
+                    state.last_d1_date = current_key
+                    new_ts = await scan_once(session, state, dry_run=dry_run, target_symbol=target_symbol)
+                    if new_ts > state.last_d1_ts:
+                        state.last_d1_ts = new_ts
+                        logger.debug(f"Timestamp D1 mis à jour : {state.last_d1_ts}")
                 else:
-                    logger.debug(f"Attente prochaine bougie D1 (dernière : {current_key})")
+                    logger.debug(f"Pas de nouvelle bougie D1 (dernière : {state.last_d1_date})")
 
             except KeyboardInterrupt:
                 logger.info("Arrêt demandé (Ctrl+C)")
                 await telegram_send(session, "🛑 D1 Signal Engine arrêté manuellement")
                 break
             except Exception as exc:
-                logger.exception(f"Erreur inattendue dans la boucle principale: {exc}")
+                logger.exception(f"Erreur boucle principale: {exc}")
                 await telegram_send(session, f"⚠️ Erreur engine: {exc}")
 
             await asyncio.sleep(CHECK_INTERVAL_S)
 
-
-# État partagé pour éviter double-scan (mutable list pour contournement de closure)
-_last_scanned_date: list[str] = [""]
+            # MOD-5: rapport journalier à 22h UTC (envoyé une seule fois par heure)
+            now_utc = datetime.now(timezone.utc)
+            if now_utc.hour == 22 and now_utc.minute < 5:
+                await send_daily_report(session, state)
+                await asyncio.sleep(300)  # évite double-envoi dans la même heure
 
 
 # ---------------------------------------------------------------------------
@@ -829,26 +631,19 @@ _last_scanned_date: list[str] = [""]
 # ---------------------------------------------------------------------------
 def main() -> None:
     parser = argparse.ArgumentParser(description="D1 Signal Engine — FTMO Trading Bot")
-    parser.add_argument(
-        "--dry-run", action="store_true",
-        help="Mode simulation : calcule les signaux sans envoyer d'ordres réels",
-    )
-    parser.add_argument(
-        "--symbol", type=str, default=None,
-        help="Tester un seul symbole (ex: XAUUSD)",
-    )
-    parser.add_argument(
-        "--scan-now", action="store_true",
-        help="Lancer un scan immédiat sans attendre la prochaine bougie D1",
-    )
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Simulation : calcule les signaux sans envoyer d'ordres réels")
+    parser.add_argument("--symbol", type=str, default=None,
+                        help="Tester un seul symbole (ex: XAUUSD)")
+    parser.add_argument("--scan-now", action="store_true",
+                        help="Lancer un scan immédiat sans attendre la prochaine bougie D1")
     args = parser.parse_args()
 
     if args.symbol and args.symbol not in EDGES:
-        print(f"Symbole inconnu: {args.symbol}. Symboles valides: {list(EDGES.keys())}")
+        print(f"Symbole inconnu: {args.symbol}. Valides: {list(EDGES.keys())}")
         sys.exit(1)
 
     if args.scan_now:
-        # Mode one-shot pour tests
         async def _one_shot() -> None:
             state = DailyState()
             async with aiohttp.ClientSession() as session:
