@@ -219,6 +219,11 @@ class SymbolRequest(BaseModel):
 class ClosePositionRequest(BaseModel):
     ticket: int
 
+class ModifyPositionRequest(BaseModel):
+    ticket: int
+    sl: float = 0.0
+    tp: float = 0.0
+
 # Health check
 @app.get("/")
 async def root():
@@ -1011,6 +1016,51 @@ async def close_position(request: ClosePositionRequest):
         import traceback
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/mt5/modify_position")
+async def modify_position(request: ModifyPositionRequest):
+    """Modify SL/TP of an open position (used by trailing SL logic)."""
+    if not MT5_AVAILABLE:
+        raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
+    if not _mt5_connected:
+        raise HTTPException(status_code=400, detail="MT5 not connected")
+
+    ticket = request.ticket
+    logger.info(f"🔧 MT5 BRIDGE: modify_position #{ticket} SL={request.sl} TP={request.tp}")
+
+    try:
+        # Retrieve position to get its symbol (required by TRADE_ACTION_SLTP)
+        positions = mt5.positions_get(ticket=ticket)
+        if not positions:
+            raise HTTPException(status_code=404, detail=f"Position {ticket} not found")
+
+        symbol = positions[0].symbol
+        modify_req = {
+            "action":   mt5.TRADE_ACTION_SLTP,
+            "position": ticket,
+            "symbol":   symbol,
+            "sl":       request.sl,
+            "tp":       request.tp,
+        }
+        result = mt5.order_send(modify_req)
+        if result is None:
+            error = mt5.last_error()
+            logger.error(f"[ERROR] modify_position #{ticket}: order_send returned None — {error}")
+            return {"success": False, "error": str(error)}
+
+        if result.retcode == mt5.TRADE_RETCODE_DONE:
+            logger.info(f"✅ MT5 BRIDGE: position #{ticket} SL/TP modifié — {result.comment}")
+            return {"success": True, "ticket": ticket, "retcode": result.retcode}
+
+        logger.warning(f"[WARN] modify_position #{ticket}: retcode={result.retcode} {result.comment}")
+        return {"success": False, "error": result.comment, "retcode": result.retcode}
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(f"[ERROR] modify_position #{ticket}: {exc}")
+        return {"success": False, "error": str(exc)}
 
 
 # ============== ORDER FLOW ENDPOINTS ==============
