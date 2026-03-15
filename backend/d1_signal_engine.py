@@ -53,7 +53,9 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s — %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
     handlers=[
-        logging.StreamHandler(sys.stdout),
+        logging.StreamHandler(  # UTF-8 pour emojis dans les logs (Windows cp1252 fix)
+            open(sys.stdout.fileno(), "w", encoding="utf-8", buffering=1, closefd=False)
+        ),
         logging.FileHandler(_log_dir / "d1_signal_engine.log", encoding="utf-8"),
     ],
 )
@@ -72,6 +74,11 @@ ACCOUNT_BALANCE   = float(os.getenv("FTMO_BALANCE", "100000"))  # remplacé dyna
 MAX_RISK_PCT      = 0.02
 MAX_DD_DAILY_PCT  = 0.05
 MAX_TOTAL_POSITIONS = 3   # MOD-4: limite globale FTMO
+# TÂCHE 3 : groupes corrélés — 1 seul trade autorisé par groupe simultanément
+CORRELATED_GROUPS: list[set[str]] = [
+    {"SPXUSD", "NAS100"},   # indices US (corrélation >0.85)
+    {"EURUSD", "GBPUSD"},   # majors EUR/GBP (corrélation >0.75)
+]
 CHECK_INTERVAL_S  = 300
 
 # ---------------------------------------------------------------------------
@@ -478,17 +485,90 @@ async def send_daily_report(session: aiohttp.ClientSession, state: DailyState) -
     losses    = [d for d in closed if float(d.get("profit", 0)) < 0]
     total_pnl = sum(float(d.get("profit", 0)) for d in closed)
     win_rate  = len(wins) / len(closed) * 100 if closed else 0
-    msg = (f"📊 <b>Rapport journalier — {state.date}</b>\n"
-           f"━━━━━━━━━━━━━━━━━━\n"
-           f"Trades fermés : {len(closed)}\n"
-           f"Wins / Losses : {len(wins)} / {len(losses)}\n"
-           f"Win rate      : {win_rate:.0f}%\n"
-           f"PnL du jour   : {total_pnl:+.2f} USD\n"
-           f"DD journalier : {state.dd_pct:.2%}\n"
-           f"Positions open: {len(positions)}\n"
-           f"Balance départ: ${ACCOUNT_BALANCE:,.2f}")
+    pos_lines = ""  # TÂCHE 4 : détail positions ouvertes
+    for p in positions:
+        pt = p.get("type", "?"); arrow = "📈" if pt == "BUY" else "📉"
+        pnl = float(p.get("profit", 0) or 0); sw = float(p.get("swap", 0) or 0)
+        pos_lines += (f"  {arrow} {p.get('symbol','?')} {pt} {p.get('volume','?')}L "
+                      f"@ {p.get('price_open','?')}\n"
+                      f"     SL={p.get('sl','?')} TP={p.get('tp','?')}\n"
+                      f"     PnL={pnl:+.2f}$ | Swap={sw:.2f}$\n")
+    if pos_lines:
+        pos_lines = "\n\n📂 <b>Positions ouvertes :</b>\n" + pos_lines
+    msg = (
+        f"📊 <b>Rapport journalier — {state.date}</b>\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"Trades fermés : {len(closed)}\n"
+        f"Wins / Losses : {len(wins)} / {len(losses)}\n"
+        f"Win rate      : {win_rate:.0f}%\n"
+        f"PnL réalisé   : {total_pnl:+.2f} USD\n"
+        f"DD journalier : {state.dd_pct:.2%}\n"
+        f"Positions open: {len(positions)}\n"
+        f"Balance départ: ${ACCOUNT_BALANCE:,.2f}{pos_lines}"
+    )
     await telegram_send(session, msg)
     logger.info(f"Rapport journalier envoyé — PnL={total_pnl:+.2f} WR={win_rate:.0f}%")
+
+
+# TÂCHE 2 : Trailing Stop Loss sur positions ouvertes
+async def manage_open_positions(
+    session: aiohttp.ClientSession, positions: list[dict], dry_run: bool = False,
+) -> None:
+    """Trailing SL : si profit >= 1×ATR(D1) → déplace SL à current ± 1×ATR."""
+    for pos in positions:
+        symbol, ticket = pos.get("symbol", ""), pos.get("ticket")
+        pos_type = pos.get("type", "")
+        entry   = float(pos.get("price_open", 0) or 0)
+        current = float(pos.get("price_current", entry) or entry)
+        sl_cur  = float(pos.get("sl", 0) or 0)
+        if not symbol or not ticket or entry <= 0:
+            continue
+        bars = await fetch_rates(session, symbol, "D1", count=50)
+        if bars is None:
+            continue
+        atr = calc_atr(bars, period=14)
+        if atr <= 0:
+            continue
+        new_sl: float | None = None
+        if pos_type == "BUY":
+            if (current - entry) / atr >= 1.0:
+                candidate = round(current - atr, 5)
+                if candidate > sl_cur:
+                    new_sl = candidate
+        elif pos_type == "SELL":
+            if (entry - current) / atr >= 1.0:
+                candidate = round(current + atr, 5)
+                if sl_cur == 0 or candidate < sl_cur:
+                    new_sl = candidate
+        if new_sl is None:
+            continue
+        logger.info(f"TRAIL SL : {symbol} #{ticket} {pos_type} | "
+                    f"entry={entry:.5f} cur={current:.5f} | "
+                    f"SL {sl_cur:.5f}→{new_sl:.5f} (ATR={atr:.5f})")
+        if dry_run:
+            logger.info(f"[DRY-RUN] TRAIL SL {symbol} #{ticket} → {new_sl:.5f}")
+            continue
+        # NOTE: /mt5/modify_position absent du bridge actuel
+        # Ajouter cet endpoint dans mt5_bridge_service.py pour activer le trailing SL réel
+        result = await _post(session, "/mt5/modify_position", {"ticket": ticket, "sl": new_sl})
+        if result and result.get("success"):
+            logger.info(f"TRAIL OK : {symbol} #{ticket} → SL={new_sl:.5f}")
+        else:
+            logger.warning(f"TRAIL FAIL : {symbol} #{ticket} → {result}")
+
+
+# TÂCHE 3 : Filtre de corrélation entre symboles
+def is_correlated_blocked(symbol: str, open_positions: list[dict]) -> bool:
+    """Retourne True si un actif corrélé est déjà en position ouverte."""
+    open_syms = {p.get("symbol") for p in open_positions}
+    for group in CORRELATED_GROUPS:
+        if symbol in group:
+            already = group & open_syms - {symbol}
+            if already:
+                logger.info(f"{symbol} : bloqué par corrélation — "
+                            f"déjà en position sur : {', '.join(already)}")
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -497,6 +577,7 @@ async def send_daily_report(session: aiohttp.ClientSession, state: DailyState) -
 async def scan_once(
     session: aiohttp.ClientSession,
     state: DailyState,
+    active_edges: dict[str, dict[str, Any]],
     dry_run: bool = False,
     target_symbol: str | None = None,
 ) -> int:
@@ -511,6 +592,7 @@ async def scan_once(
         return 0
 
     open_positions = await fetch_open_positions(session)
+    await manage_open_positions(session, open_positions, dry_run=dry_run)  # TÂCHE 2
 
     # MOD-4: limite globale de positions
     if len(open_positions) >= MAX_TOTAL_POSITIONS and not dry_run:
@@ -522,14 +604,17 @@ async def scan_once(
     signals_sent: list[str] = []
     scanned: list[str] = []
     last_bar_ts: int = 0
-    symbols_to_scan: dict[str, dict[str, Any]] = (
-        {target_symbol: EDGES[target_symbol]} if target_symbol else dict(EDGES)
+    symbols_to_scan: dict[str, dict[str, Any]] = (  # TÂCHE 1 : active_edges validés
+        {target_symbol: active_edges[target_symbol]}
+        if target_symbol and target_symbol in active_edges else dict(active_edges)
     )
 
     for symbol, cfg in symbols_to_scan.items():
         scanned.append(symbol)
         if symbol_already_in_position(open_positions, symbol) and not dry_run:
             logger.debug(f"{symbol}: déjà en position, skip")
+            continue
+        if is_correlated_blocked(symbol, open_positions) and not dry_run:  # TÂCHE 3
             continue
         sym_pos = [p for p in open_positions if p.get("symbol") == symbol]
         if len(sym_pos) >= cfg["max_concurrent"]:
@@ -574,6 +659,23 @@ async def scan_once(
     return last_bar_ts
 
 
+# TÂCHE 1 : Validation des symboles au démarrage
+async def validate_symbols(session: aiohttp.ClientSession) -> dict[str, dict[str, Any]]:
+    """Vérifie chaque symbole de EDGES via /mt5/symbol_info. Retourne les symboles valides."""
+    valid: dict[str, dict[str, Any]] = {}
+    for symbol, cfg in EDGES.items():
+        info = await _post(session, "/mt5/symbol_info", {"symbol": symbol})
+        if info and info.get("success"):
+            valid[symbol] = cfg
+            logger.info(f"✅ Symbole validé : {symbol}")
+        else:
+            logger.warning(f"⚠️  Symbole INVALIDE : {symbol} — introuvable chez ce broker. "
+                           f"Corrige la clé dans EDGES{{}} (ex: SP500, US500, NASDAQ...)")
+    if not valid:
+        logger.error("AUCUN symbole valide — vérifier connexion MT5 et noms dans EDGES{}")
+    return valid
+
+
 # ---------------------------------------------------------------------------
 # Engine principale
 # ---------------------------------------------------------------------------
@@ -591,11 +693,18 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
     connector = aiohttp.TCPConnector(limit=10, ttl_dns_cache=300)
     async with aiohttp.ClientSession(connector=connector) as session:
         ACCOUNT_BALANCE = await fetch_account_balance(session)
+        active_edges = await validate_symbols(session)  # TÂCHE 1
+        if not active_edges:
+            logger.error("Arrêt engine : aucun symbole valide")
+            await telegram_send(session, "🚨 Engine arrêté : aucun symbole valide dans MT5")
+            return
         mode_str = " [DRY-RUN]" if dry_run else ""
         await telegram_send(session,
             f"🚀 D1 Signal Engine démarré{mode_str}\n"
             f"Symboles : {', '.join(EDGES.keys() if not target_symbol else [target_symbol])}\n"
-            f"Balance  : ${ACCOUNT_BALANCE:,.2f}\nBridge : {BRIDGE_URL}")
+            f"Balance  : ${ACCOUNT_BALANCE:,.2f} | Bridge : {BRIDGE_URL}\n"
+            f"🔍 Actifs ({len(active_edges)}/{len(EDGES)}) : {', '.join(active_edges.keys())}"
+        )
 
         while True:
             try:
@@ -604,7 +713,8 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
                 if current_key != state.last_d1_date:
                     logger.info(f"Nouvelle bougie D1 détectée : {current_key}")
                     state.last_d1_date = current_key
-                    new_ts = await scan_once(session, state, dry_run=dry_run, target_symbol=target_symbol)
+                    new_ts = await scan_once(session, state, active_edges,
+                                             dry_run=dry_run, target_symbol=target_symbol)
                     if new_ts > state.last_d1_ts:
                         state.last_d1_ts = new_ts
                         logger.debug(f"Timestamp D1 mis à jour : {state.last_d1_ts}")
@@ -648,11 +758,19 @@ def main() -> None:
 
     if args.scan_now:
         async def _one_shot() -> None:
-            global ACCOUNT_BALANCE  # FIX-2: mise à jour globale pour que calc_lot_size l'utilise
+            global ACCOUNT_BALANCE
             state = DailyState()
             async with aiohttp.ClientSession() as session:
-                ACCOUNT_BALANCE = await fetch_account_balance(session)  # FIX-2: balance réelle
-                await scan_once(session, state, dry_run=args.dry_run, target_symbol=args.symbol)
+                ACCOUNT_BALANCE = await fetch_account_balance(session)
+                active_edges = await validate_symbols(session)
+                if not active_edges:
+                    logger.error("Aucun symbole valide — abandon")
+                    return
+                await scan_once(
+                    session, state, active_edges,
+                    dry_run=args.dry_run,
+                    target_symbol=args.symbol,
+                )
         asyncio.run(_one_shot())
     else:
         asyncio.run(run_engine(dry_run=args.dry_run, target_symbol=args.symbol))
