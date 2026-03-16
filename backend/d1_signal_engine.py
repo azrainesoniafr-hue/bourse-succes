@@ -76,7 +76,7 @@ MAX_DD_DAILY_PCT  = 0.05
 MAX_TOTAL_POSITIONS = 3   # MOD-4: limite globale FTMO
 # TÂCHE 3 : groupes corrélés — 1 seul trade autorisé par groupe simultanément
 CORRELATED_GROUPS: list[set[str]] = [
-    {"SPXUSD", "NAS100"},   # indices US (corrélation >0.85)
+    {"US500.cash", "US100.cash"},   # indices US (corrélation >0.85)
     {"EURUSD", "GBPUSD"},   # majors EUR/GBP (corrélation >0.75)
 ]
 CHECK_INTERVAL_S  = 300
@@ -85,7 +85,7 @@ CHECK_INTERVAL_S  = 300
 # Edges validés OOS 2023-2026
 # ---------------------------------------------------------------------------
 EDGES: dict[str, dict[str, Any]] = {
-    "SPXUSD": {"strategy": "RSI2_MEAN_REVERSION", "timeframe": "D1",
+    "US500.cash": {"strategy": "RSI2_MEAN_REVERSION", "timeframe": "D1",
                "rsi_period": 2, "rsi_oversold": 10, "rsi_overbought": 90,
                "sl_atr_multiplier": 1.5, "tp_rr": 2.0, "max_concurrent": 1},
     "XAUUSD": {"strategy": "EMA_TREND_PULLBACK", "timeframe": "D1",
@@ -100,7 +100,7 @@ EDGES: dict[str, dict[str, Any]] = {
     "USDJPY": {"strategy": "EMA_TREND_PULLBACK", "timeframe": "D1",
                "ema_fast": 10, "ema_slow": 30, "rsi_filter": 50,
                "sl_atr_multiplier": 1.5, "tp_rr": 2.5, "max_concurrent": 1},
-    "NAS100": {"strategy": "RSI2_MEAN_REVERSION", "timeframe": "D1",
+    "US100.cash": {"strategy": "RSI2_MEAN_REVERSION", "timeframe": "D1",
                "rsi_period": 2, "rsi_oversold": 10, "rsi_overbought": 90,
                "sl_atr_multiplier": 2.0, "tp_rr": 2.0, "max_concurrent": 1},
 }
