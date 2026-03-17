@@ -423,9 +423,14 @@ def symbol_already_in_position(positions: list[dict], symbol: str) -> bool:
 
 
 async def check_ftmo_daily_dd(session: aiohttp.ClientSession, state: DailyState) -> bool:
-    """Retourne True si drawdown journalier < 5%."""
+    """Retourne True si drawdown journalier < 5%. Retourne False si impossible de vérifier."""
     state.reset_if_new_day()
-    deals = await fetch_history_deals(session, hours_back=24)
+    # FIX-2: appel direct pour distinguer échec API vs 0 deals
+    data = await _post(session, "/mt5/history_deals", {"hours_back": 24})
+    if not data or not data.get("success"):
+        logger.warning("Impossible de vérifier le DD FTMO — trades suspendus par précaution")
+        return False
+    deals = data.get("deals", [])
     state.realized_pnl = sum(float(d.get("profit", 0)) for d in deals if isinstance(d, dict))
     if state.dd_pct >= MAX_DD_DAILY_PCT:
         logger.warning(f"FTMO DD limit: {state.dd_pct:.2%} >= {MAX_DD_DAILY_PCT:.0%} — bloqué")
@@ -563,7 +568,7 @@ def is_correlated_blocked(symbol: str, open_positions: list[dict]) -> bool:
     open_syms = {p.get("symbol") for p in open_positions}
     for group in CORRELATED_GROUPS:
         if symbol in group:
-            already = group & open_syms - {symbol}
+            already = (group & open_syms) - {symbol}  # FIX-5: parenthèses explicites
             if already:
                 logger.info(f"{symbol} : bloqué par corrélation — "
                             f"déjà en position sur : {', '.join(already)}")
@@ -592,7 +597,7 @@ async def scan_once(
         return 0
 
     open_positions = await fetch_open_positions(session)
-    await manage_open_positions(session, open_positions, dry_run=dry_run)  # TÂCHE 2
+    # NOTE: manage_open_positions déplacé dans la boucle principale (toutes les 5 min)
 
     # MOD-4: limite globale de positions
     if len(open_positions) >= MAX_TOTAL_POSITIONS and not dry_run:
@@ -712,14 +717,20 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
                 # MOD-1: comparaison sur state.last_d1_date (plus de _last_scanned_date)
                 if current_key != state.last_d1_date:
                     logger.info(f"Nouvelle bougie D1 détectée : {current_key}")
-                    state.last_d1_date = current_key
                     new_ts = await scan_once(session, state, active_edges,
                                              dry_run=dry_run, target_symbol=target_symbol)
+                    # FIX-3: marquer APRÈS scan réussi — si exception, retry au prochain cycle
+                    state.last_d1_date = current_key
                     if new_ts > state.last_d1_ts:
                         state.last_d1_ts = new_ts
                         logger.debug(f"Timestamp D1 mis à jour : {state.last_d1_ts}")
                 else:
                     logger.debug(f"Pas de nouvelle bougie D1 (dernière : {state.last_d1_date})")
+
+                # TÂCHE 2: trailing SL toutes les 5 min (indépendant du scan D1)
+                trail_positions = await fetch_open_positions(session)
+                if trail_positions:
+                    await manage_open_positions(session, trail_positions, dry_run=dry_run)
 
             except KeyboardInterrupt:
                 logger.info("Arrêt demandé (Ctrl+C)")
@@ -733,7 +744,8 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
 
             # MOD-5 / FIX-1: rapport journalier à 22h UTC, envoyé une seule fois par jour
             now_utc = datetime.now(timezone.utc)
-            if now_utc.hour == 22 and now_utc.minute < 5 and not state.report_sent_today:
+            # FIX-4: fenêtre élargie (< 10 au lieu de < 5) pour ne pas rater le rapport
+            if now_utc.hour == 22 and now_utc.minute < 10 and not state.report_sent_today:
                 await send_daily_report(session, state)
                 state.report_sent_today = True   # FIX-1: marquer comme envoyé
                 await asyncio.sleep(300)          # évite de checker à nouveau dans la fenêtre
@@ -766,6 +778,10 @@ def main() -> None:
                 if not active_edges:
                     logger.error("Aucun symbole valide — abandon")
                     return
+                # TÂCHE 2: trailing SL sur positions existantes
+                positions = await fetch_open_positions(session)
+                if positions:
+                    await manage_open_positions(session, positions, dry_run=args.dry_run)
                 await scan_once(
                     session, state, active_edges,
                     dry_run=args.dry_run,

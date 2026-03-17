@@ -46,7 +46,7 @@ _user_enabled_strategies: Dict[str, bool] = dict(_DEFAULT_ENABLED_STRATEGIES)
 
 _user_enabled_pairs: List[str] = [
     "EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY",
-    "XAUUSD", "XAGUSD", "US100.cash",
+    "XAUUSD", "XAGUSD", "US100.cash", "US500.cash",
 ]
 
 
