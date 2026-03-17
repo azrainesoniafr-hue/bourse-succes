@@ -134,6 +134,7 @@ class DailyState:
     last_d1_ts: int = 0        # MOD-1: timestamp de la dernière bougie scannée
     last_d1_date: str = ""     # MOD-1: date de la dernière bougie scannée
     report_sent_today: bool = False  # FIX-1: garde-fou contre double envoi rapport 22h
+    scan_blocked_notified: bool = False  # FIX-11: anti-spam telegram DD/max positions
 
     def reset_if_new_day(self) -> None:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -144,6 +145,7 @@ class DailyState:
             self.trades_sent = 0
             self.symbols_traded.clear()
             self.report_sent_today = False  # FIX-1: réinitialiser chaque nouvelle journée
+            self.scan_blocked_notified = False  # FIX-11: réinitialiser
 
     @property
     def dd_pct(self) -> float:
@@ -311,6 +313,8 @@ def calc_lot_size(entry: float, sl: float, sym_info: dict, risk_amount: float) -
     tick_value = float(sym_info.get("trade_tick_value", 10.0))
     tick_size  = float(sym_info.get("trade_tick_size", 0.0001))
     vol_min    = float(sym_info.get("volume_min", 0.01))
+    if vol_min <= 0:  # FIX-10: éviter ZeroDivisionError
+        vol_min = 0.01
     if tick_size <= 0 or tick_value <= 0:
         return vol_min
     pips_dist = sl_pips / tick_size
@@ -413,7 +417,7 @@ def is_dangerous_session() -> bool:
     if wd == 0 and h < 2:     # lundi avant 2h UTC
         logger.info("Session dangereuse : lundi avant 2h UTC — skip")
         return True
-    if wd == 6:                # dimanche
+    if wd in (5, 6):           # FIX-7: samedi + dimanche (marchés fermés)
         return True
     return False
 
@@ -593,7 +597,10 @@ async def scan_once(
         return 0
 
     if not await check_ftmo_daily_dd(session, state):
-        await telegram_send(session, "⛔ FTMO: drawdown 5% atteint — trading suspendu aujourd'hui")
+        # FIX-11: 1 seul telegram par jour pour éviter le spam si scan retry
+        if not state.scan_blocked_notified:
+            await telegram_send(session, "⛔ FTMO: DD journalier atteint ou API injoignable — trading suspendu")
+            state.scan_blocked_notified = True
         return 0
 
     open_positions = await fetch_open_positions(session)
@@ -602,8 +609,10 @@ async def scan_once(
     # MOD-4: limite globale de positions
     if len(open_positions) >= MAX_TOTAL_POSITIONS and not dry_run:
         logger.info(f"Max positions atteint ({len(open_positions)}/{MAX_TOTAL_POSITIONS}) — scan annulé")
-        await telegram_send(session,
-            f"ℹ️ Max {MAX_TOTAL_POSITIONS} positions ouvertes — aucun nouveau trade ce cycle")
+        if not state.scan_blocked_notified:
+            await telegram_send(session,
+                f"ℹ️ Max {MAX_TOTAL_POSITIONS} positions ouvertes — aucun nouveau trade ce cycle")
+            state.scan_blocked_notified = True
         return 0
 
     signals_sent: list[str] = []
@@ -719,11 +728,14 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
                     logger.info(f"Nouvelle bougie D1 détectée : {current_key}")
                     new_ts = await scan_once(session, state, active_edges,
                                              dry_run=dry_run, target_symbol=target_symbol)
-                    # FIX-3: marquer APRÈS scan réussi — si exception, retry au prochain cycle
-                    state.last_d1_date = current_key
-                    if new_ts > state.last_d1_ts:
-                        state.last_d1_ts = new_ts
-                        logger.debug(f"Timestamp D1 mis à jour : {state.last_d1_ts}")
+                    # FIX-3+9: marquer APRÈS scan réussi uniquement (new_ts > 0)
+                    # Si exception → retry au cycle suivant (FIX-3)
+                    # Si bloqué (session/DD/maxpos) → retry aussi (FIX-9)
+                    if new_ts > 0:
+                        state.last_d1_date = current_key
+                        if new_ts > state.last_d1_ts:
+                            state.last_d1_ts = new_ts
+                            logger.debug(f"Timestamp D1 mis à jour : {state.last_d1_ts}")
                 else:
                     logger.debug(f"Pas de nouvelle bougie D1 (dernière : {state.last_d1_date})")
 
@@ -732,6 +744,17 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
                 if trail_positions:
                     await manage_open_positions(session, trail_positions, dry_run=dry_run)
 
+                # FIX-8: sleep + rapport DANS le try/except (crash-safe)
+                await asyncio.sleep(CHECK_INTERVAL_S)
+
+                # MOD-5 / FIX-1: rapport journalier à 22h UTC, 1 seul envoi/jour
+                now_utc = datetime.now(timezone.utc)
+                # FIX-4: fenêtre élargie (< 10 au lieu de < 5)
+                if now_utc.hour == 22 and now_utc.minute < 10 and not state.report_sent_today:
+                    await send_daily_report(session, state)
+                    state.report_sent_today = True
+                    await asyncio.sleep(300)
+
             except KeyboardInterrupt:
                 logger.info("Arrêt demandé (Ctrl+C)")
                 await telegram_send(session, "🛑 D1 Signal Engine arrêté manuellement")
@@ -739,16 +762,7 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
             except Exception as exc:
                 logger.exception(f"Erreur boucle principale: {exc}")
                 await telegram_send(session, f"⚠️ Erreur engine: {exc}")
-
-            await asyncio.sleep(CHECK_INTERVAL_S)
-
-            # MOD-5 / FIX-1: rapport journalier à 22h UTC, envoyé une seule fois par jour
-            now_utc = datetime.now(timezone.utc)
-            # FIX-4: fenêtre élargie (< 10 au lieu de < 5) pour ne pas rater le rapport
-            if now_utc.hour == 22 and now_utc.minute < 10 and not state.report_sent_today:
-                await send_daily_report(session, state)
-                state.report_sent_today = True   # FIX-1: marquer comme envoyé
-                await asyncio.sleep(300)          # évite de checker à nouveau dans la fenêtre
+                await asyncio.sleep(CHECK_INTERVAL_S)
 
 
 # ---------------------------------------------------------------------------
