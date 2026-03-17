@@ -40,6 +40,9 @@ _DEFAULT_ENABLED_STRATEGIES: Dict[str, bool] = {
     "VolumeProfile_FTMO":        True,   # ✅ Validated: IS Sharpe~4.8, WF pass~96%
     "MovingAverage":             False,
     "RSI":                       False,
+    "RSI2_MEAN_REVERSION_EDGE":  False,  # D1 Edge — RSI(2) mean reversion
+    "EMA_TREND_PULLBACK_EDGE":   False,  # D1 Edge — EMA crossover + pullback
+    "BOLLINGER_REVERSION_EDGE":  False,  # D1 Edge — Bollinger bands reversion
 }
 
 _user_enabled_strategies: Dict[str, bool] = dict(_DEFAULT_ENABLED_STRATEGIES)

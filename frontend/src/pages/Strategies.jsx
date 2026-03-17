@@ -46,6 +46,9 @@ const Strategies = () => {
     VolumeProfile_FTMO:        { color: "violet",  icon: "📊", category: "FTMO Pro" },
     MovingAverage:             { color: "sky",     icon: "📉", category: "Trend" },
     RSI:                       { color: "orange",  icon: "⚡", category: "Momentum" },
+    RSI2_MEAN_REVERSION_EDGE:  { color: "lime",    icon: "🔁", category: "D1 Edge" },
+    EMA_TREND_PULLBACK_EDGE:   { color: "amber",   icon: "📐", category: "D1 Edge" },
+    BOLLINGER_REVERSION_EDGE:  { color: "cyan",    icon: "📏", category: "D1 Edge" },
   };
 
   return (

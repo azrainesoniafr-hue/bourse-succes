@@ -75,6 +75,9 @@ const LiveTrading = () => {
     VolumeProfile_FTMO:         false,
     MovingAverage:              false,
     RSI:                        false,
+    RSI2_MEAN_REVERSION_EDGE:   false,
+    EMA_TREND_PULLBACK_EDGE:    false,
+    BOLLINGER_REVERSION_EDGE:   false,
   });
   const [enabledPairs, setEnabledPairs] = useState(["EURUSD"]);
   const availablePairs = ["EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US30.cash", "US100.cash", "US500.cash", "BTCUSD", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURJPY", "AUDJPY"];
@@ -138,6 +141,9 @@ const LiveTrading = () => {
           VolumeProfile_FTMO:         false,
           MovingAverage:              false,
           RSI:                        false,
+          RSI2_MEAN_REVERSION_EDGE:   false,
+          EMA_TREND_PULLBACK_EDGE:    false,
+          BOLLINGER_REVERSION_EDGE:   false,
           ...saved,
         };
         // If TRADING_SASHA wasn't saved yet, persist it now
