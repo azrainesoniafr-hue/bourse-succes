@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -134,7 +135,8 @@ class DailyState:
     last_d1_ts: int = 0        # MOD-1: timestamp de la dernière bougie scannée
     last_d1_date: str = ""     # MOD-1: date de la dernière bougie scannée
     report_sent_today: bool = False  # FIX-1: garde-fou contre double envoi rapport 22h
-    scan_blocked_notified: bool = False  # FIX-11: anti-spam telegram DD/max positions
+    dd_blocked_notified: bool = False       # FIX-11: anti-spam telegram DD block
+    maxpos_blocked_notified: bool = False   # FIX-11: anti-spam telegram max-positions block
 
     def reset_if_new_day(self) -> None:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -144,12 +146,13 @@ class DailyState:
             self.realized_pnl = 0.0
             self.trades_sent = 0
             self.symbols_traded.clear()
-            self.report_sent_today = False  # FIX-1: réinitialiser chaque nouvelle journée
-            self.scan_blocked_notified = False  # FIX-11: réinitialiser
+            self.report_sent_today = False      # FIX-1: réinitialiser chaque nouvelle journée
+            self.dd_blocked_notified = False    # FIX-11: réinitialiser
+            self.maxpos_blocked_notified = False  # FIX-11: réinitialiser
 
     @property
     def dd_pct(self) -> float:
-        return abs(min(self.realized_pnl, 0.0)) / ACCOUNT_BALANCE
+        return abs(min(self.realized_pnl, 0.0)) / ACCOUNT_BALANCE if ACCOUNT_BALANCE > 0 else 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -168,15 +171,20 @@ async def _get(session: aiohttp.ClientSession, path: str, **params: Any) -> dict
     return None
 
 
-async def _post(session: aiohttp.ClientSession, path: str, payload: dict) -> dict | None:
+async def _post(session: aiohttp.ClientSession, path: str, payload: dict,
+                timeout: int = 20) -> dict | None:
+    url = f"{BRIDGE_URL}{path}"
     try:
-        async with session.post(
-            f"{BRIDGE_URL}{path}", json=payload, timeout=aiohttp.ClientTimeout(total=20)
-        ) as r:
-            data = await r.json()
-            if r.status in (200, 201):
-                return data
-            logger.error(f"POST {path} → {r.status}: {data}")
+        async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=timeout)) as r:
+            text = await r.text()
+            if r.status not in (200, 201):
+                logger.error("POST %s → %s: %s", path, r.status, text[:200])
+                return None
+            try:
+                return json.loads(text)
+            except Exception:
+                logger.error("POST %s → non-JSON response: %s", path, text[:200])
+                return None
     except Exception as exc:
         logger.error(f"POST {path} failed: {exc}")
     return None
@@ -248,6 +256,9 @@ async def fetch_account_balance(session: aiohttp.ClientSession) -> float:
     data = await _get(session, "/mt5/account")
     if data and isinstance(data, dict) and data.get("success"):
         bal = float(data.get("balance", 100000))
+        if bal <= 0:
+            logger.warning("⚠️ MT5 returned balance=0, using fallback %s", os.getenv("FTMO_BALANCE", "100000"))
+            bal = float(os.getenv("FTMO_BALANCE", "100000"))
         logger.info(f"Balance récupérée depuis MT5 : ${bal:,.2f}")
         return bal
     logger.warning("Impossible de récupérer la balance MT5 — utilisation FTMO_BALANCE env")
@@ -284,11 +295,11 @@ def calc_rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
     return np.where(np.isnan(avg_g), np.nan, 100 - 100 / (1 + rs))
 
 
-def calc_atr(bars: np.ndarray, period: int = 14) -> float:
+def calc_atr(bars: np.ndarray, period: int = 14) -> float | None:
     hi, lo, cl = bars["high"], bars["low"], bars["close"]
     tr = np.maximum(hi[1:] - lo[1:], np.maximum(abs(hi[1:] - cl[:-1]), abs(lo[1:] - cl[:-1])))
     if len(tr) < period:
-        return float(np.mean(tr)) if len(tr) > 0 else 0.001
+        return float(np.mean(tr)) if len(tr) > 0 else None
     return float(np.mean(tr[-period:]))
 
 
@@ -320,8 +331,10 @@ def calc_lot_size(entry: float, sl: float, sym_info: dict, risk_amount: float) -
     pips_dist = sl_pips / tick_size
     if pips_dist <= 0:
         return vol_min
+    vol_step = float(sym_info.get("volume_step", vol_min)) or vol_min
     lot = risk_amount / (pips_dist * tick_value)
-    return round(max(vol_min, min(10.0, round(lot / vol_min) * vol_min)), 2)
+    lot = round(lot / vol_step) * vol_step
+    return round(max(vol_min, min(10.0, lot)), 2)
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +344,8 @@ def signal_rsi2(bars: np.ndarray, cfg: dict) -> Signal | None:
     close = bars["close"]
     rsi = calc_rsi(close, period=cfg["rsi_period"])
     atr = calc_atr(bars)
+    if atr is None or atr <= 0:
+        return None
     last_rsi = rsi[-1]
     if np.isnan(last_rsi):
         return None
@@ -348,6 +363,8 @@ def signal_ema_pullback(bars: np.ndarray, cfg: dict) -> Signal | None:
     close = bars["close"]
     ema_f, ema_s = _ema(close, cfg["ema_fast"]), _ema(close, cfg["ema_slow"])
     rsi, atr = calc_rsi(close, period=14), calc_atr(bars)
+    if atr is None or atr <= 0:
+        return None
     ef, es, r = ema_f[-1], ema_s[-1], rsi[-1]
     if np.isnan(ef) or np.isnan(es) or np.isnan(r):
         return None
@@ -368,6 +385,8 @@ def signal_bollinger(bars: np.ndarray, cfg: dict) -> Signal | None:
     close = bars["close"]
     upper, middle, lower = calc_bollinger(close, cfg["bb_period"], cfg["bb_std"])
     atr = calc_atr(bars)
+    if atr is None or atr <= 0:
+        return None
     if np.isnan(upper):
         return None
     entry, sl_dist = close[-1], atr * cfg["sl_atr_multiplier"]
@@ -536,7 +555,7 @@ async def manage_open_positions(
         if bars is None:
             continue
         atr = calc_atr(bars, period=14)
-        if atr <= 0:
+        if atr is None or atr <= 0:
             continue
         new_sl: float | None = None
         if pos_type == "BUY":
@@ -598,9 +617,9 @@ async def scan_once(
 
     if not await check_ftmo_daily_dd(session, state):
         # FIX-11: 1 seul telegram par jour pour éviter le spam si scan retry
-        if not state.scan_blocked_notified:
+        if not state.dd_blocked_notified:
             await telegram_send(session, "⛔ FTMO: DD journalier atteint ou API injoignable — trading suspendu")
-            state.scan_blocked_notified = True
+            state.dd_blocked_notified = True
         return 0
 
     open_positions = await fetch_open_positions(session)
@@ -609,10 +628,10 @@ async def scan_once(
     # MOD-4: limite globale de positions
     if len(open_positions) >= MAX_TOTAL_POSITIONS and not dry_run:
         logger.info(f"Max positions atteint ({len(open_positions)}/{MAX_TOTAL_POSITIONS}) — scan annulé")
-        if not state.scan_blocked_notified:
+        if not state.maxpos_blocked_notified:
             await telegram_send(session,
                 f"ℹ️ Max {MAX_TOTAL_POSITIONS} positions ouvertes — aucun nouveau trade ce cycle")
-            state.scan_blocked_notified = True
+            state.maxpos_blocked_notified = True
         return 0
 
     signals_sent: list[str] = []
@@ -753,7 +772,6 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
                 if now_utc.hour == 22 and now_utc.minute < 10 and not state.report_sent_today:
                     await send_daily_report(session, state)
                     state.report_sent_today = True
-                    await asyncio.sleep(300)
 
             except KeyboardInterrupt:
                 logger.info("Arrêt demandé (Ctrl+C)")

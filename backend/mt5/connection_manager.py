@@ -1,6 +1,7 @@
 """
 Unified MT5 connection management supporting both Bridge and Direct modes.
 """
+import asyncio
 from typing import Optional, Dict, Any, Protocol
 from abc import ABC, abstractmethod
 from config.logging_config import get_logger
@@ -62,8 +63,11 @@ class MT5ConnectionManager:
         }
         
         # Validate credentials
-        if not all(self._credentials.values()):
-            logger.warning("[WARN]  MT5 credentials not provided, will use mock mode")
+        if not all(v is not None and v != "" for v in self._credentials.values()):
+            logger.warning("[WARN]  MT5 credentials not provided — trying bridge health-check")
+            if await self._initialize_bridge_readonly():
+                return True
+            logger.warning("[WARN]  Bridge unreachable, falling back to mock mode")
             return await self._initialize_mock()
         
         # Try direct MT5 first (if not forced to bridge)
@@ -153,6 +157,37 @@ class MT5ConnectionManager:
             logger.error(f"Bridge connection error: {e}")
             return False
     
+    async def _initialize_bridge_readonly(self) -> bool:
+        """
+        Connect to bridge without credentials using a health-check ping.
+        Used when no MT5 login/password are configured but the bridge service
+        is already running and connected to MT5 on the host.
+        """
+        try:
+            from .bridge_client import MT5BridgeClient
+
+            bridge_client = MT5BridgeClient(
+                base_url=self._settings.bridge_url,
+                timeout=self._settings.bridge_timeout
+            )
+
+            if await bridge_client.ping():
+                bridge_client._connected = True
+                self._mt5_module = bridge_client
+                self._is_bridge_mode = True
+                self._is_connected = True
+                logger.info(
+                    f"[OK] MT5 Bridge connected (no-auth health-check): {self._settings.bridge_url}"
+                )
+                return True
+
+            logger.warning(f"[WARN]  Bridge ping failed: {self._settings.bridge_url}")
+            return False
+
+        except Exception as e:
+            logger.error(f"Bridge health-check error: {e}")
+            return False
+
     async def _initialize_mock(self) -> bool:
         """Initialize mock MT5 for testing/backtesting."""
         try:
@@ -229,7 +264,7 @@ class MT5ConnectionManager:
             import MetaTrader5
             if self._mt5_module is MetaTrader5 or type(self._mt5_module).__name__ == 'module':
                 return "DIRECT"
-        except:
+        except Exception:
             pass
         
         return "DIRECT"  # Default to DIRECT if connected but not bridge/mock
@@ -291,6 +326,7 @@ class MT5ConnectionManager:
 
 # Global connection manager instance
 _connection_manager: Optional[MT5ConnectionManager] = None
+_connection_lock = asyncio.Lock()
 
 
 async def get_mt5_connection() -> MT5ConnectionManager:
@@ -299,19 +335,20 @@ async def get_mt5_connection() -> MT5ConnectionManager:
     Returns the instance initialized at startup.
     """
     global _connection_manager
-    
-    logger.debug(f"get_mt5_connection called - _connection_manager is None: {_connection_manager is None}")
 
-    if _connection_manager is None:
-        # This should only happen if called before app startup
-        logger.warning("get_mt5_connection called before initialization — creating fallback instance")
-        _connection_manager = MT5ConnectionManager()
-        # Don't auto-initialize - this is an error state
-    else:
-        module_name = getattr(_connection_manager._mt5_module, '__name__', 'unknown')
-        logger.debug(f"Returning existing connection — connected: {_connection_manager._is_connected}, module: {module_name}")
-    
-    return _connection_manager
+    async with _connection_lock:
+        logger.debug(f"get_mt5_connection called - _connection_manager is None: {_connection_manager is None}")
+
+        if _connection_manager is None:
+            # This should only happen if called before app startup
+            logger.warning("get_mt5_connection called before initialization — creating fallback instance")
+            _connection_manager = MT5ConnectionManager()
+            # Don't auto-initialize - this is an error state
+        else:
+            module_name = getattr(_connection_manager._mt5_module, '__name__', 'unknown')
+            logger.debug(f"Returning existing connection — connected: {_connection_manager._is_connected}, module: {module_name}")
+
+        return _connection_manager
 
 
 async def initialize_mt5_connection(**kwargs) -> MT5ConnectionManager:
@@ -320,6 +357,11 @@ async def initialize_mt5_connection(**kwargs) -> MT5ConnectionManager:
     Used during app startup.
     """
     global _connection_manager
+    if _connection_manager is not None:
+        try:
+            await _connection_manager.disconnect()
+        except Exception:
+            pass
     _connection_manager = MT5ConnectionManager()
     await _connection_manager.initialize(**kwargs)
     return _connection_manager

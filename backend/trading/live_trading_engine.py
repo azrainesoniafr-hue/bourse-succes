@@ -83,8 +83,8 @@ except Exception as _ec_err:
 logger = get_logger("live_trading_engine")
 
 # ── Telegram notification config ──────────────────────────────────────────
-_TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw")
-_TG_CHAT  = os.environ.get("TELEGRAM_CHAT_ID",   "-1002724439915")
+_TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+_TG_CHAT  = os.environ.get("TELEGRAM_CHAT_ID",   "")
 _TG_URL   = f"https://api.telegram.org/bot{_TG_TOKEN}/sendMessage"
 _TG_PHOTO_URL = f"https://api.telegram.org/bot{_TG_TOKEN}/sendPhoto"
 
@@ -186,16 +186,34 @@ class LiveTradingEngine:
             logger.warning("Live trading is already running")
             return False
         
-        # Check MT5 connection
+        # Check MT5 connection — try to reconnect once in case bridge
+        # started after the backend (e.g. app boot order on Docker Compose)
         if not self.mt5_conn.is_connected:
-            logger.error("Cannot start live trading: MT5 not connected")
-            return False
+            logger.info("MT5 not connected at start — attempting reconnect…")
+            await self.mt5_conn.initialize()
+            if not self.mt5_conn.is_connected:
+                logger.error("Cannot start live trading: MT5 not connected")
+                return False
         
         try:
+            # Guard: if registry is empty, try to re-import (handles rare
+            # import-order races where strategies/__init__.py ran before
+            # the decorator registrations completed)
+            if not StrategyFactory._strategy_registry:
+                logger.warning("Strategy registry is empty — forcing reimport of implementations")
+                try:
+                    import importlib, strategies.implementations as _si
+                    importlib.reload(_si)
+                except Exception as _rei:
+                    logger.error(f"Strategy reimport failed: {_rei}")
+
+            registered = list(StrategyFactory._strategy_registry.keys())
+            logger.info(f"Registry has {len(registered)} strategies: {registered}")
+
             # Initialize strategies for each symbol
             for symbol in symbols:
                 symbol_strategies = []
-                
+
                 for strategy_name in strategies:
                     strategy = StrategyFactory.create(
                         strategy_name=strategy_name,
@@ -203,19 +221,29 @@ class LiveTradingEngine:
                         timeframe=15,  # M15 default (most strategies use M15)
                         parameters={"risk_per_trade": risk_per_trade}
                     )
-                    
+
                     if strategy:
                         symbol_strategies.append(strategy)
                         logger.info(f"✅ Activated {strategy_name} for {symbol}")
                     else:
                         logger.warning(f"⚠️ Failed to create {strategy_name} for {symbol}")
-                
+
                 if symbol_strategies:
                     self._active_strategies[symbol] = symbol_strategies
-            
+
             if not self._active_strategies:
-                logger.error("No strategies activated")
-                return False
+                unknown = [s for s in strategies if s not in StrategyFactory._strategy_registry
+                           and s not in StrategyFactory._ALIASES]
+                if unknown:
+                    raise RuntimeError(
+                        f"Unknown strategy names: {unknown}. "
+                        f"Registered: {list(StrategyFactory._strategy_registry.keys())}"
+                    )
+                raise RuntimeError(
+                    f"All strategy instances failed to create for symbols={symbols}. "
+                    f"Requested: {strategies}. "
+                    f"Registered: {list(StrategyFactory._strategy_registry.keys())}"
+                )
             
             # Update risk manager
             self.risk_manager.set_risk_per_trade(risk_per_trade)
@@ -607,9 +635,9 @@ class LiveTradingEngine:
             emoji = "\U0001f7e2" if sig == "BUY" else "\U0001f534"
             direction = "ACHAT (BUY)" if sig == "BUY" else "VENTE (SELL)"
 
-            entry = signal.entry_price or 0
-            sl = signal.stop_loss or 0
-            tp = signal.take_profit or 0
+            entry = signal.entry_price if signal.entry_price is not None else 0
+            sl = signal.stop_loss if signal.stop_loss is not None else 0
+            tp = signal.take_profit if signal.take_profit is not None else 0
 
             # Risk/Reward
             if sig == "BUY":
@@ -762,7 +790,7 @@ class LiveTradingEngine:
             
             # Log position summary
             if positions:
-                total_pnl = sum(p['profit'] for p in positions)
+                total_pnl = sum(p.get('profit', 0.0) for p in positions)
                 logger.debug(
                     f"📈 Open positions: {len(positions)}, "
                     f"Total P&L: {total_pnl:.2f}"
@@ -1079,8 +1107,8 @@ class LiveTradingEngine:
                 
                 # RSI (14)
                 delta = df['close'].diff()
-                gain = delta.where(delta > 0, 0).rolling(14).mean()
-                loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
+                gain = delta.where(delta > 0, 0.0).ewm(com=13, adjust=False).mean()
+                loss = (-delta.where(delta < 0, 0.0)).ewm(com=13, adjust=False).mean()
                 rs = gain / loss.replace(0, 1e-10)
                 df['rsi'] = 100 - (100 / (1 + rs))
                 
@@ -1416,7 +1444,7 @@ class LiveTradingEngine:
                 "take_profit_price": signal.take_profit,
                 "rr_ratio": rr_value,
                 "signal_executed": executed,
-                "reason": reason if not executed else f"Trade executed successfully - {signal.signal.value} at {signal.entry_price:.5f}",
+                "reason": reason if not executed else f"Trade executed successfully - {signal.signal.value} at {signal.entry_price:.5f}" if signal.entry_price is not None else f"Trade executed successfully - {signal.signal.value}",
                 "reasons": signal_reasons,
                 "strategy_metadata": signal_metadata,
                 "indicators_snapshot": indicators_snapshot,
@@ -1447,12 +1475,12 @@ class LiveTradingEngine:
                 
                 if account_info:
                     account_balance = getattr(account_info, 'balance', 0.0)
-            except:
+            except Exception:
                 pass
         
         # Get positions
         positions = await self.position_manager.get_open_positions()
-        total_pnl = sum(p['profit'] for p in positions)
+        total_pnl = sum(p.get('profit', 0.0) for p in positions)
         
         # Get active strategy/symbol list
         active_strategies = []
@@ -1491,6 +1519,7 @@ class LiveTradingEngine:
 
 # Global engine instance
 _live_trading_engine: Optional[LiveTradingEngine] = None
+_engine_lock = asyncio.Lock()
 
 
 async def get_live_trading_engine() -> LiveTradingEngine:
@@ -1499,34 +1528,35 @@ async def get_live_trading_engine() -> LiveTradingEngine:
     FastAPI dependency.
     """
     global _live_trading_engine
-    
-    if _live_trading_engine is None:
-        # Get dependencies
-        mt5_conn = await get_mt5_connection()
-        
-        # Get repositories (optional)
-        from database.connection import get_database
-        db = await get_database()
-        
-        signal_repo = None
-        trade_repo = None
-        validation_repo = None
 
-        if db is not None:
-            from database.repositories import SignalRepository, TradeRepository
-            signal_repo = SignalRepository(db)
-            trade_repo = TradeRepository(db)
-            try:
-                from database.repositories.validation_repository import ValidationRepository
-                validation_repo = ValidationRepository(db)
-            except Exception as _vr_err:
-                logger.warning(f"ValidationRepository unavailable: {_vr_err}")
+    async with _engine_lock:
+        if _live_trading_engine is None:
+            # Get dependencies
+            mt5_conn = await get_mt5_connection()
 
-        _live_trading_engine = LiveTradingEngine(
-            mt5_connection=mt5_conn,
-            signal_repo=signal_repo,
-            trade_repo=trade_repo,
-            validation_repo=validation_repo,
-        )
-    
+            # Get repositories (optional)
+            from database.connection import get_database
+            db = await get_database()
+
+            signal_repo = None
+            trade_repo = None
+            validation_repo = None
+
+            if db is not None:
+                from database.repositories import SignalRepository, TradeRepository
+                signal_repo = SignalRepository(db)
+                trade_repo = TradeRepository(db)
+                try:
+                    from database.repositories.validation_repository import ValidationRepository
+                    validation_repo = ValidationRepository(db)
+                except Exception as _vr_err:
+                    logger.warning(f"ValidationRepository unavailable: {_vr_err}")
+
+            _live_trading_engine = LiveTradingEngine(
+                mt5_connection=mt5_conn,
+                signal_repo=signal_repo,
+                trade_repo=trade_repo,
+                validation_repo=validation_repo,
+            )
+
     return _live_trading_engine

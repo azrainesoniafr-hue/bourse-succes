@@ -8,8 +8,9 @@ import os
 import sys
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
+import asyncio
 import uvicorn
 import logging
 import subprocess
@@ -39,8 +40,8 @@ app = FastAPI(title="MT5 Bridge Service", version="1.0.0")
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=["http://localhost:3000", "http://localhost:8000", "http://127.0.0.1:3000", "http://127.0.0.1:8000"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -56,6 +57,7 @@ except ImportError:
 
 # Global MT5 connection state
 _mt5_connected = False
+_mt5_lock = asyncio.Lock()
 _mt5_credentials = {
     "account": os.getenv("MT5_LOGIN"),
     "password": os.getenv("MT5_PASSWORD"),
@@ -204,14 +206,14 @@ class MT5LoginRequest(BaseModel):
 
 class MT5OrderRequest(BaseModel):
     symbol: str
-    order_type: str  # 'BUY' or 'SELL'
-    volume: float
+    order_type: str
+    volume: float = Field(..., gt=0, le=100.0)
     price: Optional[float] = None
-    sl: Optional[float] = None
-    tp: Optional[float] = None
-    deviation: int = 10
-    magic: int = 1234
-    comment: str = "MT5 Bridge"
+    sl: Optional[float] = Field(None, ge=0)
+    tp: Optional[float] = Field(None, ge=0)
+    deviation: int = Field(10, ge=0, le=1000)
+    magic: int = Field(123456, ge=0)
+    comment: str = "Python MT5"
 
 class SymbolRequest(BaseModel):
     symbol: str
@@ -246,7 +248,7 @@ async def health():
         try:
             terminal_info = mt5.terminal_info()
             status["mt5_terminal"] = terminal_info.connected if terminal_info else False
-        except:
+        except Exception:
             status["mt5_terminal"] = False
     return status
 
@@ -255,104 +257,81 @@ async def health():
 async def connect_mt5(request: MT5LoginRequest):
     """Connect to MT5 with credentials"""
     global _mt5_connected, _mt5_credentials
-    
+
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
-    
+
     logger.info("=" * 80)
     logger.info("🔌 MT5 BRIDGE: Connection request received")
     logger.info(f"   Account: {request.account}")
     logger.info(f"   Server: {request.server}")
     logger.info("=" * 80)
-    
-    try:
-        # Check if already connected to the same account
-        account_info = None
+
+    async with _mt5_lock:
         try:
-            account_info = mt5.account_info()
-        except:
-            pass
-            
-        if account_info and account_info.login == request.account and account_info.server == request.server:
-            logger.info(f"[OK] Already connected to account {request.account}@{request.server}")
-            logger.info(f"   Balance: {account_info.balance}")
-            _mt5_credentials["account"] = str(request.account)
-            _mt5_credentials["password"] = request.password
-            _mt5_credentials["server"] = request.server
-            _mt5_connected = True
-            return {
-                "success": True,
-                "message": "Already connected",
-                "account": account_info.login,
-                "server": account_info.server,
-                "balance": account_info.balance
-            }
-        
-        # If not connected or different account, DO NOT try to reinitialize
-        # MT5 doesn't allow multiple connections or reconnections on Windows
-        if account_info and account_info.login != request.account:
-            logger.error(f"[ERROR] MT5 already connected to different account: {account_info.login}")
-            raise HTTPException(
-                status_code=400,
-                detail=f"MT5 already connected to account {account_info.login}. Cannot switch accounts."
-            )
-        
-        # If not connected at all, we can't help from Docker - need manual MT5 connection
-        if not account_info:
-            logger.error("[ERROR] MT5 not connected. Please ensure MT5 is running and logged in.")
-            raise HTTPException(
-                status_code=503,
-                detail="MT5 not connected. Please start MT5 terminal and login manually."
-            )
-        
-        # Get account info
-        account_info = mt5.account_info()
-        if not account_info:
-            mt5.shutdown()
-            raise HTTPException(status_code=500, detail="Failed to get account info")
-        
-        # Store credentials
-        _mt5_credentials["account"] = str(request.account)
-        _mt5_credentials["password"] = request.password
-        _mt5_credentials["server"] = request.server
-        _mt5_connected = True
-        
-        logger.info("[OK] MT5 connected successfully")
-        logger.info(f"   Account: {account_info.login}")
-        logger.info(f"   Balance: {account_info.balance}")
-        
-        return {
-            "success": True,
-            "account": account_info.login,
-            "server": account_info.server,
-            "balance": float(account_info.balance),
-            "equity": float(account_info.equity),
-            "margin_free": float(account_info.margin_free),
-            "currency": account_info.currency
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Error connecting to MT5: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+            # Check if already connected to the same account
+            account_info = None
+            try:
+                account_info = mt5.account_info()
+            except Exception:
+                pass
+
+            if account_info and account_info.login == request.account and account_info.server == request.server:
+                logger.info(f"[OK] Already connected to account {request.account}@{request.server}")
+                logger.info(f"   Balance: {account_info.balance}")
+                _mt5_credentials["account"] = str(request.account)
+                _mt5_credentials["password"] = request.password
+                _mt5_credentials["server"] = request.server
+                _mt5_connected = True
+                return {
+                    "success": True,
+                    "message": "Already connected",
+                    "account": account_info.login,
+                    "server": account_info.server,
+                    "balance": account_info.balance
+                }
+
+            # If not connected or different account, DO NOT try to reinitialize
+            # MT5 doesn't allow multiple connections or reconnections on Windows
+            if account_info and account_info.login != request.account:
+                logger.error(f"[ERROR] MT5 already connected to different account: {account_info.login}")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"MT5 already connected to account {account_info.login}. Cannot switch accounts."
+                )
+
+            # If not connected at all, we can't help from Docker - need manual MT5 connection
+            if not account_info:
+                logger.error("[ERROR] MT5 not connected. Please ensure MT5 is running and logged in.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="MT5 not connected. Please start MT5 terminal and login manually."
+                )
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"❌ Error connecting to MT5: {e}")
+            raise HTTPException(status_code=500, detail=str(e))
 
 # Disconnect from MT5
 @app.post("/mt5/disconnect")
 async def disconnect_mt5():
     """Disconnect from MT5"""
     global _mt5_connected
-    
+
     if not MT5_AVAILABLE:
         return {"success": True, "message": "MT5 module not available"}
-    
-    try:
-        mt5.shutdown()
-        _mt5_connected = False
-        logger.info("[OK] MT5 disconnected")
-        return {"success": True, "message": "Disconnected from MT5"}
-    except Exception as e:
-        logger.error(f"[ERROR] Error disconnecting: {e}")
-        return {"success": False, "error": str(e)}
+
+    async with _mt5_lock:
+        try:
+            mt5.shutdown()
+            _mt5_connected = False
+            logger.info("[OK] MT5 disconnected")
+            return {"success": True, "message": "Disconnected from MT5"}
+        except Exception as e:
+            logger.error(f"[ERROR] Error disconnecting: {e}")
+            return {"success": False, "error": str(e)}
 
 # Get account info
 @app.get("/mt5/account")
@@ -366,21 +345,22 @@ async def get_account_info():
     # Auto-reconnect if not connected but credentials are available
     if not _mt5_connected and _mt5_credentials.get("account") and _mt5_credentials.get("password"):
         logger.info("[INFO] Auto-reconnecting to MT5...")
-        try:
-            if mt5.initialize(login=int(_mt5_credentials["account"]), 
-                            password=_mt5_credentials["password"], 
-                            server=_mt5_credentials["server"]):
-                account_info_check = mt5.account_info()
-                if account_info_check:
-                    _mt5_connected = True
-                    logger.info("[OK] Auto-reconnected to MT5 successfully")
+        async with _mt5_lock:
+            try:
+                if mt5.initialize(login=int(_mt5_credentials["account"]),
+                                password=_mt5_credentials["password"],
+                                server=_mt5_credentials["server"]):
+                    account_info_check = mt5.account_info()
+                    if account_info_check:
+                        _mt5_connected = True
+                        logger.info("[OK] Auto-reconnected to MT5 successfully")
+                    else:
+                        logger.error("[ERROR] Auto-reconnect failed: account_info is None")
                 else:
-                    logger.error("[ERROR] Auto-reconnect failed: account_info is None")
-            else:
-                error = mt5.last_error()
-                logger.error(f"[ERROR] Auto-reconnect failed: {error}")
-        except Exception as e:
-            logger.error(f"[ERROR] Auto-reconnect exception: {e}")
+                    error = mt5.last_error()
+                    logger.error(f"[ERROR] Auto-reconnect failed: {error}")
+            except Exception as e:
+                logger.error(f"[ERROR] Auto-reconnect exception: {e}")
     
     if not _mt5_connected:
         raise HTTPException(status_code=400, detail="MT5 not connected")
@@ -474,8 +454,8 @@ async def copy_rates_from_pos(request: Dict[str, Any]):
         symbol = request.get("symbol")
         timeframe = request.get("timeframe")
         start_pos = request.get("start_pos", 0)
-        count = request.get("count", 100)
-        
+        count = min(max(1, int(request.get("count", 100))), 5000)
+
         if not symbol or timeframe is None:
             raise HTTPException(status_code=400, detail="symbol and timeframe are required")
         
@@ -558,8 +538,8 @@ async def get_rates(request: Dict[str, Any]):
     try:
         symbol = request.get("symbol")
         timeframe_str = request.get("timeframe", "H4")
-        count = request.get("count", 100)
-        
+        count = min(max(1, int(request.get("count", 100))), 5000)
+
         # Map timeframe string to MT5 constant
         tf_map = {
             "M1": mt5.TIMEFRAME_M1,
@@ -822,12 +802,12 @@ async def place_trade(request: Dict[str, Any]):
         if result is None:
             error = mt5.last_error()
             logger.error(f"Trade failed: {error}")
-            return {"success": False, "error": str(error)}
-        
+            raise HTTPException(status_code=400, detail=f"Trade rejected: {str(error)}")
+
         if result.retcode != mt5.TRADE_RETCODE_DONE:
             logger.error(f"Trade failed: {result.comment}")
-            return {"success": False, "error": result.comment, "retcode": result.retcode}
-        
+            raise HTTPException(status_code=400, detail=f"Trade rejected: {result.comment} (retcode={result.retcode})")
+
         logger.info(f"[OK] Trade executed: ticket={result.order}")
         return {
             "success": True,
@@ -839,7 +819,7 @@ async def place_trade(request: Dict[str, Any]):
         raise
     except Exception as e:
         logger.error(f"Trade error: {e}")
-        return {"success": False, "error": str(e)}
+        raise HTTPException(status_code=400, detail=f"Trade rejected: {str(e)}")
 
 # Get positions
 @app.get("/mt5/positions")
@@ -1340,5 +1320,5 @@ if __name__ == "__main__":
     print("=" * 80)
     
     # Run the service
-    uvicorn.run(app, host="0.0.0.0", port=5000, log_level="info")
+    uvicorn.run(app, host="127.0.0.1", port=5000, log_level="info")
 

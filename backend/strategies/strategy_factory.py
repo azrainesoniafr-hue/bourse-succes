@@ -20,21 +20,32 @@ class StrategyFactory:
     # strategy registers under its own internal name.
     _ALIASES: Dict[str, str] = {
         # Simple renames
-        "RSI_STRATEGY":          "RSI",
-        "MOVING_AVERAGE":        "MovingAverage",
-        "VOLUME_PROFILE":        "VolumeProfile_FTMO",
+        "RSI_STRATEGY":               "RSI",
+        "MOVING_AVERAGE":             "MovingAverage",
+        "VOLUME_PROFILE":             "VolumeProfile_FTMO",
         # Longer registered names
-        "SILVER_BULLET":         "ICT_SILVER_BULLET",
-        "TJR_STRATEGY":          "TJR",
-        "ASIAN_RANGE":           "ASIAN_RANGE_BREAKOUT",
-        "EMA_PULLBACK":          "EMA_PULLBACK_TREND",
-        "LIQUIDITY_SWEEP":       "LIQUIDITY_SWEEP_REVERSAL",
-        "VWAP_REVERSAL":         "VWAP_INSTITUTIONAL_REVERSAL",
-        "KILLZONE_OB":           "KILLZONE_ORDER_BLOCK",
-        "SMC_ICT_BOOST":         "SMC_ICT_BOOST",   # already matches
-        "BB_SQUEEZE":            "BB_SQUEEZE_SCALPING",
-        "STAT_ARB":              "STATISTICAL_ARBITRAGE",
-        "TRIPLE_RSI":            "TRIPLE_RSI_MEAN_REVERSION",
+        "SILVER_BULLET":              "ICT_SILVER_BULLET",
+        "TJR_STRATEGY":               "TJR",
+        "ASIAN_RANGE":                "ASIAN_RANGE_BREAKOUT",
+        "EMA_PULLBACK":               "EMA_PULLBACK_TREND",
+        # D1-edge names used by the frontend UI (suffix _EDGE)
+        "EMA_TREND_PULLBACK_EDGE":    "EMA_PULLBACK_TREND",
+        "RSI2_MEAN_REVERSION_EDGE":   "TREND_RSI_PULLBACK",
+        "BOLLINGER_REVERSION_EDGE":   "SMC_ICT_BEST",   # closest proxy
+        "LIQUIDITY_SWEEP":            "LIQUIDITY_SWEEP_REVERSAL",
+        "VWAP_REVERSAL":              "VWAP_INSTITUTIONAL_REVERSAL",
+        "KILLZONE_OB":                "KILLZONE_ORDER_BLOCK",
+        "SMC_ICT_BOOST":              "SMC_ICT_BOOST",   # already matches
+        "BB_SQUEEZE":                 "BB_SQUEEZE_SCALPING",
+        "STAT_ARB":                   "STATISTICAL_ARBITRAGE",
+        "TRIPLE_RSI":                 "TRIPLE_RSI_MEAN_REVERSION",
+        # Extra names persisted from old sessions
+        "ORB":                        "ORB_LONDON_OPEN",
+        "Swing":                      "TRADING_SASHA",
+        "MACD":                       "TREND_RSI_PULLBACK",
+        "SupportResistance":          "SMC_ICT",
+        "PriceAction":                "TRADING_SASHA",
+        "SupplyDemand":               "SMC_ICT_LIQUIDITY",
     }
     
     @classmethod
@@ -74,7 +85,11 @@ class StrategyFactory:
             Strategy instance or None if not found
         """
         # Resolve alias first (e.g. "RSI_STRATEGY" → "RSI")
-        resolved_name = cls._ALIASES.get(strategy_name, strategy_name)
+        original_name = strategy_name
+        strategy_name = cls._ALIASES.get(strategy_name, strategy_name)
+        if original_name != strategy_name:
+            logger.warning("Strategy %r resolved via alias to %r", original_name, strategy_name)
+        resolved_name = strategy_name
         strategy_class = cls._strategy_registry.get(resolved_name)
 
         if strategy_class is None:
@@ -94,7 +109,7 @@ class StrategyFactory:
             return strategy
             
         except Exception as e:
-            logger.error(f"Failed to create strategy {strategy_name}: {e}")
+            logger.exception(f"Failed to create strategy {strategy_name}: {e}")
             return None
     
     @classmethod
@@ -110,6 +125,7 @@ class StrategyFactory:
         Returns:
             Dictionary with strategy metadata or None
         """
+        strategy_name = cls._ALIASES.get(strategy_name, strategy_name)
         strategy_class = cls._strategy_registry.get(strategy_name)
         if strategy_class is None:
             return None

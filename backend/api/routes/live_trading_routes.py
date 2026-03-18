@@ -45,6 +45,8 @@ _DEFAULT_ENABLED_STRATEGIES: Dict[str, bool] = {
     "BOLLINGER_REVERSION_EDGE":  False,  # D1 Edge — Bollinger bands reversion
 }
 
+# Reset to clean defaults on every server restart — avoids stale
+# state from old sessions that enabled non-existent strategy names.
 _user_enabled_strategies: Dict[str, bool] = dict(_DEFAULT_ENABLED_STRATEGIES)
 
 _user_enabled_pairs: List[str] = [
@@ -57,11 +59,9 @@ def serialize_mongo_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
     """Convert MongoDB document to JSON-serializable dict."""
     if doc is None:
         return None
-    
-    # Convert ObjectId to string
+    doc = dict(doc)  # work on a copy
     if "_id" in doc:
         doc["_id"] = str(doc["_id"])
-    
     return doc
 
 
@@ -71,11 +71,20 @@ def serialize_mongo_docs(docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def _merge_enabled_strategies(saved: Optional[Dict[str, Any]]) -> Dict[str, bool]:
-    """Merge persisted flags with current defaults so new strategies always appear."""
+    """
+    Merge persisted flags with current defaults so new strategies always appear.
+    Unknown keys (not in defaults and not a registered/aliased strategy) are dropped
+    to prevent stale UI state from sending unresolvable names to the engine.
+    """
+    from strategies.strategy_factory import StrategyFactory as _SF
+    known = set(_DEFAULT_ENABLED_STRATEGIES.keys()) | set(_SF._strategy_registry.keys()) | set(_SF._ALIASES.keys())
+
     merged = dict(_DEFAULT_ENABLED_STRATEGIES)
     if isinstance(saved, dict):
         for key, value in saved.items():
-            merged[key] = bool(value)
+            if key in known:
+                merged[key] = bool(value)
+            # silently drop unknown keys
     return merged
 
 
@@ -111,15 +120,21 @@ async def start_live_trading(
             "already_running": True
         }
 
-    # Start engine — since strategy creation is synchronous and fast
-    # (modules are pre-loaded at startup), we do it inline
+    # Pre-flight: MT5 connection check
+    if not engine.mt5_conn.is_connected:
+        raise HTTPException(
+            status_code=400,
+            detail="MT5 not connected. Make sure mt5_bridge_service.py is running on port 5000."
+        )
+
+    # Start engine
     try:
         success = await engine.start(
             strategies=request.strategies,
             symbols=request.symbols,
             risk_per_trade=request.risk_per_trade
         )
-        
+
         if success:
             return {
                 "success": True,
@@ -132,12 +147,16 @@ async def start_live_trading(
                 status_code=400,
                 detail="Failed to start live trading (check MT5 connection and strategy names)"
             )
-            
+
     except HTTPException:
         raise
+    except RuntimeError as e:
+        # Descriptive errors raised by engine.start() (e.g. unknown strategy, no strategies activated)
+        logger.error(f"Start error: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Error starting live trading: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/stop")
@@ -159,7 +178,7 @@ async def stop_live_trading(
         
     except Exception as e:
         logger.error(f"Error stopping live trading: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/performance")
@@ -189,7 +208,7 @@ async def get_live_performance(
         
     except Exception as e:
         logger.error(f"Error getting performance: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/positions")
@@ -234,8 +253,9 @@ async def get_monitoring_metrics(
         at_risk = len([p for p in positions if p.get("profit", 0) < 0])
         winning = len([p for p in positions if p.get("profit", 0) > 0])
         losing = len([p for p in positions if p.get("profit", 0) < 0])
-        total_closed = winning + losing
-        win_rate = (winning / total_closed * 100) if total_closed > 0 else 0.0
+        # NOTE: computed from open positions, not closed trades
+        total_counted = winning + losing
+        win_rate = (winning / total_counted * 100) if total_counted > 0 else 0.0
 
         latency = (time.time() - start_time) * 1000  # ms
 
@@ -334,6 +354,9 @@ async def get_signal_logs(
     Get recent signal logs with optional filters.
     hours=0 means all time (no time filter).
     """
+    limit = min(max(1, limit), 500)
+    hours = min(max(0, hours), 8760)
+
     if db is None:
         return {"success": False, "logs": []}
 
@@ -427,7 +450,7 @@ async def get_signal_log_stats(
         collection = db.signal_logs
         logs = await collection.find({
             "timestamp": {"$gte": cutoff.isoformat()}
-        }).to_list(length=None)
+        }).to_list(length=5000)
 
         total_signals = len(logs)
         if total_signals == 0:
@@ -567,6 +590,9 @@ async def save_enabled_pairs(
     global _user_enabled_pairs
 
     pairs = body.get("enabled_pairs", [])
+    if not isinstance(pairs, list) or len(pairs) > 50:
+        raise HTTPException(status_code=400, detail="enabled_pairs must be a list with max 50 items")
+    pairs = [str(p)[:20] for p in pairs if isinstance(p, str)]
     _user_enabled_pairs = pairs
 
     # Persist to DB
@@ -597,8 +623,11 @@ async def execute_test_trade(
     Used by Settings.jsx.
     """
     symbol = body.get("symbol", "EURUSD")
+    volume = float(body.get("volume", 0.01))
+    volume = min(max(0.01, volume), 1.0)  # clamp volume
     order_type = body.get("order_type", "BUY")
-    volume = body.get("volume", 0.01)
+    if order_type not in ("BUY", "SELL"):
+        raise HTTPException(status_code=400, detail=f"Invalid order_type: {order_type}. Must be BUY or SELL")
     sl_percent = body.get("sl_percent", 2.0)
     tp_percent = body.get("tp_percent", 3.0)
 
@@ -696,6 +725,7 @@ async def get_candles(
     """
     Return OHLC candles + indicator zones for TradingChart.jsx.
     """
+    bars = min(max(1, bars), 5000)
     try:
         mt5 = engine.mt5_conn
 
@@ -1386,12 +1416,10 @@ async def send_signal_to_telegram(body: Dict[str, Any]):
     import io
     import aiohttp
 
-    # Try environment variables first, fall back to hardcoded credentials
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "") or "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw"
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "") or "-1002724439915"
-
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
     if not bot_token or not chat_id:
-        return {"success": False, "error": "Telegram not configured (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)"}
+        return {"success": False, "error": "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set in environment"}
 
     try:
         symbol = body.get("symbol", "?")

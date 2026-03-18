@@ -2,6 +2,7 @@
 MT5 Bridge API client wrapper.
 Provides MT5-like interface for bridge HTTP API.
 """
+import asyncio
 import aiohttp
 from typing import Optional, Dict, Any, List
 from config.logging_config import get_logger
@@ -19,11 +20,13 @@ class MT5BridgeClient:
         self.timeout = aiohttp.ClientTimeout(total=timeout)
         self._session: Optional[aiohttp.ClientSession] = None
         self._connected: bool = False
+        self._session_lock = asyncio.Lock()
     
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create aiohttp session."""
-        if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=self.timeout)
+        async with self._session_lock:
+            if self._session is None or self._session.closed:
+                self._session = aiohttp.ClientSession(timeout=self.timeout)
         return self._session
     
     async def _post(self, endpoint: str, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -67,8 +70,7 @@ class MT5BridgeClient:
         Returns:
             True if connected successfully
         """
-        logger.info(f"[BRIDGE] Attempting to connect to bridge: {self.base_url}/mt5/connect")
-        logger.info(f"[BRIDGE] Account: {login}, Server: {server}")
+        logger.info("[BRIDGE] Connecting to MT5 server...")
         
         result = await self._post('/mt5/connect', {
             "account": int(login),
@@ -76,7 +78,7 @@ class MT5BridgeClient:
             "server": server
         })
         
-        logger.info(f"[BRIDGE] Bridge response: {result}")
+        logger.info("[BRIDGE] Bridge connection result: success=%s", result.get("success"))
         
         self._connected = result.get("success", False)
         
@@ -88,10 +90,27 @@ class MT5BridgeClient:
         
         return self._connected
     
+    async def ping(self) -> bool:
+        """
+        Check if bridge is alive and MT5 is connected — no credentials needed.
+        Used for health-check-only connections when no login/password are configured.
+        """
+        try:
+            session = await self._get_session()
+            url = f"{self.base_url}/health"
+            async with session.get(url) as response:
+                if response.status == 200:
+                    data = await response.json()
+                    return data.get("status") == "healthy" and data.get("mt5_connected", False)
+                return False
+        except Exception:
+            return False
+
     async def disconnect(self) -> None:
         """Close bridge connection."""
         if self._session and not self._session.closed:
             await self._session.close()
+        self._session = None
         self._connected = False
     
     # MT5-compatible methods
@@ -176,11 +195,27 @@ class MT5BridgeClient:
         
         type_val = request.get("type", 0)
         # Map numeric type to string: 0=BUY, 1=SELL
-        order_type_str = "BUY" if type_val == 0 else "SELL"
-        
-        # Also handle case where order_type is already a string
         if "order_type" in request:
             order_type_str = request["order_type"]
+        elif type_val == 0:
+            order_type_str = "BUY"
+        elif type_val == 1:
+            order_type_str = "SELL"
+        else:
+            logger.error("[BRIDGE] Unknown order type: %s", type_val)
+            class OrderResult:
+                def __init__(self, success, message):
+                    self.success = success
+                    self.message = message
+                    self.retcode = 10013
+                    self.deal = 0
+                    self.order = 0
+                    self.volume = 0.0
+                    self.price = 0.0
+                    self.comment = message
+                    self.request_id = 0
+                    self.retcode_external = 0
+            return OrderResult(False, f"Unknown order type: {type_val}")
         
         bridge_request = {
             "symbol": request.get("symbol", ""),
@@ -234,5 +269,5 @@ class MT5BridgeClient:
         try:
             loop = asyncio.get_event_loop()
             loop.run_until_complete(self.disconnect())
-        except:
+        except Exception:
             pass

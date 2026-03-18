@@ -12,6 +12,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+if (!BACKEND_URL) {
+  console.error("REACT_APP_BACKEND_URL is not defined in environment");
+}
 const API = `${BACKEND_URL}/api`;
 
 const toFiniteNumber = (value) => {
@@ -335,6 +338,7 @@ const LiveTrading = () => {
       });
       toast.success("Live trading started!");
       setIsRunning(true);
+      fetchLiveStatus();  // confirm with server
     } catch (error) {
       console.error("Error starting trading:", error);
       const detail = error.response?.data?.detail || "Failed to start live trading";
@@ -349,6 +353,7 @@ const LiveTrading = () => {
       });
       toast.success("Live trading stopped!");
       setIsRunning(false);
+      fetchLiveStatus();  // confirm with server
     } catch (error) {
       console.error("Error stopping trading:", error);
       const detail = error.response?.data?.detail || "Failed to stop live trading";
@@ -494,8 +499,16 @@ const LiveTrading = () => {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-xs text-gray-400">FTMO Compliance</p>
-                      <p className="text-xl font-bold text-emerald-400 mt-1">Safe</p>
-                      <p className="text-xs text-gray-500 mt-1">Daily loss: 5.0%</p>
+                      <p className="text-xl font-bold text-emerald-400 mt-1">
+                        {status?.daily_drawdown !== undefined
+                          ? (status.daily_drawdown < 5 ? "Safe" : "Warning")
+                          : "N/A"}
+                      </p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Daily loss: {status?.daily_drawdown !== undefined
+                          ? `${status.daily_drawdown.toFixed(1)}%`
+                          : "N/A"}
+                      </p>
                     </div>
                     <div className="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center">
                       <AlertTriangle className="w-5 h-5 text-emerald-400" />
@@ -785,7 +798,7 @@ const LiveTrading = () => {
           ) : (
             <div className="space-y-3">
               {positions.map((pos, index) => (
-                <div key={index} className="p-4 bg-white/5 rounded-lg border border-white/10" data-testid={`position-row-${index}`}>
+                <div key={pos.ticket || pos.id || `pos-${index}`} className="p-4 bg-white/5 rounded-lg border border-white/10" data-testid={`position-row-${index}`}>
                   <div className="flex items-center justify-between">
                     <div>
                       <h4 className="text-white font-semibold">{pos.symbol}</h4>
@@ -1144,7 +1157,7 @@ const SignalLogsTable = ({ logs, sortConfig, setSortConfig, formatFixed, formatM
                   ? "bg-blue-500/5 hover:bg-blue-500/10"
                   : "bg-red-500/5 hover:bg-red-500/10";
             return (
-              <tr key={log._id || idx} className={`border-b border-white/5 transition-colors ${rowClass}`}>
+              <tr key={log._id || `${log.timestamp}-${log.strategy_name}-${idx}`} className={`border-b border-white/5 transition-colors ${rowClass}`}>
                 {/* Signal */}
                 <td className="px-3 py-2 whitespace-nowrap">
                   <span className={`px-2 py-0.5 rounded text-xs font-bold border ${
