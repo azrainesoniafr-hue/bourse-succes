@@ -847,16 +847,21 @@ class TradingSashaStrategy(BaseStrategy):
         **kwargs
     ) -> StrategySignal:
         cfg = self.config
+        # Normalise negative index (e.g. -1 → last bar)
+        if index < 0:
+            index = max(0, len(df) + index)
         current_price = float(df.iloc[index]["close"])
         all_reasons = []
 
         # ── Session filter ──
-        hour = datetime.now(timezone.utc).hour
         current_time = kwargs.get("current_time")
-        if current_time is not None and hasattr(current_time, "hour"):
-            hour = current_time.hour
-        elif hasattr(df.iloc[index], "name") and hasattr(df.iloc[index].name, "hour"):
+        # Priority: bar timestamp > current_time kwarg > wall clock (backtest-safe)
+        if hasattr(df.iloc[index], "name") and hasattr(df.iloc[index].name, "hour"):
             hour = df.iloc[index].name.hour
+        elif current_time is not None and hasattr(current_time, "hour"):
+            hour = current_time.hour
+        else:
+            hour = datetime.now(timezone.utc).hour  # live trading fallback only
 
         if not _session_ok(hour, cfg.get("session_filter", "all")):
             return StrategySignal(signal=Signal.HOLD, confidence=0,

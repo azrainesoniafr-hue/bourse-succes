@@ -43,6 +43,12 @@ SYMBOL_CONFIGS: Dict[str, Dict[str, Any]] = {
     "US30.CASH":  {"pip": 1.0,    "min_sl_pips": 50,  "min_rr": 2.5, "adx_thresh": 20},
     "US30":       {"pip": 1.0,    "min_sl_pips": 50,  "min_rr": 2.5, "adx_thresh": 20},
     "AUDUSD":     {"pip": 0.0001, "min_sl_pips": 12,  "min_rr": 2.5, "adx_thresh": 22},
+    "US100.CASH": {"pip": 1.0,    "min_sl_pips": 30,  "min_rr": 2.5, "adx_thresh": 18},
+    "US100":      {"pip": 1.0,    "min_sl_pips": 30,  "min_rr": 2.5, "adx_thresh": 18},
+    "US500.CASH": {"pip": 1.0,    "min_sl_pips": 20,  "min_rr": 2.5, "adx_thresh": 18},
+    "US500":      {"pip": 1.0,    "min_sl_pips": 20,  "min_rr": 2.5, "adx_thresh": 18},
+    "NZDUSD":     {"pip": 0.0001, "min_sl_pips": 10,  "min_rr": 2.5, "adx_thresh": 22},
+    "BTCUSD":     {"pip": 1.0,    "min_sl_pips": 200, "min_rr": 2.5, "adx_thresh": 20},
 }
 _DEFAULT_CFG: Dict[str, Any] = {"pip": 0.0001, "min_sl_pips": 12, "min_rr": 2.5, "adx_thresh": 22}
 
@@ -138,7 +144,8 @@ def _in_pullback_zone(df_m15: pd.DataFrame, ema20: float, ema50: float,
 
     zone_high = max(ema20, ema50)
     zone_low  = min(ema20, ema50)
-    tolerance = abs(ema20 - ema50) * 0.3  # 30% tolerance
+    pip_floor = abs(ema20) * 0.0008          # 0.08% of price as minimum tolerance
+    tolerance = max(abs(ema20 - ema50) * 0.3, pip_floor)
 
     if direction == "BUY":
         # Price must dip INTO the EMA zone (low touches zone) AND close stays above zone_low
@@ -223,16 +230,17 @@ def _swing_target_h4(df_h4: pd.DataFrame, direction: str, entry: float,
         return max(cands) if cands else None
 
 
-def _daily_count() -> int:
+def _daily_count(symbol: str) -> int:
     today = date.today().isoformat()
-    return _daily_signals.get(today, 0)
+    return _daily_signals.get(f"{today}_{symbol}", 0)
 
 
-def _daily_increment() -> None:
+def _daily_increment(symbol: str) -> None:
     today = date.today().isoformat()
-    _daily_signals[today] = _daily_signals.get(today, 0) + 1
+    key = f"{today}_{symbol}"
+    _daily_signals[key] = _daily_signals.get(key, 0) + 1
     for k in list(_daily_signals.keys()):
-        if k != today:
+        if not k.startswith(today):
             del _daily_signals[k]
 
 
@@ -287,8 +295,8 @@ class EMAPullbackTrendStrategy(BaseStrategy):
             return _hold([f"EMA_PULLBACK: outside session (UTC {hour:02d}h) — need 08:00-21:00"])
 
         # ── Daily cap ─────────────────────────────────────────────────────
-        if _daily_count() >= MAX_DAILY_SIGNALS:
-            return _hold([f"EMA_PULLBACK: daily cap ({_daily_count()}/{MAX_DAILY_SIGNALS})"])
+        if _daily_count(sym) >= MAX_DAILY_SIGNALS:
+            return _hold([f"EMA_PULLBACK: daily cap ({_daily_count(sym)}/{MAX_DAILY_SIGNALS})"])
 
         # ── STEP 1+2: H4 EMA stack + ADX ──────────────────────────────────
         h4_info = _h4_ema_trend(df_h4)
@@ -410,7 +418,7 @@ class EMAPullbackTrendStrategy(BaseStrategy):
             f"H4={trend} ADX={adx_v:.1f} | M5={rev['type']}"
         )
 
-        _daily_increment()
+        _daily_increment(sym)
 
         return StrategySignal(
             signal=Signal.BUY if direction == "BUY" else Signal.SELL,

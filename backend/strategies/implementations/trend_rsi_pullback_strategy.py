@@ -179,7 +179,15 @@ class TrendRSIPullbackStrategy(BaseStrategy):
         if rsi_f is None and "rsi" in df.columns:
             rsi_f = df["rsi"].iloc[-1]
         if rsi_f is None or pd.isna(rsi_f):
-            return _hold(["TRP: RSI not available"])
+            # Compute RSI(14) internally as fallback
+            close = df["close"]
+            delta = close.diff()
+            gain = delta.where(delta > 0, 0.0).ewm(alpha=1/14, adjust=False).mean()
+            loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1/14, adjust=False).mean()
+            rsi_series = 100 - (100 / (1 + gain / loss.replace(0, 1e-10)))
+            rsi_f = float(rsi_series.iloc[-1]) if pd.notna(rsi_series.iloc[-1]) else None
+            if rsi_f is None:
+                return _hold(["TRP: RSI not available and could not be computed"])
         rsi_f = float(rsi_f)
 
         # Current bar

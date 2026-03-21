@@ -53,10 +53,14 @@ _DEFAULT_CFG: Dict[str, Any] = {"pip": 0.0001, "min_sl_pips": 10, "min_rr": 2.5,
 # London SB = 10:00-11:00 UTC = 11:00-12:00 UTC+1
 # NY AM SB  = 15:00-16:00 UTC = 16:00-17:00 UTC+1  ← strongest
 # NY PM SB  = 19:00-20:00 UTC = 20:00-21:00 UTC+1
+# Windows in UTC (= UTC+1 minus 1h)
+# London SB  = 11:00–12:00 UTC+1 = 10:00–11:00 UTC
+# NY AM SB   = 16:00–17:00 UTC+1 = 15:00–16:00 UTC  ← strongest
+# NY PM SB   = 20:00–21:00 UTC+1 = 19:00–20:00 UTC
 _WINDOWS = [
-    (11, 12, "london_sb"),
-    (16, 17, "ny_am_sb"),
-    (20, 21, "ny_pm_sb"),
+    (10, 11, "london_sb"),
+    (15, 16, "ny_am_sb"),
+    (19, 20, "ny_pm_sb"),
 ]
 
 # Daily cap: 1 signal per symbol per window
@@ -150,7 +154,7 @@ def _detect_liquidity_sweep(df: pd.DataFrame, lookback: int = 20
 
     # SELL sweep: wick above last swing high, then closes below it
     if swing_highs:
-        last_sh = max(swing_highs[-3:]) if len(swing_highs) >= 3 else swing_highs[-1]
+        last_sh = swing_highs[-1]  # use most recent swing high, not the maximum
         if c_hi > last_sh and c_cl < last_sh:
             return {
                 "swept":         True,
@@ -162,7 +166,7 @@ def _detect_liquidity_sweep(df: pd.DataFrame, lookback: int = 20
 
     # BUY sweep: wick below last swing low, then closes above it
     if swing_lows:
-        last_sl = min(swing_lows[-3:]) if len(swing_lows) >= 3 else swing_lows[-1]
+        last_sl = swing_lows[-1]  # use most recent swing low, not the minimum
         if c_lo < last_sl and c_cl > last_sl:
             return {
                 "swept":         True,
@@ -327,7 +331,7 @@ class ICTSilverBulletStrategy(BaseStrategy):
                 h = 0
             return _hold(
                 [f"SB Step1 FAIL: outside Silver Bullet windows (UTC {h:02d}h) "
-                 f"— active: 11-12, 16-17, 20-21 UTC+1"],
+                 f"— active: 10-11, 15-16, 19-20 UTC (= 11-12, 16-17, 20-21 UTC+1)"],
             )
 
         # ── Daily cap ─────────────────────────────────────────────────────
@@ -407,7 +411,7 @@ class ICTSilverBulletStrategy(BaseStrategy):
 
         # ── STEP 6: Price retesting FVG ───────────────────────────────────
         entry    = float(work_df["close"].iloc[-1])
-        fvg_tol  = (fvg["high"] - fvg["low"]) * 0.5  # 50% tolerance
+        fvg_tol  = (fvg["high"] - fvg["low"]) * 0.2  # 20% tolerance — tighter retest zone
 
         in_fvg = (fvg["low"] - fvg_tol) <= entry <= (fvg["high"] + fvg_tol)
         meta["price_in_fvg"] = in_fvg

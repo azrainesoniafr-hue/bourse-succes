@@ -169,8 +169,10 @@ class MovingAverageStrategy(BaseStrategy):
         # ════════════════════════════════════════════════════════════════════════
         # MODE B — MA CROSSOVER (high-conviction, rare)
         # ════════════════════════════════════════════════════════════════════════
-        crossover_up   = ma_fast_prev <= ma_slow_prev and ma_fast > ma_slow
-        crossover_down = ma_fast_prev >= ma_slow_prev and ma_fast < ma_slow
+        _ma_gap = abs(ma_fast - ma_slow)
+        _min_gap = atr_val * 0.05  # require at least 5% of ATR separation to confirm cross
+        crossover_up   = ma_fast_prev <= ma_slow_prev and ma_fast > ma_slow and _ma_gap >= _min_gap
+        crossover_down = ma_fast_prev >= ma_slow_prev and ma_fast < ma_slow and _ma_gap >= _min_gap
 
         if crossover_up:
             reasons.append(

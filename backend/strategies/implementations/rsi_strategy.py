@@ -95,7 +95,7 @@ def _reversal_candle(df: pd.DataFrame, direction: str) -> bool:
     SELL: bearish engulfing, shooting star, or strong close in the lower 60% of range.
     """
     if len(df) < 2:
-        return True  # not enough bars to check — allow signal
+        return False  # not enough bars to verify — block signal
     c1 = df.iloc[-1]
     c2 = df.iloc[-2]
     o, h, l, cl = float(c1["open"]), float(c1["high"]), float(c1["low"]), float(c1["close"])
@@ -273,8 +273,11 @@ class RSIStrategy(BaseStrategy):
         elif h4_trend == "NEUTRAL":
             reasons.append("Step3 NEUTRAL: H4 flat — RSI reversal in neutral market (acceptable)")
         else:
-            reasons.append(f"Step3 WARN: H4 {h4_trend} opposes {direction} — counter-trend RSI play (lower conf)")
-            confidence_base -= 8
+            return _hold(
+                reasons + [f"RSI Step3 FAIL: H4 {h4_trend} directly opposes {direction} — "
+                           f"no counter-trend RSI trades (docstring: trade WITH H4 trend)"],
+                conf=20.0,
+            )
 
         # ── STEP 4: Reversal candle confirmation ──────────────────────────────
         rev = _reversal_candle(df, direction)
