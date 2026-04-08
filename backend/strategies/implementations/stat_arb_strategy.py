@@ -62,17 +62,15 @@ def _compute_zscores(
     if len(aligned) < window + 2:
         return {}
 
-    recent       = aligned.iloc[-window:]
-    basket_mean  = recent.mean(axis=1)
+    basket_mean  = aligned.mean(axis=1)
     z_scores: Dict[str, float] = {}
 
-    for col in recent.columns:
-        diff = recent[col] - basket_mean
-        std  = float(diff.std())
-        if std > 1e-10:
-            z_scores[col] = float(diff.iloc[-1] / std)
-        else:
-            z_scores[col] = 0.0
+    for col in aligned.columns:
+        spread = aligned[col] - basket_mean
+        rolling_mean = spread.rolling(60, min_periods=20).mean()
+        rolling_std  = spread.rolling(60, min_periods=20).std().replace(0, np.nan)
+        z_ser = (spread - rolling_mean) / rolling_std
+        z_scores[col] = float(z_ser.iloc[-1]) if pd.notna(z_ser.iloc[-1]) else 0.0
     return z_scores
 
 
@@ -169,11 +167,11 @@ class StatisticalArbitrageStrategy(BaseStrategy):
             if len(primary_df) < self.CORR_WINDOW + 8:
                 return _hold(reasons + ["STAT_ARB: insufficient data for self-z-score"])
 
-            returns = primary_df["close"].pct_change().iloc[-(self.CORR_WINDOW + 8):]
-            roll_m  = returns.rolling(self.CORR_WINDOW).mean()
-            roll_s  = returns.rolling(self.CORR_WINDOW).std()
-            z_ser   = (returns - roll_m) / roll_s.replace(0, 1e-10)
-            z_scores = {sym: float(z_ser.iloc[-1])}
+            returns = primary_df["close"].pct_change().iloc[-68:]
+            rolling_mean = returns.rolling(60, min_periods=20).mean()
+            rolling_std  = returns.rolling(60, min_periods=20).std().replace(0, np.nan)
+            z_ser   = (returns - rolling_mean) / rolling_std
+            z_scores = {sym: float(z_ser.iloc[-1]) if pd.notna(z_ser.iloc[-1]) else 0.0}
             reasons.append("STAT_ARB: single-symbol self-z-score mode")
 
         if sym not in z_scores:

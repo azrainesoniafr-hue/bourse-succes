@@ -79,13 +79,13 @@ def _build_asian_range(df: pd.DataFrame) -> Optional[Dict[str, float]]:
     today  = now_ts.normalize()  # midnight of current day in server time
 
     # Asian bars: today 01:00-09:00 UTC+1 (FTMO server time)
-    mask = (df.index >= today) & (df.index.hour >= 1) & (df.index.hour < 9)
-    asian = df.loc[mask]
-    if len(asian) < 4:
+    mask = (df.index >= today) & (df.index.hour >= 1) & (df.index.hour < 9) & (df.index < now_ts)
+    asian_data = df.loc[mask]
+    if len(asian_data) < 4:
         return None
 
-    hi  = float(asian["high"].max())
-    lo  = float(asian["low"].min())
+    hi  = float(asian_data["high"].max())
+    lo  = float(asian_data["low"].min())
     return {"high": hi, "low": lo, "mid": (hi + lo) / 2}
 
 

@@ -850,6 +850,7 @@ class TradingSashaStrategy(BaseStrategy):
         # Normalise negative index (e.g. -1 → last bar)
         if index < 0:
             index = max(0, len(df) + index)
+        index = min(index, len(df) - 1)
         current_price = float(df.iloc[index]["close"])
         all_reasons = []
 

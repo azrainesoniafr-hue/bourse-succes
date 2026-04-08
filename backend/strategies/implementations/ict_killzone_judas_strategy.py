@@ -509,7 +509,7 @@ class ICTKillzoneJudasStrategy(BaseStrategy):
             )
 
         entry = float(work_m5["close"].iloc[-1])
-        fvg_tol = (fvg["high"] - fvg["low"]) * 0.5
+        fvg_tol = (fvg["high"] - fvg["low"]) * 0.2
         in_fvg = (fvg["low"] - fvg_tol) <= entry <= (fvg["high"] + fvg_tol)
 
         sweep_extreme = float(sweep["sweep_extreme"])

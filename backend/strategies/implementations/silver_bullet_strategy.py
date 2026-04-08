@@ -104,16 +104,22 @@ def _active_window(ts) -> Tuple[bool, str]:
     return False, "none"
 
 
-def _h4_bias(df_h4: pd.DataFrame) -> str:
-    """BULL / BEAR / NEUTRAL from H4 EMA200."""
+def _h4_bias(df_h4: pd.DataFrame, symbol: str = "") -> str:
     if df_h4 is None or len(df_h4) < 205:
         return "NEUTRAL"
-    close  = df_h4["close"]
+    _THRESHOLDS = {
+        "EURUSD": 0.0008, "GBPUSD": 0.0008, "USDJPY": 0.0010,
+        "GBPJPY": 0.0015, "EURJPY": 0.0012, "XAUUSD": 0.0012,
+        "XAGUSD": 0.0015, "US100": 0.0020, "US100.CASH": 0.0020,
+        "AUDUSD": 0.0008, "NZDUSD": 0.0008,
+    }
+    t = _THRESHOLDS.get(symbol.upper().replace(" ", ""), 0.0010)
+    close = df_h4["close"]
     ema200 = float(close.ewm(span=200, adjust=False).mean().iloc[-1])
-    price  = float(close.iloc[-1])
-    if price > ema200 * 1.0008:
+    price = float(close.iloc[-1])
+    if price > ema200 * (1 + t):
         return "BULL"
-    if price < ema200 * 0.9992:
+    if price < ema200 * (1 - t):
         return "BEAR"
     return "NEUTRAL"
 
@@ -180,32 +186,17 @@ def _detect_liquidity_sweep(df: pd.DataFrame, lookback: int = 20
 
 
 def _detect_mss(df: pd.DataFrame, direction: str, lookback: int = 10) -> Dict[str, Any]:
-    """
-    Market Structure Shift on M5.
-    BUY MSS:  recent low was broken DOWN (bearish structure), then price closes UP
-              above a recent swing high → bullish MSS.
-    SELL MSS: recent high was broken UP (bullish structure), then price closes DOWN
-              below a recent swing low → bearish MSS.
-    Simplified: last 2 closes in direction stronger than prior 2 closes.
-    """
     if len(df) < lookback + 2:
         return {"confirmed": False, "reason": "insufficient data"}
-
-    sub  = df.iloc[-lookback:]
-    mid  = len(sub) // 2
-    avg1 = float(sub["close"].iloc[:mid].mean())
-    avg2 = float(sub["close"].iloc[mid:].mean())
-    last = float(sub["close"].iloc[-1])
-
+    c1 = df.iloc[-1]
+    c2 = df.iloc[-2]
     if direction == "BUY":
-        # Recent closes should be higher than prior half
-        if last > avg1 and avg2 > avg1 * 1.0002:
-            return {"confirmed": True, "reason": f"M5 BUY MSS: price rising ({avg1:.5g} → {last:.5g})"}
+        confirmed = float(c1["low"]) > float(c2["low"]) and float(c1["close"]) > float(c1["open"])
+        reason = f"M5 BUY MSS: higher low ({float(c2['low']):.5g} → {float(c1['low']):.5g})"
     else:
-        if last < avg1 and avg2 < avg1 * 0.9998:
-            return {"confirmed": True, "reason": f"M5 SELL MSS: price falling ({avg1:.5g} → {last:.5g})"}
-
-    return {"confirmed": False, "reason": f"M5 MSS not confirmed (dir={direction} avg1={avg1:.5g} avg2={avg2:.5g} last={last:.5g})"}
+        confirmed = float(c1["high"]) < float(c2["high"]) and float(c1["close"]) < float(c1["open"])
+        reason = f"M5 SELL MSS: lower high ({float(c2['high']):.5g} → {float(c1['high']):.5g})"
+    return {"confirmed": confirmed, "reason": reason if confirmed else f"MSS not confirmed (dir={direction})"}
 
 
 def _find_fvg(df: pd.DataFrame, direction: str, lookback: int = 15
@@ -282,7 +273,7 @@ class ICTSilverBulletStrategy(BaseStrategy):
     SUPPORTED_SYMBOLS = list(SYMBOL_CONFIGS.keys())
     MIN_CONFIDENCE    = 60
     SWEEP_LOOKBACK    = 20
-    FVG_LOOKBACK      = 12
+    FVG_LOOKBACK      = 6
 
     def analyze(
         self,
@@ -344,7 +335,7 @@ class ICTSilverBulletStrategy(BaseStrategy):
         reasons.append(f"Step1 OK: active {window_name.replace('_', ' ').upper()} window")
 
         # ── STEP 2: H4 bias ───────────────────────────────────────────────
-        bias = _h4_bias(df_h4)
+        bias = _h4_bias(df_h4, sym)
         meta["h4_bias"] = bias
 
         if bias == "NEUTRAL":

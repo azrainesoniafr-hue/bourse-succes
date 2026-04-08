@@ -169,8 +169,9 @@ class MovingAverageStrategy(BaseStrategy):
         # ════════════════════════════════════════════════════════════════════════
         # MODE B — MA CROSSOVER (high-conviction, rare)
         # ════════════════════════════════════════════════════════════════════════
+        cross_atr_val = _atr(df_h4) if (df_h4 is not None and len(df_h4) > 15) else _atr(df)
         _ma_gap = abs(ma_fast - ma_slow)
-        _min_gap = atr_val * 0.05  # require at least 5% of ATR separation to confirm cross
+        _min_gap = cross_atr_val * 0.05  # require at least 5% of ATR separation to confirm cross
         crossover_up   = ma_fast_prev <= ma_slow_prev and ma_fast > ma_slow and _ma_gap >= _min_gap
         crossover_down = ma_fast_prev >= ma_slow_prev and ma_fast < ma_slow and _ma_gap >= _min_gap
 
@@ -184,8 +185,8 @@ class MovingAverageStrategy(BaseStrategy):
                 reasons.append("Confirmation: price above both MAs")
                 confidence += 7
 
-            sl_dist = abs(entry - ma_slow) + atr_val * 0.3
-            sl = entry - max(sl_dist, atr_val * 1.0)
+            sl_dist = abs(entry - ma_slow) + cross_atr_val * 0.3
+            sl = entry - max(sl_dist, cross_atr_val * 1.0)
             tp = entry + abs(entry - sl) * 3.0
             rr = 3.0
 
@@ -208,8 +209,8 @@ class MovingAverageStrategy(BaseStrategy):
                 reasons.append("Confirmation: price below both MAs")
                 confidence += 7
 
-            sl_dist = abs(ma_slow - entry) + atr_val * 0.3
-            sl = entry + max(sl_dist, atr_val * 1.0)
+            sl_dist = abs(ma_slow - entry) + cross_atr_val * 0.3
+            sl = entry + max(sl_dist, cross_atr_val * 1.0)
             tp = entry - abs(sl - entry) * 3.0
             rr = 3.0
 

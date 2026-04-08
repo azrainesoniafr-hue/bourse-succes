@@ -175,6 +175,8 @@ class RSIStrategy(BaseStrategy):
         # ── Data guard ────────────────────────────────────────────────────────
         if df is None or len(df) < 20:
             return _hold(["RSI: insufficient data (need ≥ 20 bars)"])
+        if df_h4 is None or len(df_h4) < 20:
+            return _hold(["RSI: no H4 data — cannot confirm HTF context"])
 
         # ── Session filter: London + NY (08:00–21:00 UTC) ─────────────────────
         try:

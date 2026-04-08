@@ -53,7 +53,7 @@ SYMBOL_CONFIGS: Dict[str, Dict[str, Any]] = {
 _DEFAULT_CFG: Dict[str, Any] = {"pip": 0.0001, "min_sl_pips": 12, "min_rr": 2.5, "adx_thresh": 22}
 
 _daily_signals: Dict[str, int] = {}
-MAX_DAILY_SIGNALS = 5
+MAX_DAILY_SIGNALS = 3
 
 
 # ── Indicator helpers ─────────────────────────────────────────────────────────
@@ -221,7 +221,7 @@ def _swing_target_h4(df_h4: pd.DataFrame, direction: str, entry: float,
     """Find previous H4 swing high (SELL) or low (BUY) as TP target."""
     if df_h4 is None or len(df_h4) < 20:
         return None
-    sub = df_h4.iloc[-60:-2]  # exclude last 2 bars
+    sub = df_h4.iloc[-60:-1]  # exclude current bar
     if direction == "BUY":
         cands = [float(v) for v in sub["high"] if float(v) > max(entry, min_tp)]
         return min(cands) if cands else None

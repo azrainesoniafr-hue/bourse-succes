@@ -549,90 +549,97 @@ def main():
         return
 
     all_results = []
-
-    for symbol in SYMBOLS:
-        print(f"\n[{symbol}] Fetching MT5 data...")
-        try:
-            df_h4  = get_mt5_data(symbol, mt5.TIMEFRAME_H4,  10000)
-            df_m15 = get_mt5_data(symbol, mt5.TIMEFRAME_M15, 50000)
-            df_m5  = get_mt5_data(symbol, mt5.TIMEFRAME_M5,  20000)
-        except Exception as e:
-            print(f"  [ERROR] Data fetch failed: {e}")
-            continue
-
-        if df_h4.empty or len(df_h4) < 200:
-            print(f"  [SKIP] Not enough H4 data ({len(df_h4)} bars)")
-            continue
-        if df_m15.empty or len(df_m15) < 500:
-            print(f"  [SKIP] Not enough M15 data ({len(df_m15)} bars)")
-            continue
-
-        print(f"  H4: {len(df_h4)} bars ({df_h4.index[0].date()} -> {df_h4.index[-1].date()})")
-        print(f"  M15: {len(df_m15)} bars ({df_m15.index[0].date()} -> {df_m15.index[-1].date()})")
-        if not df_m5.empty:
-            print(f"  M5: {len(df_m5)} bars ({df_m5.index[0].date()} -> {df_m5.index[-1].date()})")
-
-        res = run_backtest_symbol(symbol, df_h4, df_m15, df_m5 if not df_m5.empty else None)
-        if res and res.get("trades", 0) > 0:
-            all_results.append(res)
-
-    mt5.shutdown()
-
-    # --- Aggregate ------------------------------------------------------------
-    print("\n" + "=" * 60)
-    print("  AGGREGATE RESULTS")
-    print("=" * 60)
-
-    if not all_results:
-        print("  No results to aggregate.")
-        return
-
-    total_trades = sum(r["trades"] for r in all_results)
-    total_wins   = sum(r["wins"]   for r in all_results)
-    total_pnl    = sum(r["total_pnl_usd"] for r in all_results)
-    avg_wr       = total_wins / total_trades * 100 if total_trades else 0
-    valid_pf     = [r["profit_factor"] for r in all_results if r["profit_factor"] != float("inf")]
-    avg_pf       = float(np.mean(valid_pf)) if valid_pf else 0.0
-    avg_sharpe   = float(np.mean([r["sharpe_ratio"] for r in all_results]))
-    worst_dd     = max(r["max_dd_pct"] for r in all_results)
-
-    print(f"  Total trades  : {total_trades}")
-    print(f"  Win rate      : {avg_wr:.1f}%")
-    print(f"  Avg PF        : {avg_pf:.2f}")
-    print(f"  Total P&L     : ${total_pnl:+,.0f}  (${INIT_EQUITY:,.0f} initial per symbol)")
-    print(f"  Worst MaxDD   : {worst_dd:.1f}%")
-    print(f"  Avg Sharpe    : {avg_sharpe:.2f}")
-
-    print()
-    print(f"  {'Symbol':<14} {'Trades':>6} {'WR%':>6} {'PF':>6} {'P&L':>10} {'MaxDD%':>7} {'Sharpe':>7} {'RF Acc':>7}")
-    print(f"  {'-'*65}")
-    for r in all_results:
-        print(f"  {r['symbol']:<14} {r['trades']:>6} {r['win_rate_pct']:>6.1f} "
-              f"{r['profit_factor']:>6.2f} {r['total_pnl_usd']:>+10,.0f} "
-              f"{r['max_dd_pct']:>7.1f} {r['sharpe_ratio']:>7.2f} "
-              f"{r['rf_accuracy']:>7.1%}")
-
-    # --- Save -----------------------------------------------------------------
-    summary = [{k: v for k, v in r.items() if k != "trade_log"} for r in all_results]
-    out = {
-        "strategy":  "QNN_REGIME",
-        "period":    f"{BT_START.date()} -> {BT_END.date()}",
-        "symbols":   SYMBOLS,
-        "aggregate": {
-            "total_trades":      total_trades,
-            "win_rate_pct":      round(avg_wr, 1),
-            "avg_profit_factor": round(avg_pf, 2),
-            "total_pnl_usd":     round(total_pnl, 2),
-            "worst_maxdd_pct":   round(worst_dd, 2),
-            "avg_sharpe":        round(avg_sharpe, 2),
-        },
-        "per_symbol": summary,
-    }
+    saved = False
     out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backtest_qnn_regime_results.json")
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=2, ensure_ascii=False)
-    print(f"\n  Results saved -> {out_path}")
-    print("=" * 60)
+
+    try:
+        for symbol in SYMBOLS:
+            print(f"\n[{symbol}] Fetching MT5 data...")
+            try:
+                df_h4  = get_mt5_data(symbol, mt5.TIMEFRAME_H4,  10000)
+                df_m15 = get_mt5_data(symbol, mt5.TIMEFRAME_M15, 50000)
+                df_m5  = get_mt5_data(symbol, mt5.TIMEFRAME_M5,  20000)
+            except Exception as e:
+                print(f"  [ERROR] Data fetch failed: {e}")
+                continue
+
+            if df_h4.empty or len(df_h4) < 200:
+                print(f"  [SKIP] Not enough H4 data ({len(df_h4)} bars)")
+                continue
+            if df_m15.empty or len(df_m15) < 500:
+                print(f"  [SKIP] Not enough M15 data ({len(df_m15)} bars)")
+                continue
+
+            print(f"  H4: {len(df_h4)} bars ({df_h4.index[0].date()} -> {df_h4.index[-1].date()})")
+            print(f"  M15: {len(df_m15)} bars ({df_m15.index[0].date()} -> {df_m15.index[-1].date()})")
+            if not df_m5.empty:
+                print(f"  M5: {len(df_m5)} bars ({df_m5.index[0].date()} -> {df_m5.index[-1].date()})")
+
+            res = run_backtest_symbol(symbol, df_h4, df_m15, df_m5 if not df_m5.empty else None)
+            if res and res.get("trades", 0) > 0:
+                all_results.append(res)
+
+        # --- Aggregate ------------------------------------------------------------
+        print("\n" + "=" * 60)
+        print("  AGGREGATE RESULTS")
+        print("=" * 60)
+
+        if not all_results:
+            print("  No results to aggregate.")
+            return
+
+        total_trades = sum(r["trades"] for r in all_results)
+        total_wins   = sum(r["wins"]   for r in all_results)
+        total_pnl    = sum(r["total_pnl_usd"] for r in all_results)
+        avg_wr       = total_wins / total_trades * 100 if total_trades else 0
+        valid_pf     = [r["profit_factor"] for r in all_results if r["profit_factor"] != float("inf")]
+        avg_pf       = float(np.mean(valid_pf)) if valid_pf else 0.0
+        avg_sharpe   = float(np.mean([r["sharpe_ratio"] for r in all_results]))
+        worst_dd     = max(r["max_dd_pct"] for r in all_results)
+
+        print(f"  Total trades  : {total_trades}")
+        print(f"  Win rate      : {avg_wr:.1f}%")
+        print(f"  Avg PF        : {avg_pf:.2f}")
+        print(f"  Total P&L     : ${total_pnl:+,.0f}  (${INIT_EQUITY:,.0f} initial per symbol)")
+        print(f"  Worst MaxDD   : {worst_dd:.1f}%")
+        print(f"  Avg Sharpe    : {avg_sharpe:.2f}")
+
+        print()
+        print(f"  {'Symbol':<14} {'Trades':>6} {'WR%':>6} {'PF':>6} {'P&L':>10} {'MaxDD%':>7} {'Sharpe':>7} {'RF Acc':>7}")
+        print(f"  {'-'*65}")
+        for r in all_results:
+            print(f"  {r['symbol']:<14} {r['trades']:>6} {r['win_rate_pct']:>6.1f} "
+                  f"{r['profit_factor']:>6.2f} {r['total_pnl_usd']:>+10,.0f} "
+                  f"{r['max_dd_pct']:>7.1f} {r['sharpe_ratio']:>7.2f} "
+                  f"{r['rf_accuracy']:>7.1%}")
+
+        # --- Save -----------------------------------------------------------------
+        summary = [{k: v for k, v in r.items() if k != "trade_log"} for r in all_results]
+        out = {
+            "strategy":  "QNN_REGIME",
+            "period":    f"{BT_START.date()} -> {BT_END.date()}",
+            "symbols":   SYMBOLS,
+            "aggregate": {
+                "total_trades":      total_trades,
+                "win_rate_pct":      round(avg_wr, 1),
+                "avg_profit_factor": round(avg_pf, 2),
+                "total_pnl_usd":     round(total_pnl, 2),
+                "worst_maxdd_pct":   round(worst_dd, 2),
+                "avg_sharpe":        round(avg_sharpe, 2),
+            },
+            "per_symbol": summary,
+        }
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(out, f, indent=2, ensure_ascii=False)
+        saved = True
+        print(f"\n  Results saved -> {out_path}")
+        print("=" * 60)
+    finally:
+        mt5.shutdown()
+        if all_results and not saved:
+            summary = [{k: v for k, v in r.items() if k != "trade_log"} for r in all_results]
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(summary, f, indent=2, ensure_ascii=False)
 
 
 if __name__ == "__main__":

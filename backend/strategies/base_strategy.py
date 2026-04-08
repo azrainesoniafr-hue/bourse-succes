@@ -38,6 +38,8 @@ class StrategySignal:
             self.reasons = []
         if self.metadata is None:
             self.metadata = {}
+        if self.entry_price is not None and (pd.isna(self.entry_price) or self.entry_price <= 0):
+            raise ValueError(f"StrategySignal: invalid entry_price={self.entry_price}")
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary."""

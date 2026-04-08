@@ -432,81 +432,88 @@ def main():
     print("=" * 60)
 
     all_results = []
-
-    for symbol in SYMBOLS:
-        print(f"\n[{symbol}] Fetching data ...")
-
-        # Fetch large history: H4 ~2500 bars ≈ 2.5 years, M15 ~8000 bars, M5 ~2000
-        df_h4  = fetch_candles(symbol, TF_H4,  2500)
-        df_m15 = fetch_candles(symbol, TF_M15, 8000)
-        df_m5  = fetch_candles(symbol, TF_M5,  3000)
-
-        if df_h4 is None or len(df_h4) < 150:
-            print(f"  [SKIP] {symbol}: no H4 data")
-            continue
-        if df_m15 is None or len(df_m15) < 200:
-            print(f"  [SKIP] {symbol}: no M15 data")
-            continue
-
-        print(f"  Data: H4={len(df_h4)} bars, M15={len(df_m15)} bars, "
-              f"M5={len(df_m5) if df_m5 is not None else 'N/A'} bars")
-
-        res = run_backtest(symbol, df_h4, df_m15, df_m5)
-        if res:
-            all_results.append(res)
-
-    # -- Aggregate -------------------------------------------------------------
-    print("\n" + "=" * 60)
-    print("  AGGREGATE RESULTS")
-    print("=" * 60)
-
-    total_trades = sum(r.get("trades", 0) for r in all_results)
-    total_wins   = sum(r.get("wins",   0) for r in all_results)
-    total_pnl    = sum(r.get("total_pnl_usd", 0) for r in all_results)
-    avg_wr       = (total_wins / total_trades * 100) if total_trades > 0 else 0
-    avg_pf       = np.mean([r["profit_factor"] for r in all_results if "profit_factor" in r and r["profit_factor"] != float("inf")])
-    avg_sharpe   = np.mean([r["sharpe_ratio"] for r in all_results if "sharpe_ratio" in r])
-    max_dd_worst = max((r.get("max_dd_pct", 0) for r in all_results), default=0)
-
-    print(f"  Total trades : {total_trades}")
-    print(f"  Win rate     : {avg_wr:.1f}%")
-    print(f"  Avg PF       : {avg_pf:.2f}")
-    print(f"  Total P&L    : ${total_pnl:+,.0f}  (on $10,000 initial per symbol)")
-    print(f"  Worst MaxDD  : {max_dd_worst:.1f}%")
-    print(f"  Avg Sharpe   : {avg_sharpe:.2f}")
-    print()
-
-    # Per-symbol summary table
-    print(f"  {'Symbol':<14} {'Trades':>6} {'WR%':>6} {'PF':>6} {'P&L':>10} {'MaxDD%':>7} {'Sharpe':>7}")
-    print(f"  {'-'*60}")
-    for r in all_results:
-        if not r.get("trades"):
-            continue
-        print(f"  {r['symbol']:<14} {r['trades']:>6} {r['win_rate_pct']:>6.1f} "
-              f"{r['profit_factor']:>6.2f} {r['total_pnl_usd']:>+10,.0f} "
-              f"{r['max_dd_pct']:>7.1f} {r['sharpe_ratio']:>7.2f}")
-
-    # -- Save results ----------------------------------------------------------
+    saved = False
     out_path = os.path.join(os.path.dirname(__file__), "backtest_qnn_regime_results.json")
-    # Remove per-trade logs from JSON to keep it readable
-    summary = [{k: v for k, v in r.items() if k != "trade_log"} for r in all_results]
-    with open(out_path, "w") as f:
-        json.dump({
-            "strategy":      "QNN_REGIME",
-            "period":        f"{df_m15_bt.index[0].date() if all_results else 'N/A'} -> {df_m15.index[-1].date() if all_results else 'N/A'}",
-            "symbols":       SYMBOLS,
-            "aggregate": {
-                "total_trades": total_trades,
-                "win_rate_pct": round(avg_wr, 1),
-                "avg_profit_factor": round(float(avg_pf), 2),
-                "total_pnl_usd": round(total_pnl, 2),
-                "worst_maxdd_pct": round(max_dd_worst, 2),
-                "avg_sharpe": round(float(avg_sharpe), 2),
-            },
-            "per_symbol": summary,
-        }, f, indent=2)
-    print(f"\n  Results saved -> {out_path}")
-    print("=" * 60)
+
+    try:
+        for symbol in SYMBOLS:
+            print(f"\n[{symbol}] Fetching data ...")
+
+            # Fetch large history: H4 ~2500 bars ≈ 2.5 years, M15 ~8000 bars, M5 ~2000
+            df_h4  = fetch_candles(symbol, TF_H4,  2500)
+            df_m15 = fetch_candles(symbol, TF_M15, 8000)
+            df_m5  = fetch_candles(symbol, TF_M5,  3000)
+
+            if df_h4 is None or len(df_h4) < 150:
+                print(f"  [SKIP] {symbol}: no H4 data")
+                continue
+            if df_m15 is None or len(df_m15) < 200:
+                print(f"  [SKIP] {symbol}: no M15 data")
+                continue
+
+            print(f"  Data: H4={len(df_h4)} bars, M15={len(df_m15)} bars, "
+                  f"M5={len(df_m5) if df_m5 is not None else 'N/A'} bars")
+
+            res = run_backtest(symbol, df_h4, df_m15, df_m5)
+            if res:
+                all_results.append(res)
+
+        # -- Aggregate -------------------------------------------------------------
+        print("\n" + "=" * 60)
+        print("  AGGREGATE RESULTS")
+        print("=" * 60)
+
+        total_trades = sum(r.get("trades", 0) for r in all_results)
+        total_wins   = sum(r.get("wins",   0) for r in all_results)
+        total_pnl    = sum(r.get("total_pnl_usd", 0) for r in all_results)
+        avg_wr       = (total_wins / total_trades * 100) if total_trades > 0 else 0
+        avg_pf       = np.mean([r["profit_factor"] for r in all_results if "profit_factor" in r and r["profit_factor"] != float("inf")])
+        avg_sharpe   = np.mean([r["sharpe_ratio"] for r in all_results if "sharpe_ratio" in r])
+        max_dd_worst = max((r.get("max_dd_pct", 0) for r in all_results), default=0)
+
+        print(f"  Total trades : {total_trades}")
+        print(f"  Win rate     : {avg_wr:.1f}%")
+        print(f"  Avg PF       : {avg_pf:.2f}")
+        print(f"  Total P&L    : ${total_pnl:+,.0f}  (on $10,000 initial per symbol)")
+        print(f"  Worst MaxDD  : {max_dd_worst:.1f}%")
+        print(f"  Avg Sharpe   : {avg_sharpe:.2f}")
+        print()
+
+        # Per-symbol summary table
+        print(f"  {'Symbol':<14} {'Trades':>6} {'WR%':>6} {'PF':>6} {'P&L':>10} {'MaxDD%':>7} {'Sharpe':>7}")
+        print(f"  {'-'*60}")
+        for r in all_results:
+            if not r.get("trades"):
+                continue
+            print(f"  {r['symbol']:<14} {r['trades']:>6} {r['win_rate_pct']:>6.1f} "
+                  f"{r['profit_factor']:>6.2f} {r['total_pnl_usd']:>+10,.0f} "
+                  f"{r['max_dd_pct']:>7.1f} {r['sharpe_ratio']:>7.2f}")
+
+        # -- Save results ----------------------------------------------------------
+        summary = [{k: v for k, v in r.items() if k != "trade_log"} for r in all_results]
+        with open(out_path, "w") as f:
+            json.dump({
+                "strategy":      "QNN_REGIME",
+                "period":        f"{df_m15.index[0].date() if all_results else 'N/A'} -> {df_m15.index[-1].date() if all_results else 'N/A'}",
+                "symbols":       SYMBOLS,
+                "aggregate": {
+                    "total_trades": total_trades,
+                    "win_rate_pct": round(avg_wr, 1),
+                    "avg_profit_factor": round(float(avg_pf), 2),
+                    "total_pnl_usd": round(total_pnl, 2),
+                    "worst_maxdd_pct": round(max_dd_worst, 2),
+                    "avg_sharpe": round(float(avg_sharpe), 2),
+                },
+                "per_symbol": summary,
+            }, f, indent=2)
+        saved = True
+        print(f"\n  Results saved -> {out_path}")
+        print("=" * 60)
+    finally:
+        if all_results and not saved:
+            summary = [{k: v for k, v in r.items() if k != "trade_log"} for r in all_results]
+            with open(out_path, "w") as f:
+                json.dump(summary, f, indent=2)
 
 
 if __name__ == "__main__":
