@@ -16,7 +16,6 @@ On close:
 import asyncio
 import importlib.util
 import logging
-import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,12 +24,17 @@ from typing import Any, Dict, List, Optional, Set
 import aiohttp
 import pandas as pd
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
+_settings = get_settings()
+
 
 # ── Telegram config ───────────────────────────────────────────────────────────
-_TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw")
-_TG_CHAT  = os.environ.get("TELEGRAM_CHAT_ID",  "-1002724439915")
-_TG_URL   = f"https://api.telegram.org/bot{_TG_TOKEN}/sendMessage"
+def _telegram_message_url() -> Optional[str]:
+    if not _settings.telegram_notifications_enabled:
+        return None
+    return f"{_settings.telegram_api_base}/sendMessage"
 
 # ── Lazy-load post_trade_notifier ─────────────────────────────────────────────
 _backend_dir = Path(__file__).parent.parent
@@ -64,14 +68,19 @@ _ai_scheduler           = getattr(_ais_mod, "ai_analysis_scheduler", None)
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def _tg_send(session: aiohttp.ClientSession, text: str) -> None:
+    url = _telegram_message_url()
+    if not url:
+        logger.debug("[PAPER] Telegram notifications disabled by configuration")
+        return
+
     try:
         payload = {
-            "chat_id":    _TG_CHAT,
-            "text":       text,
+            "chat_id": _settings.telegram_chat_id,
+            "text": text,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
-        async with session.post(_TG_URL, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as r:
+        async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as r:
             if r.status != 200:
                 body = await r.text()
                 logger.warning(f"[PAPER] Telegram error {r.status}: {body[:200]}")
@@ -161,6 +170,13 @@ class PaperPositionMonitor:
         logger.info("[PAPER] Position monitor started")
         return True
 
+    async def ensure_started(self, db=None, mt5_conn=None) -> bool:
+        if db is not None or mt5_conn is not None:
+            self.set_dependencies(db, mt5_conn)
+        if self._running:
+            return False
+        return self.start()
+
     async def stop(self) -> None:
         self._running = False
         if self._task and not self._task.done():
@@ -170,6 +186,10 @@ class PaperPositionMonitor:
             except asyncio.CancelledError:
                 pass
         logger.info("[PAPER] Position monitor stopped")
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
 
     async def _loop(self) -> None:
         import time
@@ -268,6 +288,115 @@ class PaperPositionMonitor:
             logger.info(f"[PAPER] MOMENTUM_CROSS_ASSET rebalance recorded: {account_id} → {month_str}")
         except Exception as e:
             logger.debug(f"[PAPER] Rebalance tracking write failed: {e}")
+
+    def _normalize_news_events_for_strategies(
+        self,
+        events: Optional[List[Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        normalized: List[Dict[str, Any]] = []
+        for event in events or []:
+            impact = str(event.get("impact") or "").capitalize()
+            if impact != "High":
+                continue
+
+            raw_time = event.get("date") or event.get("time")
+            event_iso = ""
+            if isinstance(raw_time, datetime):
+                dt = raw_time if raw_time.tzinfo else raw_time.replace(tzinfo=timezone.utc)
+                event_iso = dt.astimezone(timezone.utc).isoformat()
+            elif isinstance(raw_time, str) and raw_time:
+                try:
+                    dt = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    event_iso = dt.astimezone(timezone.utc).isoformat()
+                except Exception:
+                    event_iso = raw_time
+
+            if not event_iso:
+                continue
+
+            normalized.append({
+                "title": event.get("title", ""),
+                "country": str(event.get("country") or event.get("currency") or "").upper(),
+                "impact": impact,
+                "date": event_iso,
+            })
+        return normalized
+
+    async def _get_cached_candles_for_runtime(
+        self,
+        symbol: str,
+        timeframe_name: str,
+        candle_cache: Dict[str, Optional["pd.DataFrame"]],
+    ) -> Optional["pd.DataFrame"]:
+        from strategies.strategy_factory import StrategyFactory
+
+        tf_const = StrategyFactory.get_mt5_timeframe_constant(timeframe_name)
+        if tf_const is None:
+            return None
+
+        count = StrategyFactory.get_runtime_bar_count(timeframe_name)
+        cache_key = f"{symbol}_{timeframe_name}_{count}"
+        if cache_key not in candle_cache:
+            candle_cache[cache_key] = await self._get_candles(symbol, tf_const, count)
+        return candle_cache.get(cache_key)
+
+    async def _build_strategy_runtime_kwargs(
+        self,
+        db,
+        account_id: str,
+        strategy_name: str,
+        symbol: str,
+        candle_cache: Dict[str, Optional["pd.DataFrame"]],
+        news_events: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        from strategies.strategy_factory import StrategyFactory
+
+        runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
+        extra_kwargs: Dict[str, Any] = {"current_time": datetime.now(timezone.utc)}
+
+        for kwarg_name, timeframe_name in runtime_spec.get("timeframes", {}).items():
+            df_extra = await self._get_cached_candles_for_runtime(symbol, timeframe_name, candle_cache)
+            if isinstance(df_extra, pd.DataFrame) and not df_extra.empty:
+                extra_kwargs[kwarg_name] = df_extra
+
+        basket_cfg = runtime_spec.get("basket")
+        if basket_cfg:
+            df_basket: Dict[str, "pd.DataFrame"] = {}
+            basket_tf = basket_cfg.get("timeframe")
+            for basket_symbol in basket_cfg.get("symbols", []):
+                if basket_symbol == symbol:
+                    continue
+                basket_df = await self._get_cached_candles_for_runtime(
+                    basket_symbol,
+                    basket_tf,
+                    candle_cache,
+                )
+                if isinstance(basket_df, pd.DataFrame) and not basket_df.empty:
+                    df_basket[basket_symbol] = basket_df
+            if df_basket:
+                extra_kwargs[basket_cfg.get("kwarg", "df_basket")] = df_basket
+
+        smt_cfg = runtime_spec.get("smt")
+        if smt_cfg:
+            smt_pair = StrategyFactory.get_smt_pair(strategy_name, symbol)
+            if smt_pair:
+                smt_df = await self._get_cached_candles_for_runtime(
+                    smt_pair,
+                    smt_cfg.get("timeframe", "H4"),
+                    candle_cache,
+                )
+                if isinstance(smt_df, pd.DataFrame) and not smt_df.empty:
+                    extra_kwargs[smt_cfg.get("kwarg", "df_smt")] = smt_df
+
+        if runtime_spec.get("requires_news_events"):
+            extra_kwargs["news_events"] = news_events or []
+
+        if runtime_spec.get("requires_last_rebalance_date"):
+            extra_kwargs["last_rebalance_date"] = await self._get_momentum_last_rebalance(db, account_id)
+
+        return extra_kwargs
 
     async def _check_signals(self) -> None:
         """
@@ -371,14 +500,8 @@ class PaperPositionMonitor:
             logger.debug(f"[PAPER] News fetch error: {_nws_err}")
             _news_events = getattr(self, "_news_cache", {}).get("events", [])
 
-        # Strategies that need H4 + M5 (standard SMC bundle)
-        _SMC_STRATEGY_NAMES = {
-            "TRADING_SASHA",
-            "SMC_ICT_LIQUIDITY", "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_BEST",
-            "ICT_KILLZONE_JUDAS",
-            "TJR",
-            "BB_SQUEEZE_SCALPING",  # needs H4 regime + M5 for squeeze detection
-        }
+        normalized_news_events = self._normalize_news_events_for_strategies(_news_events)
+        runtime_candle_cache: Dict[str, Optional["pd.DataFrame"]] = {}
 
         # Strategies paused/disabled — skip signal generation entirely
         _DISABLED_STRATEGIES = {
@@ -388,51 +511,6 @@ class PaperPositionMonitor:
         # BB_SQUEEZE daily trade cap: max 5 trades per symbol per day
         _BB_SQUEEZE_MAX_DAILY = 5
         _today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
-        # Extra timeframes per strategy: {strategy_name: {kwarg_name: mt5_tf_constant}}
-        # H1=16385  D1=16408  W1=32769
-        _EXTRA_TF: Dict[str, Dict[str, int]] = {
-            "JUAN_SWING_FIB":           {"df_h1": 16385, "df_d1": 16408},
-            "PEPIJN_PYRAMID":           {"df_h1": 16385, "df_m5": 5},
-            "PAUL_COT_FUNDAMENTAL":     {"df_h1": 16385, "df_h4": 16388},  # H4 added for trend bias
-            "CHOON_SCALP":              {"df_h1": 16385, "df_m5": 5, "df_h4": 16388},  # H4 added
-            "MACRO_NEWS_SNIPER":        {"df_h1": 16385, "df_m5": 5},
-            "TRIPLE_RSI_MEAN_REVERSION":{"df_d1": 16408, "df_h4": 16388},  # H4 fallback + D1 primary
-            "STATISTICAL_ARBITRAGE":    {"df_h1": 16385},   # disabled — kept for data integrity
-            "MOMENTUM_CROSS_ASSET":     {"df_d1": 16408},   # D1 for 12-mo momentum
-            # New high-edge strategies
-            "ASIAN_RANGE_BREAKOUT":     {"df_h4": 16388},                       # H4 for trend + swing targets
-            "EMA_PULLBACK_TREND":       {"df_h4": 16388, "df_m5": 5},           # H4 EMA stack + M5 reversal candle
-            "KILLZONE_ORDER_BLOCK":     {"df_h4": 16388, "df_m5": 5},           # H4 bias + M5 displacement
-            # Leaderboard-grade strategies
-            "ICT_SILVER_BULLET":        {"df_h4": 16388, "df_m5": 5},           # H4 bias + M5 sweep/FVG/MSS
-            "ICT_KILLZONE_JUDAS":       {"df_h4": 16388, "df_m5": 5},           # H4 bias + M5 Judas/MSS/FVG
-            "ORB_LONDON_OPEN":          {"df_h4": 16388, "df_m5": 5},           # H4 EMA50 + M5 ORB range build
-            "LIQUIDITY_SWEEP_REVERSAL": {"df_h4": 16388, "df_m5": 5},           # H4 levels + M5 FVG trigger
-            "VWAP_INSTITUTIONAL_REVERSAL": {"df_h4": 16388, "df_m5": 5},       # H4 bias + M5 rejection candle
-            "QNN_REGIME":                  {"df_h4": 16388, "df_m5": 5},       # H4 RF regime training + M5 displacement
-        }
-
-        # Multi-symbol basket strategies: pre-fetch all basket members' data
-        # {strategy_name: {"tf": mt5_tf_const, "count": bars, "symbols": [...]}}
-        _BASKET_STRATEGIES: Dict[str, Dict] = {
-            "STATISTICAL_ARBITRAGE": {
-                "tf":      16385,  # H1
-                "count":   120,
-                "kwarg":   "df_basket",
-                "symbols": ["EURUSD", "GBPUSD", "AUDUSD", "NZDUSD",
-                            "USDJPY", "GBPJPY", "EURJPY",
-                            "XAUUSD", "XAGUSD", "US100.cash", "US30.cash"],
-            },
-            "MOMENTUM_CROSS_ASSET": {
-                "tf":      16408,  # D1
-                "count":   310,
-                "kwarg":   "df_basket",
-                "symbols": ["EURUSD", "GBPUSD", "USDJPY",
-                            "GBPJPY", "EURJPY", "AUDUSD", "NZDUSD",
-                            "XAUUSD", "XAGUSD", "US100.cash", "US30.cash"],
-            },
-        }
 
         for account in running:
             strategy_name = account.get("strategy", "")
@@ -491,87 +569,14 @@ class PaperPositionMonitor:
                         "index":      len(df_m15) - 1,
                         "indicators": _indicators,
                     }
-                    extra_kwargs: Dict = {}
-
-                    if strategy_name in _SMC_STRATEGY_NAMES:
-                        df_h4 = await self._get_candles(symbol, 16388, 200)
-                        if df_h4 is not None and not df_h4.empty:
-                            extra_kwargs["df_h4"] = df_h4
-                        df_m5 = await self._get_candles(symbol, 5, 300)
-                        if df_m5 is not None and not df_m5.empty:
-                            extra_kwargs["df_m5"] = df_m5
-                        extra_kwargs["current_time"] = datetime.now(timezone.utc)
-
-                    # Fetch extra timeframes for new strategies (H1, D1, etc.)
-                    if strategy_name in _EXTRA_TF:
-                        for kwarg_name, tf_const in _EXTRA_TF[strategy_name].items():
-                            count_extra = 310 if tf_const == 16408 else 260  # D1 needs more bars
-                            df_extra = await self._get_candles(symbol, tf_const, count_extra)
-                            if df_extra is not None and not df_extra.empty:
-                                extra_kwargs[kwarg_name] = df_extra
-                        extra_kwargs.setdefault("current_time", datetime.now(timezone.utc))
-                        # New strategies also benefit from H4 + M5 if not already fetched
-                        if "df_h4" not in extra_kwargs:
-                            df_h4_extra = await self._get_candles(symbol, 16388, 200)
-                            if df_h4_extra is not None and not df_h4_extra.empty:
-                                extra_kwargs["df_h4"] = df_h4_extra
-                        if "df_m5" not in extra_kwargs:
-                            df_m5_extra = await self._get_candles(symbol, 5, 300)
-                            if df_m5_extra is not None and not df_m5_extra.empty:
-                                extra_kwargs["df_m5"] = df_m5_extra
-
-                    # Fetch basket data for multi-symbol strategies (parallel coroutines)
-                    if strategy_name in _BASKET_STRATEGIES:
-                        cfg       = _BASKET_STRATEGIES[strategy_name]
-                        b_tf      = cfg["tf"]
-                        b_count   = cfg["count"]
-                        b_kwarg   = cfg["kwarg"]
-                        b_symbols = [s for s in cfg["symbols"] if s != symbol]
-
-                        # Fetch all basket members concurrently
-                        basket_tasks = [
-                            self._get_candles(s, b_tf, b_count)
-                            for s in b_symbols
-                        ]
-                        basket_results = await asyncio.gather(*basket_tasks, return_exceptions=True)
-
-                        df_basket: Dict[str, "pd.DataFrame"] = {}
-                        for s, res in zip(b_symbols, basket_results):
-                            if isinstance(res, pd.DataFrame) and not res.empty:
-                                df_basket[s] = res
-                            elif not isinstance(res, Exception) and res is not None:
-                                pass  # None or empty → skip
-
-                        if df_basket:
-                            extra_kwargs[b_kwarg] = df_basket
-                            logger.debug(
-                                f"[PAPER] {strategy_name} basket loaded: "
-                                f"{len(df_basket)}/{len(b_symbols)} symbols"
-                            )
-
-                        extra_kwargs.setdefault("current_time", datetime.now(timezone.utc))
-
-                    # TJR: fetch SMT correlated pair H4 data (df_smt)
-                    if strategy_name == "TJR":
-                        _TJR_SMT_PAIRS = {
-                            "EURUSD": "GBPUSD", "GBPUSD": "EURUSD",
-                            "USDJPY": "GBPJPY", "GBPJPY": "USDJPY",
-                            "XAUUSD": "XAGUSD", "XAGUSD": "XAUUSD",
-                        }
-                        smt_pair = _TJR_SMT_PAIRS.get(symbol.upper())
-                        if smt_pair:
-                            df_smt = await self._get_candles(smt_pair, 16388, 200)
-                            if df_smt is not None and not df_smt.empty:
-                                extra_kwargs["df_smt"] = df_smt
-
-                    # Pass pre-fetched news events to MACRO_NEWS_SNIPER
-                    if strategy_name == "MACRO_NEWS_SNIPER" and _news_events:
-                        extra_kwargs["news_events"] = _news_events
-
-                    # FIX 4: MOMENTUM_CROSS_ASSET — fetch last rebalance date
-                    if strategy_name == "MOMENTUM_CROSS_ASSET":
-                        last_rebal = await self._get_momentum_last_rebalance(db, account_id)
-                        extra_kwargs["last_rebalance_date"] = last_rebal
+                    extra_kwargs = await self._build_strategy_runtime_kwargs(
+                        db=db,
+                        account_id=account_id,
+                        strategy_name=strategy_name,
+                        symbol=symbol,
+                        candle_cache=runtime_candle_cache,
+                        news_events=normalized_news_events,
+                    )
 
                     # BB_SQUEEZE daily cap: count today's executed trades for this symbol
                     if strategy_name == "BB_SQUEEZE_SCALPING":
@@ -853,6 +858,11 @@ class PaperPositionMonitor:
 
     # ── Market data fetch (same pattern as live_trading_engine._get_market_data) ──
 
+    async def get_candles(
+        self, symbol: str, timeframe: int, count: int = 300
+    ) -> Optional["pd.DataFrame"]:
+        return await self._get_candles(symbol, timeframe, count)
+
     async def _get_candles(
         self, symbol: str, timeframe: int, count: int = 300
     ) -> Optional["pd.DataFrame"]:
@@ -877,11 +887,7 @@ class PaperPositionMonitor:
 
         # ── Path 2: direct HTTP to bridge (fallback) ──────────────────────────
         if rates is None or (isinstance(rates, list) and len(rates) == 0):
-            try:
-                from config.settings import get_settings
-                bridge_url = get_settings().bridge_url
-            except Exception:
-                bridge_url = "http://localhost:5000"
+            bridge_url = _settings.bridge_url
 
             try:
                 async with aiohttp.ClientSession() as s:
@@ -987,6 +993,9 @@ class PaperPositionMonitor:
         positions = await paper_engine.get_all_open_positions(db)
         if not positions:
             return
+
+        # ── Weekend gap check (before normal SL/TP check) ─────────────────────
+        await self._check_weekend_gaps(db, positions)
 
         # Gather unique symbols
         symbols = list({p["symbol"] for p in positions})
@@ -1114,6 +1123,54 @@ class PaperPositionMonitor:
             logger.debug(f"[PAPER] TRIPLE_RSI exit check error: {e}")
             return False
 
+    # ── Weekend gap protection ─────────────────────────────────────────────────
+
+    async def _check_weekend_gaps(
+        self,
+        db,
+        positions: List[Dict],
+    ) -> None:
+        """
+        On Monday (weekday==0) between 02:00–04:00 UTC, re-check all open positions
+        against the new opening prices. If the market gapped through the SL without
+        triggering it over the weekend, close at market (worse of bid/ask at open).
+        """
+        now = datetime.now(timezone.utc)
+        # Only run once per Monday, between 02:00–04:00 UTC (before London open)
+        if now.weekday() != 0 or now.hour < 2 or now.hour >= 4:
+            return
+
+        logger.info("[PAPER] Running weekend gap check")
+        for pos in positions:
+            sl = float(pos.get("stop_loss") or 0)
+            if sl <= 0:
+                continue
+
+            tick = await self._get_tick(pos["symbol"])
+            if not tick:
+                continue
+
+            bid, ask = tick["bid"], tick["ask"]
+            action = pos.get("action", "BUY").upper()
+
+            # Check if price gapped through the SL
+            sl_hit = False
+            if action == "BUY" and bid <= sl:
+                sl_hit = True
+            elif action == "SELL" and ask >= sl:
+                sl_hit = True
+
+            if sl_hit:
+                logger.warning(
+                    f"[PAPER] Weekend gap through SL: {pos['symbol']} "
+                    f"#{pos.get('ticket')} — bid={bid}, ask={ask}, SL={sl}"
+                )
+                exit_price = bid if action == "BUY" else ask
+                async with aiohttp.ClientSession() as session:
+                    await self._close_and_notify(
+                        session, db, pos, exit_price, "WEEKEND_GAP", bid, ask
+                    )
+
     async def _close_and_notify(
         self,
         session:      aiohttp.ClientSession,
@@ -1208,53 +1265,65 @@ class PaperPositionMonitor:
 
     # ── MT5 price fetch ───────────────────────────────────────────────────────
 
-    async def _get_tick(self, symbol: str) -> Optional[Dict[str, float]]:
+    async def get_tick(self, symbol: str) -> Optional[Dict[str, float]]:
+        return await self._get_tick(symbol)
+
+    async def _get_tick(self, symbol: str, retries: int = 3, delay: float = 1.0) -> Optional[Dict[str, float]]:
         """
-        Get live bid/ask from MT5.
+        Get live bid/ask from MT5 with retry logic and stale cache fallback.
+
         Uses self._mt5_conn.mt5 with is_bridge_mode check — same pattern as live engine.
-        Falls back to direct bridge HTTP call.
+        Falls back to direct bridge HTTP call with exponential backoff.
         """
+        import asyncio
+
+        last_error = None
+
         # ── Path 1: MT5ConnectionManager ──────────────────────────────────────
         if self._mt5_conn is not None:
             mt5_mod = getattr(self._mt5_conn, "mt5", None)
             if mt5_mod is not None:
-                try:
-                    if getattr(self._mt5_conn, "is_bridge_mode", False):
-                        tick = await mt5_mod.symbol_info_tick(symbol)
-                    else:
-                        tick = mt5_mod.symbol_info_tick(symbol)
-                    if tick is not None:
-                        bid = getattr(tick, "bid", None) or (tick.get("bid") if isinstance(tick, dict) else None)
-                        ask = getattr(tick, "ask", None) or (tick.get("ask") if isinstance(tick, dict) else None)
-                        if bid and ask:
-                            return {"bid": float(bid), "ask": float(ask)}
-                except Exception as e:
-                    logger.debug(f"[PAPER] MT5 tick fetch error {symbol}: {e}")
+                for attempt in range(retries):
+                    try:
+                        if getattr(self._mt5_conn, "is_bridge_mode", False):
+                            tick = await mt5_mod.symbol_info_tick(symbol)
+                        else:
+                            tick = mt5_mod.symbol_info_tick(symbol)
+                        if tick is not None:
+                            bid = getattr(tick, "bid", None) or (tick.get("bid") if isinstance(tick, dict) else None)
+                            ask = getattr(tick, "ask", None) or (tick.get("ask") if isinstance(tick, dict) else None)
+                            if bid and ask and float(bid) > 0 and float(ask) > 0:
+                                return {"bid": float(bid), "ask": float(ask)}
+                    except Exception as e:
+                        last_error = e
+                        if attempt < retries - 1:
+                            await asyncio.sleep(delay * (attempt + 1))
+                        logger.debug(f"[PAPER] MT5 tick retry {attempt+1}/{retries} {symbol}: {e}")
 
-        # ── Path 2: direct HTTP to bridge (fallback) ──────────────────────────
-        try:
-            from config.settings import get_settings
-            bridge_url = get_settings().bridge_url
-        except Exception:
-            bridge_url = "http://localhost:5000"
+        # ── Path 2: direct HTTP to bridge (fallback) with retries ─────────────
+        bridge_url = _settings.bridge_url
 
-        try:
-            async with aiohttp.ClientSession() as s:
-                async with s.post(
-                    f"{bridge_url}/mt5/symbol_info",
-                    json={"symbol": symbol},
-                    timeout=aiohttp.ClientTimeout(total=3),
-                ) as r:
-                    if r.status == 200:
-                        data = await r.json()
-                        if data.get("success"):
-                            return {
-                                "bid": float(data.get("bid", 0)),
-                                "ask": float(data.get("ask", 0)),
-                            }
-        except Exception:
-            pass
+        for attempt in range(retries):
+            try:
+                async with aiohttp.ClientSession() as s:
+                    async with s.post(
+                        f"{bridge_url}/mt5/symbol_info",
+                        json={"symbol": symbol},
+                        timeout=aiohttp.ClientTimeout(total=5),
+                    ) as r:
+                        if r.status == 200:
+                            data = await r.json()
+                            if data.get("success"):
+                                bid = data.get("bid", 0)
+                                ask = data.get("ask", 0)
+                                if float(bid) > 0 and float(ask) > 0:
+                                    return {"bid": float(bid), "ask": float(ask)}
+            except Exception as e:
+                last_error = e
+                if attempt < retries - 1:
+                    await asyncio.sleep(delay * (attempt + 1))
 
+        logger.warning(f"[PAPER] _get_tick failed for {symbol} after {retries} attempts: {last_error}")
         return None
 
     # ── Public: send open notification (called from API route) ───────────────

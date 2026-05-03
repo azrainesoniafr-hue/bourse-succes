@@ -1,3 +1,5 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
 """
 Mock MetaTrader5 module for development and testing
 This allows the system to run without actual MT5 connection
@@ -6,7 +8,8 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 from typing import Optional, Tuple, List, Dict, Any
-import os
+
+from config.settings import get_settings
 
 # Constants — must match real MetaTrader5 module values
 TIMEFRAME_M1 = 1
@@ -35,22 +38,23 @@ _TF_TO_MINUTES = {
     1: 1, 5: 5, 15: 15, 30: 30, 60: 60, 240: 240, 1440: 1440,
 }
 
+_settings = get_settings()
+
+
 class MT5MockState:
     """Global state for mock MT5"""
     connected = False
-    
-    # Helper function to safely get MT5_LOGIN as int
+
     @staticmethod
     def _get_default_login():
-        login_str = os.getenv('MT5_LOGIN', '1520980948')
-        # Handle empty string from .env file
-        if not login_str or login_str.strip() == '':
-            return 1520980948  # Default demo account
+        login_str = (_settings.mt5_login or "").strip()
+        if not login_str:
+            return 0
         try:
             return int(login_str)
         except ValueError:
-            return 1520980948  # Fallback if invalid
-    
+            return 0
+
     account_info = {
         "balance": 10000.0,  # Default balance for FTMO accounts
         "equity": 10000.0,
@@ -58,7 +62,7 @@ class MT5MockState:
         "margin": 0.0,
         "margin_free": 10000.0,
         "account": None,  # Will be set in __init__ or initialize()
-        "server": os.getenv('MT5_SERVER', 'FTMO-Demo') or 'FTMO-Demo'
+        "server": (_settings.mt5_server or 'MOCK-SERVER')
     }
     positions = []
     orders = []
@@ -85,9 +89,10 @@ def initialize(login: Optional[int] = None, password: Optional[str] = None, serv
     
     # Try to get real balance from MT5 if available
     try:
-        import os
-        USE_REAL_MT5 = os.getenv('USE_REAL_MT5', 'false').lower() == 'true'
-        if USE_REAL_MT5 and login and password and server:
+        if _settings.use_real_mt5 and login and password and server:
+
+
+
             try:
                 import MetaTrader5 as mt5
                 if mt5.initialize() and mt5.login(login, password=password, server=server):

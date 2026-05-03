@@ -7,10 +7,28 @@ Test rapide du backtest Walk-Forward
 import sys
 from pathlib import Path
 
-# Add backend to path
-sys.path.insert(0, str(Path(__file__).parent / 'backend'))
+# Force UTF-8 console output to avoid Windows cp1252 UnicodeEncodeError
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from backtest_walk_forward import BacktestWalkForward
+# Add project root to path so mitnick_backtest_walk_forward can find FTMO_SMC_ICT_BEST.py
+sys.path.insert(0, str(Path(__file__).parent))
+
+from backend.mitnick_backtest_walk_forward import BacktestWalkForward
+
+
+def metric(d, canonical, legacy=None, default=0.0):
+    value = d.get(canonical)
+    if isinstance(value, (int, float)):
+        return value
+    if legacy:
+        legacy_value = d.get(legacy)
+        if isinstance(legacy_value, (int, float)):
+            return legacy_value
+    return default
+
 
 def test_walk_forward():
     """Test rapide sur 1 semaine"""
@@ -50,22 +68,22 @@ def test_walk_forward():
         print(f"   ✓ HOLD signals: {'OUI' if has_hold else 'NON'}")
         
         if results['total_trades'] > 0:
-            print(f"   ✓ Win Rate: {results['win_rate_pct']:.1f}%")
-            print(f"   ✓ Return: {results['total_return_pct']:+.2f}%")
+            print(f"   ✓ Win Rate: {metric(results, 'win_rate', 'win_rate_pct'):.1f}%")
+            print(f"   ✓ Return: {metric(results, 'total_return', 'total_return_pct'):+.2f}%")
     else:
         print(f"   ✗ ERREUR: {results['error']}")
-        return False
+        assert False, results['error']
     
     print("\n" + "="*70)
     print("✅ TEST RÉUSSI!")
     print("="*70 + "\n")
     
-    return True
+    assert 'error' not in results
 
 if __name__ == "__main__":
     try:
-        success = test_walk_forward()
-        sys.exit(0 if success else 1)
+        test_walk_forward()
+        sys.exit(0)
     except Exception as e:
         print(f"\n❌ ERREUR: {e}")
         import traceback

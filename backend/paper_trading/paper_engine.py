@@ -36,9 +36,10 @@ async def _init_ticket_counter(db) -> None:
     for col_name in ["paper_positions", "paper_trades"]:
         pipeline = [{"$group": {"_id": None, "max_t": {"$max": "$ticket"}}}]
         async for doc in db[col_name].aggregate(pipeline):
-            if doc.get("max_t") and doc["max_t"] > max_ticket:
+            if doc.get("max_t") and doc["max_t"] >= TICKET_OFFSET and doc["max_t"] > max_ticket:
                 max_ticket = doc["max_t"]
-    _ticket_counter = max_ticket - TICKET_OFFSET
+    # Never go negative — only count from paper tickets (>= TICKET_OFFSET)
+    _ticket_counter = max(0, max_ticket - TICKET_OFFSET)
     _ticket_initialized = True
     logger.info(f"[PAPER] Ticket counter initialized: next ticket will be {TICKET_OFFSET + _ticket_counter + 1}")
 
@@ -342,6 +343,11 @@ class PaperTradingEngine:
     ) -> Optional[Dict]:
         """
         Close a paper position.  Returns the closed trade dict or None.
+
+        entry_price comes from the stored position — it is the mid price at open.
+        exit_price is the real market price (bid for BUY, ask for SELL) already
+        inclusive of spread. P&L is computed from (exit_price - entry) so spread
+        cost is borne once at entry (via commission in open_position), not again here.
         """
         if db is None:
             return None
