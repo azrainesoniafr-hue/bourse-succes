@@ -4,6 +4,8 @@ Backtest API routes.
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
+import asyncio
+import uuid
 
 from config.logging_config import get_logger
 from models.backtest_models import (
@@ -23,71 +25,198 @@ router = APIRouter(prefix="/backtest", tags=["Backtest"])
 _result_cache: Dict[str, Any] = {}
 
 
+def _get_walk_forward_runner():
+    """Load the optional walk-forward runner lazily so it cannot crash API startup."""
+    try:
+        # mitnick_backtest_walk_forward.py uses FTMO_SMC_ICT_BEST.py from same dir
+        from mitnick_backtest_walk_forward import BacktestWalkForward
+    except Exception as e:
+        logger.error(f"Walk-forward module unavailable: {e}")
+        raise RuntimeError(f"Walk-forward module unavailable: {e}") from e
+    return BacktestWalkForward
+
+
+def _build_job_doc(job_id: str, config: BacktestConfigRequest, job_type: str) -> Dict[str, Any]:
+    return {
+        "id": job_id,
+        "strategy_name": config.strategy_name,
+        "symbol": config.symbol,
+        "timeframe": config.timeframe,
+        "type": job_type,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+async def _persist_job(job_doc: Dict[str, Any], db: Optional[AsyncIOMotorDatabase]) -> None:
+    if db is None:
+        return
+    try:
+        await db.backtest_jobs.insert_one(job_doc)
+    except Exception as e:
+        logger.warning(f"Could not save job to DB: {e}")
+
+
+async def _update_job_status(
+    job_id: str,
+    db: Optional[AsyncIOMotorDatabase],
+    **fields: Any,
+) -> None:
+    if db is None:
+        return
+    try:
+        await db.backtest_jobs.update_one({"id": job_id}, {"$set": fields})
+    except Exception as e:
+        logger.warning(f"Could not update job {job_id}: {e}")
+
+
+async def _store_result(
+    job_id: str,
+    result_dict: Dict[str, Any],
+    db: Optional[AsyncIOMotorDatabase],
+) -> None:
+    _result_cache[job_id] = result_dict
+    if db is None:
+        return
+    try:
+        # Insert a COPY so pymongo's _id mutation doesn't corrupt the original
+        doc = dict(result_dict)
+        await db.backtest_results.insert_one(doc)
+    except Exception as e:
+        logger.warning(f"Could not save to DB: {e}")
+
+
 async def run_backtest_background(
     job_id: str,
     config: BacktestConfig,
     db: Optional[AsyncIOMotorDatabase]
 ):
-    """
-    Background task for backtest execution.
-    
-    Args:
-        job_id: Job identifier
-        config: Backtest configuration
-        db: Database instance (optional)
-    """
+    """Background task for standard backtest execution."""
     try:
-        # Update job status to running
-        if db is not None:
-            await db.backtest_jobs.update_one(
-                {"id": job_id},
-                {"$set": {
-                    "status": "running",
-                    "started_at": datetime.now(timezone.utc).isoformat()
-                }}
-            )
-        
-        # Execute backtest
-        engine = BacktestEngine(DataProvider())
+        await _update_job_status(
+            job_id,
+            db,
+            status="running",
+            started_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        engine = BacktestEngine(DataProvider(use_mock=True))
         result = await engine.run_backtest(config, job_id)
-        
-        # Save result
         result_dict = result.to_dict()
-        
-        if db is not None:
-            try:
-                await db.backtest_results.insert_one(result_dict)
-                await db.backtest_jobs.update_one(
-                    {"id": job_id},
-                    {"$set": {
-                        "status": "completed",
-                        "completed_at": datetime.now(timezone.utc).isoformat(),
-                        "result_id": result.id
-                    }}
-                )
-            except Exception as db_err:
-                logger.warning(f"Could not save to DB: {db_err}")
-                _result_cache[job_id] = result_dict
-        else:
-            _result_cache[job_id] = result_dict
-        
+
+        await _store_result(job_id, result_dict, db)
+        await _update_job_status(
+            job_id,
+            db,
+            status="completed",
+            completed_at=datetime.now(timezone.utc).isoformat(),
+            result_id=result.id,
+        )
+
         logger.info(f"✅ Backtest {job_id} completed successfully")
-        
+
     except Exception as e:
         logger.error(f"❌ Backtest {job_id} failed: {e}")
-        
-        if db is not None:
-            try:
-                await db.backtest_jobs.update_one(
-                    {"id": job_id},
-                    {"$set": {
-                        "status": "failed",
-                        "error": str(e),
-                        "completed_at": datetime.now(timezone.utc).isoformat()
-                    }}
-                )
-            except:
-                pass
+        await _update_job_status(
+            job_id,
+            db,
+            status="failed",
+            error=str(e),
+            completed_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+async def run_walk_forward_background(
+    job_id: str,
+    config: BacktestConfigRequest,
+    db: Optional[AsyncIOMotorDatabase],
+):
+    """Background task for dedicated walk-forward execution."""
+    try:
+        await _update_job_status(
+            job_id,
+            db,
+            status="running",
+            started_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        BacktestWalkForward = _get_walk_forward_runner()
+        runner = BacktestWalkForward(
+            symbol=config.symbol,
+            start_date=config.start_date,
+            end_date=config.end_date,
+            initial_capital=config.initial_capital,
+        )
+        raw_result = await asyncio.to_thread(runner.run)
+
+        if raw_result.get("error"):
+            raise ValueError(raw_result["error"])
+
+        total_return = raw_result.get("total_return")
+        if total_return is None:
+            total_return = raw_result.get("total_return_pct", 0.0)
+
+        win_rate = raw_result.get("win_rate")
+        if win_rate is None:
+            win_rate = raw_result.get("win_rate_pct", 0.0)
+
+        max_drawdown = raw_result.get("max_drawdown")
+        if max_drawdown is None:
+            max_drawdown = abs(raw_result.get("max_drawdown_pct", 0.0))
+
+        result_id = str(uuid.uuid4())
+        result_dict = {
+            "id": result_id,
+            "job_id": job_id,
+            "result_type": "walk_forward",
+            "strategy_name": raw_result.get("strategy_name", config.strategy_name),
+            "symbol": raw_result.get("symbol", config.symbol),
+            "timeframe": raw_result.get("timeframe", config.timeframe),
+            "initial_capital": raw_result.get("initial_capital", config.initial_capital),
+            "final_capital": raw_result.get("final_capital", config.initial_capital),
+            "total_trades": raw_result.get("total_trades", 0),
+            "winning_trades": raw_result.get("winning_trades", 0),
+            "losing_trades": raw_result.get("losing_trades", 0),
+            "win_rate": win_rate,
+            "profit_factor": raw_result.get("profit_factor", 1.0),
+            "max_drawdown": max_drawdown,
+            "sharpe_ratio": raw_result.get("sharpe_ratio", 0.0),
+            "total_return": total_return,
+            "trades": raw_result.get("trades", []),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "total_signals": raw_result.get("total_signals"),
+            "signals_buy": raw_result.get("signals_buy"),
+            "signals_sell": raw_result.get("signals_sell"),
+            "signals_hold": raw_result.get("signals_hold"),
+            "signal_execution_rate": raw_result.get("signal_execution_rate"),
+            "signal_logs": raw_result.get("signal_logs"),
+            "equity_curve": raw_result.get("equity_curve"),
+            "metadata": {
+                "period": raw_result.get("period"),
+                "job_type": "walk_forward",
+            },
+        }
+
+        await _store_result(job_id, result_dict, db)
+        await _update_job_status(
+            job_id,
+            db,
+            status="completed",
+            completed_at=datetime.now(timezone.utc).isoformat(),
+            result_id=result_id,
+        )
+
+        logger.info(f"✅ Walk-forward {job_id} completed successfully")
+
+    except Exception as e:
+        logger.error(f"❌ Walk-forward {job_id} failed: {e}")
+        await _update_job_status(
+            job_id,
+            db,
+            status="failed",
+            error=str(e),
+            completed_at=datetime.now(timezone.utc).isoformat(),
+        )
 
 
 @router.post("/run", response_model=BacktestJobResponse)
@@ -101,8 +230,6 @@ async def start_backtest(
     
     Returns immediately with job ID. Check status with GET /backtest/job/{job_id}.
     """
-    import uuid
-    
     job_id = str(uuid.uuid4())
     
     # Create backtest config
@@ -117,30 +244,17 @@ async def start_backtest(
         parameters=config.parameters
     )
     
-    # Save job to database
-    if db is not None:
-        try:
-            job_doc = {
-                "id": job_id,
-                "strategy_name": config.strategy_name,
-                "symbol": config.symbol,
-                "timeframe": config.timeframe,
-                "status": "pending",
-                "created_at": datetime.now(timezone.utc).isoformat()
-            }
-            await db.backtest_jobs.insert_one(job_doc)
-        except Exception as e:
-            logger.warning(f"Could not save job to DB: {e}")
-    
-    # Schedule background task
+    await _persist_job(_build_job_doc(job_id, config, "backtest"), db)
+
     background_tasks.add_task(run_backtest_background, job_id, bt_config, db)
-    
+
     logger.info(f"🔄 Backtest job {job_id} scheduled")
-    
+
     return BacktestJobResponse(
         job_id=job_id,
         status="pending",
-        message=f"Backtest job created for {config.strategy_name} on {config.symbol}"
+        message=f"Backtest job created for {config.strategy_name} on {config.symbol}",
+        job_type="backtest",
     )
 
 
@@ -154,8 +268,6 @@ async def run_backtest_sync(
     
     Use for quick backtests or when you need immediate results.
     """
-    import uuid
-    
     job_id = str(uuid.uuid4())
     
     # Create backtest config
@@ -172,18 +284,13 @@ async def run_backtest_sync(
     
     try:
         # Execute backtest synchronously
-        engine = BacktestEngine(DataProvider())
+        engine = BacktestEngine(DataProvider(use_mock=True))
         result = await engine.run_backtest(bt_config, job_id)
         
-        # Save result to database
-        if db is not None:
-            try:
-                result_dict = result.to_dict()
-                await db.backtest_results.insert_one(result_dict)
-            except Exception as e:
-                logger.warning(f"Could not save result to DB: {e}")
-        
-        return BacktestResultResponse(**result.to_dict())
+        result_dict = result.to_dict()
+        await _store_result(job_id, result_dict, db)
+
+        return BacktestResultResponse(**result_dict)
         
     except Exception as e:
         logger.error(f"Backtest execution failed: {e}")
@@ -212,12 +319,15 @@ async def get_backtest_job(
     
     # Check in-memory cache
     if job_id in _result_cache:
+        cached = _result_cache[job_id]
         return {
             "success": True,
             "job": {
                 "id": job_id,
                 "status": "completed",
-                "result_available": True
+                "result_available": True,
+                "result_id": cached.get("id"),
+                "type": cached.get("result_type", "backtest"),
             }
         }
     
@@ -336,42 +446,21 @@ async def run_walk_forward_backtest(
     db: Optional[AsyncIOMotorDatabase] = Depends(get_database),
 ):
     """
-    Run a walk-forward backtest.
-    Splits the date range into windows and trains / tests sequentially.
+    Run a dedicated walk-forward backtest job.
     """
-    import uuid
+    try:
+        _get_walk_forward_runner()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
 
     job_id = str(uuid.uuid4())
 
-    bt_config = BacktestConfig(
-        strategy_name=config.strategy_name,
-        symbol=config.symbol,
-        timeframe=config.timeframe,
-        start_date=config.start_date,
-        end_date=config.end_date,
-        initial_capital=config.initial_capital,
-        risk_per_trade=config.risk_per_trade,
-        parameters={**(config.parameters or {}), "walk_forward": True},
+    await _persist_job(_build_job_doc(job_id, config, "walk_forward"), db)
+    background_tasks.add_task(run_walk_forward_background, job_id, config, db)
+
+    return BacktestJobResponse(
+        job_id=job_id,
+        status="pending",
+        message=f"Walk-forward backtest started for {config.strategy_name} on {config.symbol}",
+        job_type="walk_forward",
     )
-
-    if db is not None:
-        try:
-            await db.backtest_jobs.insert_one({
-                "id": job_id,
-                "strategy_name": config.strategy_name,
-                "symbol": config.symbol,
-                "timeframe": config.timeframe,
-                "type": "walk_forward",
-                "status": "pending",
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            })
-        except Exception as e:
-            logger.warning(f"Could not save WF job: {e}")
-
-    background_tasks.add_task(run_backtest_background, job_id, bt_config, db)
-
-    return {
-        "success": True,
-        "job_id": job_id,
-        "message": f"Walk-forward backtest started for {config.strategy_name} on {config.symbol}",
-    }
