@@ -16,7 +16,7 @@ if hasattr(sys.stderr, "reconfigure"):
 # Add project root to path so mitnick_backtest_walk_forward can find FTMO_SMC_ICT_BEST.py
 sys.path.insert(0, str(Path(__file__).parent))
 
-from backend.mitnick_backtest_walk_forward import BacktestWalkForward
+from mitnick_backtest_walk_forward import BacktestWalkForward
 
 
 def metric(d, canonical, legacy=None, default=0.0):

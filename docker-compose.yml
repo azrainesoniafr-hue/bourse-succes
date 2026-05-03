@@ -25,10 +25,7 @@ services:
       # Database
       MONGODB_URL: mongodb://mongodb:27017
       MONGODB_DATABASE: msi_meta5_db
-      # MT5 credentials (override secrets.env to escape $ correctly for Docker)
-      MT5_LOGIN: "1512652037"
-      MT5_PASSWORD: "G@!rh@?KW2"
-      MT5_SERVER: "FTMO-Demo"
+      # MT5 credentials must come from env_file, not from versioned compose config
       # Bridge Configuration
       BRIDGE_URL: http://host.docker.internal:5000
       BRIDGE_TIMEOUT: 5
@@ -53,6 +50,7 @@ services:
       - ./backend:/app
       - ./backend/logs:/app/logs
       - ./backtest-data:/backtest-data:ro
+      - ./FTMO_SMC_ICT_BEST.py:/app/FTMO_SMC_ICT_BEST.py:ro
     command: uvicorn server:app --host 0.0.0.0 --port 8000
 
   frontend:
