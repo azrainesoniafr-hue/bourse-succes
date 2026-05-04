@@ -112,6 +112,13 @@ const TradingChart = ({ log }) => {
   const [atrValues, setAtrValues] = useState([]);
   const [premiumDiscount, setPremiumDiscount] = useState(null);
 
+  // Additional indicator data from API (VWAP, BB, Volume Profile)
+  const [vwapValues, setVwapValues] = useState([]);
+  const [bbUpper, setBbUpper] = useState([]);
+  const [bbLower, setBbLower] = useState([]);
+  const [bbBasis, setBbBasis] = useState([]);
+  const [volumeProfile, setVolumeProfile] = useState(null);
+
   // Indicator visibility toggles (auto-saved to database)
   const [indicatorSettings, setIndicatorSettings] = useState({
     showMAFast: true,
@@ -127,7 +134,66 @@ const TradingChart = ({ log }) => {
     showATR: false,
     showPremiumDiscount: false,
     showJudasLevels: true,
+    // New per-strategy indicators:
+    showVWAP: false,
+    showBB: false,
+    showVolumeProfile: false,
+    showFibLevels: true,
+    showKillzones: false,
+    showQWI: false,
+    showRegimeVol: false,
+    showRSIMulti: false,
   });
+
+  // ─── Strategy → default indicator visibility map ───────────────────────────
+  const STRATEGY_VISIBILITY = {
+    RSI:                   { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: true,  showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    EMA_PULLBACK_TREND:     { showMAFast: true,  showMASlow: true,  showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: true,  showSessions: false, showATR: true,  showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    MovingAverage:         { showMAFast: true,  showMASlow: true,  showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: true,  showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    ASIAN_RANGE_BREAKOUT:  { showMAFast: true,  showMASlow: true,  showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    ORB_LONDON_OPEN:       { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    LIQUIDITY_SWEEP_REVERSAL: { showMAFast: false, showMASlow: false, showBOS: true, showCHoCH: true, showFVG: true, showOB: true, showEQH: true, showEQL: true, showSweep: true, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    TJR:                   { showMAFast: false, showMASlow: false, showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: true,  showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    SMC_ICT_LIQUIDITY:     { showMAFast: true,  showMASlow: true,  showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: true,  showSessions: false, showATR: true,  showPremiumDiscount: true,  showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: false },
+    SMC_ICT:               { showMAFast: true,  showMASlow: true,  showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: true,  showSessions: false, showATR: true,  showPremiumDiscount: true,  showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: false },
+    SMC_ICT_BEST:          { showMAFast: true,  showMASlow: true,  showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: true,  showSessions: false, showATR: true,  showPremiumDiscount: true,  showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: false },
+    SMC_ICT_BOOST:         { showMAFast: true,  showMASlow: true,  showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: true,  showSessions: false, showATR: true,  showPremiumDiscount: true,  showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: false },
+    TRADING_SASHA:        { showMAFast: false, showMASlow: false, showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: true,  showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: true  },
+    KILLZONE_ORDER_BLOCK:  { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: true,  showOB: true,  showEQH: false, showEQL: false, showSweep: false, showSessions: true,  showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: true  },
+    ICT_SILVER_BULLET:     { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: true,  showOB: true,  showEQH: true,  showEQL: true,  showSweep: true,  showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    VWAP_INSTITUTIONAL_REVERSAL: { showMAFast: true,  showMASlow: true,  showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: true,  showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    VolumeProfile_FTMO:    { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: true,  showFibLevels: false, showKillzones: false },
+    BB_SQUEEZE_SCALPING:   { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: true,  showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    CHOON_SCALP:           { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: true,  showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    PEPIJN_PYRAMID:        { showMAFast: false, showMASlow: false, showBOS: true,  showCHoCH: true,  showFVG: true,  showOB: true,  showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: false },
+    JUAN_SWING_FIB:        { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: false },
+    MACRO_NEWS_SNIPER:     { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: true,  showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    PAUL_COT_FUNDAMENTAL:  { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: true,  showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    MOMENTUM_CROSS_ASSET:  { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    QNN_REGIME:            { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    TRIPLE_RSI_MEAN_REVERSION: { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    STATISTICAL_ARBITRATION: { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    ICT_KILLZONE_JUDAS:    { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: true,  showOB: false, showEQH: true,  showEQL: true,  showSweep: true,  showSessions: true,  showATR: false, showPremiumDiscount: false, showJudasLevels: true,  showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: true  },
+    TREND_RSI_PULLBACK:    { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+  };
+
+  // Apply strategy defaults when log changes (but preserve user toggles they've changed)
+  const strategyKey = log?.strategy_name || 'default';
+  useEffect(() => {
+    const strategyDefaults = STRATEGY_VISIBILITY[strategyKey] || {};
+    setIndicatorSettings(prev => {
+      const next = { ...prev };
+      // Apply strategy defaults for all keys in the map
+      Object.entries(strategyDefaults).forEach(([key, value]) => {
+        // Only apply the strategy default if the user hasn't explicitly changed this key
+        // We detect this by checking if the current value equals what the "default" would be
+        // For simplicity: always apply strategy defaults for known strategy, only on first switch
+        next[key] = value;
+      });
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [strategyKey]);
 
   // Load indicator settings from database on mount
   useEffect(() => {
@@ -190,6 +256,13 @@ const TradingChart = ({ log }) => {
           // Store ATR values and Premium/Discount zones
           setAtrValues(response.data.atr_values || []);
           setPremiumDiscount(response.data.premium_discount || null);
+
+          // Store additional indicator data
+          setVwapValues(response.data.vwap_values || []);
+          setBbUpper(response.data.bb_upper || []);
+          setBbLower(response.data.bb_lower || []);
+          setBbBasis(response.data.bb_basis || []);
+          setVolumeProfile(response.data.volume_profile || null);
 
           console.log(`📊 Zones: FVG=${response.data.fvg_bullish_zones?.length + response.data.fvg_bearish_zones?.length || 0}, OB=${response.data.ob_bullish_zones?.length + response.data.ob_bearish_zones?.length || 0}, EQH=${response.data.eqh_zones?.length || 0}, EQL=${response.data.eql_zones?.length || 0}`);
           console.log(`📊 Indicators: BOS=${response.data.indicators_snapshot?.bos_events?.length || 0} events, CHoCH=${response.data.indicators_snapshot?.choch_events?.length || 0} events, Liquidity=${response.data.indicators_snapshot?.liquidity_bullish || response.data.indicators_snapshot?.liquidity_bearish ? 'Yes' : 'No'}`);
@@ -588,6 +661,165 @@ const TradingChart = ({ log }) => {
           scaleMargins: { top: 0.85, bottom: 0.02 },
         });
         atrSeries.setData(atrData);
+      }
+    }
+
+    // ========== VWAP (Institutional Reversal + other VWAP strategies) ==========
+    if (indicatorSettings.showVWAP && vwapValues && vwapValues.length > 0) {
+      const vwapData = [];
+      for (let i = 0; i < visibleData.length; i++) {
+        const idx = candlestickData.indexOf(candlestickData.find(c => c.time === visibleData[i].time));
+        const vw = idx >= 0 ? vwapValues[idx] : null;
+        if (vw !== null && vw !== undefined) {
+          vwapData.push({ time: visibleData[i].time, value: vw });
+        }
+      }
+      if (vwapData.length > 0) {
+        const vwapSeries = chart.addLineSeries({
+          color: '#06b6d4', // Cyan
+          lineWidth: 2,
+          lineStyle: 0,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          crosshairMarkerVisible: true,
+          title: 'VWAP',
+        });
+        vwapSeries.setData(vwapData);
+
+        // ±1σ / ±2σ / ±2.5σ deviation bands
+        const sdBands = [
+          { label: '+1σ', factor: 1, color: 'rgba(6, 182, 212, 0.25)', style: 1 },
+          { label: '-1σ', factor: -1, color: 'rgba(6, 182, 212, 0.25)', style: 1 },
+          { label: '+2σ', factor: 2, color: 'rgba(6, 182, 212, 0.15)', style: 2 },
+          { label: '-2σ', factor: -2, color: 'rgba(6, 182, 212, 0.15)', style: 2 },
+          { label: '+2.5σ', factor: 2.5, color: 'rgba(6, 182, 212, 0.08)', style: 3 },
+          { label: '-2.5σ', factor: -2.5, color: 'rgba(6, 182, 212, 0.08)', style: 3 },
+        ];
+        sdBands.forEach(({ label, factor, color, style }) => {
+          const bandData = [];
+          for (let i = 0; i < visibleData.length; i++) {
+            const idx = candlestickData.indexOf(candlestickData.find(c => c.time === visibleData[i].time));
+            const vw = idx >= 0 ? vwapValues[idx] : null;
+            const bbVal = factor > 0 ? (bbUpper[idx] ?? null) : (bbLower[idx] ?? null);
+            if (vw !== null && bbVal !== null) {
+              const spread = bbVal - (bbBasis[idx] ?? vw);
+              const bandVal = vw + factor * spread / 2;
+              bandData.push({ time: visibleData[i].time, value: bandVal });
+            }
+          }
+          if (bandData.length > 0) {
+            const bandSeries = chart.addLineSeries({
+              color,
+              lineWidth: 1,
+              lineStyle: style,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+              title: label,
+            });
+            bandSeries.setData(bandData);
+          }
+        });
+      }
+    }
+
+    // ========== BOLLINGER BANDS (BB_SQUEEZE_SCALPING, CHOON_SCALP) ==========
+    if (indicatorSettings.showBB && bbUpper && bbLower && bbBasis) {
+      const bbUpperData = [];
+      const bbLowerData = [];
+      const bbBasisData = [];
+      for (let i = 0; i < visibleData.length; i++) {
+        const idx = candlestickData.indexOf(candlestickData.find(c => c.time === visibleData[i].time));
+        if (idx >= 0 && bbUpper[idx] !== null && bbLower[idx] !== null) {
+          bbUpperData.push({ time: visibleData[i].time, value: bbUpper[idx] });
+          bbLowerData.push({ time: visibleData[i].time, value: bbLower[idx] });
+          if (bbBasis[idx] !== null) {
+            bbBasisData.push({ time: visibleData[i].time, value: bbBasis[idx] });
+          }
+        }
+      }
+      if (bbUpperData.length > 0) {
+        const bbUpperSeries = chart.addLineSeries({
+          color: '#9333ea', // Purple
+          lineWidth: 1,
+          lineStyle: 0,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          title: 'BB Upper',
+        });
+        bbUpperSeries.setData(bbUpperData);
+
+        const bbLowerSeries = chart.addLineSeries({
+          color: '#9333ea',
+          lineWidth: 1,
+          lineStyle: 0,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          title: 'BB Lower',
+        });
+        bbLowerSeries.setData(bbLowerData);
+
+        if (bbBasisData.length > 0) {
+          const bbBasisSeries = chart.addLineSeries({
+            color: '#a855f7', // Lighter purple for basis
+            lineWidth: 1,
+            lineStyle: 2,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+            title: 'BB Basis',
+          });
+          bbBasisSeries.setData(bbBasisData);
+        }
+      }
+    }
+
+    // ========== VOLUME PROFILE (VolumeProfile_FTMO) ==========
+    if (indicatorSettings.showVolumeProfile && volumeProfile && volumeProfile.poc !== null) {
+      const { poc, vah, val } = volumeProfile;
+      if (poc !== null && poc !== undefined) {
+        const addVPLevel = (price, color, title) => {
+          if (typeof price !== 'number' || !Number.isFinite(price)) return;
+          candlestickSeries.createPriceLine({
+            price,
+            color,
+            lineWidth: 2,
+            lineStyle: 1, // dotted
+            axisLabelVisible: true,
+            title,
+          });
+        };
+        addVPLevel(poc, '#facc15', `POC ${formatFixed(poc, 5)}`);
+        if (vah !== null && vah !== undefined) addVPLevel(vah, '#ef4444', `VAH ${formatFixed(vah, 5)}`);
+        if (val !== null && val !== undefined) addVPLevel(val, '#10b981', `VAL ${formatFixed(val, 5)}`);
+      }
+    }
+
+    // ========== FIBONACCI LEVELS (PEPIJN_PYRAMID, JUAN_SWING_FIB, SMC variants) ==========
+    // Draw Fib levels 50%, 61.8%, 78.6% using premiumDiscount swing range
+    if (indicatorSettings.showFibLevels && premiumDiscount && premiumDiscount.swing_high && premiumDiscount.swing_low) {
+      const fibHigh = toFiniteNumber(premiumDiscount.swing_high);
+      const fibLow = toFiniteNumber(premiumDiscount.swing_low);
+      if (fibHigh !== null && fibLow !== null && fibHigh !== fibLow) {
+        const range = fibHigh - fibLow;
+        const fibLevels = [
+          { label: '50%', pct: 0.50, color: '#6b7280' },
+          { label: '61.8%', pct: 0.618, color: '#9ca3af' },
+          { label: '78.6%', pct: 0.786, color: '#4b5563' },
+        ];
+        fibLevels.forEach(({ label, pct, color }) => {
+          const fibPrice = fibLow + range * pct;
+          candlestickSeries.createPriceLine({
+            price: fibPrice,
+            color,
+            lineWidth: 1,
+            lineStyle: 2,
+            axisLabelVisible: true,
+            title: `${label} ${formatFixed(fibPrice, 5)}`,
+          });
+        });
       }
     }
 
@@ -1104,7 +1336,7 @@ const TradingChart = ({ log }) => {
         chartRef.current = null;
       }
     };
-  }, [log, currentBarIndex, isDarkTheme, drawingMode, candlestickData, indicatorSettings, indicatorsSnapshot, fvgBullishZones, fvgBearishZones, obBullishZones, obBearishZones, eqhZones, eqlZones, atrValues, premiumDiscount]);
+  }, [log, currentBarIndex, isDarkTheme, drawingMode, candlestickData, indicatorSettings, indicatorsSnapshot, fvgBullishZones, fvgBearishZones, obBullishZones, obBearishZones, eqhZones, eqlZones, atrValues, premiumDiscount, vwapValues, bbUpper, bbLower, bbBasis, volumeProfile]);
 
   // ========== FEATURE 4: PLAYBACK CONTROLS ==========
   const handlePlayPause = () => {
@@ -1368,8 +1600,67 @@ const TradingChart = ({ log }) => {
           >
             Judas
           </Button>
+          <Button
+            onClick={() => setIndicatorSettings(prev => ({ ...prev, showVWAP: !prev.showVWAP }))}
+            size="sm"
+            variant={indicatorSettings.showVWAP ? 'default' : 'outline'}
+            className={indicatorSettings.showVWAP ? 'bg-cyan-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white border-white/20'}
+          >
+            VWAP
+          </Button>
+          <Button
+            onClick={() => setIndicatorSettings(prev => ({ ...prev, showBB: !prev.showBB }))}
+            size="sm"
+            variant={indicatorSettings.showBB ? 'default' : 'outline'}
+            className={indicatorSettings.showBB ? 'bg-purple-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white border-white/20'}
+          >
+            BB
+          </Button>
+          <Button
+            onClick={() => setIndicatorSettings(prev => ({ ...prev, showVolumeProfile: !prev.showVolumeProfile }))}
+            size="sm"
+            variant={indicatorSettings.showVolumeProfile ? 'default' : 'outline'}
+            className={indicatorSettings.showVolumeProfile ? 'bg-yellow-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white border-white/20'}
+          >
+            VolProf
+          </Button>
+          <Button
+            onClick={() => setIndicatorSettings(prev => ({ ...prev, showFibLevels: !prev.showFibLevels }))}
+            size="sm"
+            variant={indicatorSettings.showFibLevels ? 'default' : 'outline'}
+            className={indicatorSettings.showFibLevels ? 'bg-gray-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white border-white/20'}
+          >
+            Fibs
+          </Button>
+          <Button
+            onClick={() => setIndicatorSettings(prev => ({ ...prev, showKillzones: !prev.showKillzones }))}
+            size="sm"
+            variant={indicatorSettings.showKillzones ? 'default' : 'outline'}
+            className={indicatorSettings.showKillzones ? 'bg-teal-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white border-white/20'}
+          >
+            KZ
+          </Button>
         </div>
       </div>
+
+      {/* ========== VOLUME PROFILE BADGE ========== */}
+      {indicatorSettings.showVolumeProfile && volumeProfile && volumeProfile.poc !== null && (
+        <div className="flex items-center gap-3 px-4 py-2">
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">
+            POC {formatFixed(volumeProfile.poc, 5)}
+          </span>
+          {volumeProfile.vah !== null && (
+            <span className="px-3 py-1 rounded-full text-xs font-bold bg-red-500/20 text-red-400 border border-red-500/30">
+              VAH {formatFixed(volumeProfile.vah, 5)}
+            </span>
+          )}
+          {volumeProfile.val !== null && (
+            <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-500/20 text-green-400 border border-green-500/30">
+              VAL {formatFixed(volumeProfile.val, 5)}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* ========== PREMIUM/DISCOUNT ZONE BADGE ========== */}
       {indicatorSettings.showPremiumDiscount && premiumDiscount && premiumZone && (

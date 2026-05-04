@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import TradingChart from "@/components/TradingChart";
 import MetricsPanel from "@/components/MetricsPanel";
+import { replayMode } from "../replayMode.js";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -48,14 +49,29 @@ const ReplayTV = () => {
   const [almostExecutedExpanded, setAlmostExecutedExpanded] = useState(true);
   const [notExecutedExpanded, setNotExecutedExpanded] = useState(true);
 
+  // Paper/Live mode filter (global state — persists across re-renders, NOT in localStorage)
+  const [modeFilter, setModeFilter] = useState('ALL');
+
+  // Subscribe to global replayMode changes
+  useEffect(() => {
+    setModeFilter(replayMode.get());
+    const unsub = replayMode.subscribe((val) => setModeFilter(val));
+    return unsub;
+  }, []);
+
   useEffect(() => {
     fetchSignalLogs();
-  }, [filters]);
+  }, [filters, modeFilter]);
 
   useEffect(() => {
     fetchRegisteredStrategies();
     fetchAvailableFilters();
   }, []);
+
+  const handleModeChange = (mode) => {
+    replayMode.set(mode);
+    setModeFilter(mode);
+  };
 
   const fetchRegisteredStrategies = async () => {
     try {
@@ -102,17 +118,43 @@ const ReplayTV = () => {
         const res = await axios.get(`${API}/live/signal-logs?${nonExecParams.toString()}`);
         logs = res.data.logs || [];
       } else {
-        // "all": fetch both in parallel and merge
+        // Fetch both live AND paper signals, then apply modeFilter client-side
+      let liveLogs = [];
+      let paperLogs = [];
+
+      if (modeFilter === 'ALL' || modeFilter === 'LIVE') {
         const [execRes, nonExecRes] = await Promise.all([
           axios.get(`${API}/live/signal-logs?${executedParams.toString()}`),
           axios.get(`${API}/live/signal-logs?${nonExecParams.toString()}`)
         ]);
-        const execLogs = execRes.data.logs || [];
-        const nonExecLogs = nonExecRes.data.logs || [];
-        // Merge and sort by timestamp desc
-        logs = [...execLogs, ...nonExecLogs].sort(
-          (a, b) => new Date(b.timestamp) - new Date(a.timestamp)
-        );
+        const execL = execRes.data.logs || [];
+        const nonExecL = nonExecRes.data.logs || [];
+        liveLogs = [...execL, ...nonExecL].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      }
+
+      if (modeFilter === 'ALL' || modeFilter === 'PAPER') {
+        try {
+          // Paper signals: account_id required, no executed filter
+          // Get first paper account_id from localStorage or use default
+          const paperAccounts = JSON.parse(localStorage.getItem('paper_accounts') || '[]');
+          const accountId = paperAccounts[0]?.id || 'default_paper_account';
+
+          const paperParams = new URLSearchParams();
+          if (filters.symbol && filters.symbol !== "all") paperParams.append("symbol_filter", filters.symbol);
+          if (filters.strategy && filters.strategy !== "all") paperParams.append("strategy", filters.strategy);
+          if (filters.signal_type && filters.signal_type !== "all") paperParams.append("signal_filter", filters.signal_type);
+          paperParams.append("account_id", accountId);
+          paperParams.append("hours", filters.hours > 0 ? filters.hours : "0");
+          paperParams.append("limit", "500");
+
+          const res = await axios.get(`${API}/paper/signals?${paperParams.toString()}`);
+          paperLogs = res.data.logs || [];
+        } catch {
+          // paper endpoint may not be available
+        }
+      }
+
+      logs = [...liveLogs, ...paperLogs].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
       }
 
       setSignalLogs(logs);
@@ -161,6 +203,12 @@ const ReplayTV = () => {
     not_executed: signalLogs.filter(log => !log.signal_executed && !log.almost_executed)
   };
 
+  // Mode filter buttons (PAPER / LIVE / ALL) using global replayMode
+  const handleModeChange = (mode) => {
+    replayMode.set(mode);
+    setModeFilter(mode);
+  };
+
   return (
     <div className="h-screen flex flex-col overflow-hidden">
       {/* Header */}
@@ -176,6 +224,31 @@ const ReplayTV = () => {
       {/* Performance Metrics Bar */}
       <div className="px-6 py-2 border-b border-white/10 bg-[#0a0e27]">
         <MetricsPanel />
+      </div>
+
+      {/* Paper/Live/All Toggle */}
+      <div className="px-6 py-2 border-b border-white/10 bg-[#0a0e27] flex items-center gap-3">
+        <span className="text-xs text-gray-400 font-semibold">Mode:</span>
+        {['PAPER', 'LIVE', 'ALL'].map((mode) => (
+          <button
+            key={mode}
+            onClick={() => handleModeChange(mode)}
+            className={`px-3 py-1 rounded text-xs font-bold transition-all border ${
+              modeFilter === mode
+                ? mode === 'PAPER'
+                  ? 'bg-blue-600 text-white border-blue-500'
+                  : mode === 'LIVE'
+                  ? 'bg-red-600 text-white border-red-500'
+                  : 'bg-emerald-600 text-white border-emerald-500'
+                : 'bg-white/5 text-gray-400 border-white/10 hover:bg-white/10'
+            }`}
+          >
+            {mode}
+          </button>
+        ))}
+        <span className="text-[10px] text-gray-500 ml-auto">
+          {signalLogs.length} signal{signalLogs.length !== 1 ? 's' : ''} loaded
+        </span>
       </div>
 
       {/* Main Content: Split Layout */}
@@ -443,6 +516,8 @@ const ReplayTV = () => {
 // Compact Signal Card Component
 const CompactSignalCard = ({ log, isSelected, onClick }) => {
   const signalColor = log.signal === "BUY" ? "emerald" : log.signal === "SELL" ? "red" : "blue";
+  const isPaper = log.is_paper === true;
+  const isLive = !isPaper && log.signal_executed === true;
 
   return (
     <div
@@ -455,6 +530,16 @@ const CompactSignalCard = ({ log, isSelected, onClick }) => {
     >
       <div className="flex items-start justify-between mb-1">
         <div className="flex items-center gap-1">
+          {isPaper && (
+            <span className="px-1 py-0 rounded text-[9px] font-bold bg-blue-600 text-white">
+              P
+            </span>
+          )}
+          {isLive && (
+            <span className="px-1 py-0 rounded text-[9px] font-bold bg-red-600 text-white">
+              L
+            </span>
+          )}
           <Badge
             variant="outline"
             className={`text-${signalColor}-400 border-${signalColor}-400/30 text-xs px-1 py-0`}
@@ -465,7 +550,7 @@ const CompactSignalCard = ({ log, isSelected, onClick }) => {
         </div>
         <span className="text-gray-500 text-[10px]">{log.timeframe}</span>
       </div>
-      
+
       <p className="text-gray-400 text-[10px] truncate">{log.strategy_name}</p>
       <p className="text-gray-500 text-[10px]">
         {new Date(log.timestamp).toLocaleTimeString()}
@@ -554,6 +639,18 @@ const DetailedSignalView = ({ log }) => {
               >
                 {log.signal_executed ? "Executed" : "Not Executed"}
               </Badge>
+            </div>
+            <div>
+              <p className="text-[10px] text-gray-400 mb-1">Mode</p>
+              {log.is_paper ? (
+                <span className="px-2 py-1 rounded text-xs font-bold bg-blue-600 text-white">
+                  PAPER
+                </span>
+              ) : (
+                <span className="px-2 py-1 rounded text-xs font-bold bg-red-600 text-white">
+                  LIVE
+                </span>
+              )}
             </div>
           </div>
 

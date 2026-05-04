@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from typing import Optional, Dict, Any, List
 
 from config.logging_config import get_logger
+from config.settings import get_settings
 from models.api_models import (
     LiveTradingStatusResponse,
     StartLiveTradingRequest,
@@ -15,35 +16,68 @@ from trading.live_trading_engine import get_live_trading_engine, LiveTradingEngi
 from database.connection import get_database
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from strategies.strategy_factory import StrategyFactory
+from strategy_validation.validation_engine import get_validation_strategies
 
 logger = get_logger("live_trading_routes")
+settings = get_settings()
 router = APIRouter(prefix="/live", tags=["Live Trading"])
 
 # ---- In-memory store for user preferences ----
-_DEFAULT_ENABLED_STRATEGIES: Dict[str, bool] = {
-    "TRADING_SASHA":             True,
-    "TJR":                       False,
-    "SMC_ICT_BEST":              False,
-    "SMC_ICT_LIQUIDITY":         False,
-    "SMC_ICT":                   False,
-    "SMC_ICT_BOOST":             False,
-    "ICT_KILLZONE_JUDAS":        False,
-    "BB_SQUEEZE_SCALPING":       False,
-    "TRIPLE_RSI_MEAN_REVERSION": False,
-    "JUAN_SWING_FIB":            False,
-    "PEPIJN_PYRAMID":            False,
-    "PAUL_COT_FUNDAMENTAL":      False,
-    "CHOON_SCALP":               False,
-    "MACRO_NEWS_SNIPER":         False,
-    "STATISTICAL_ARBITRAGE":     False,
-    "MOMENTUM_CROSS_ASSET":      False,
-    "VolumeProfile_FTMO":        True,   # ✅ Validated: IS Sharpe~4.8, WF pass~96%
-    "MovingAverage":             False,
-    "RSI":                       False,
-    "RSI2_MEAN_REVERSION_EDGE":  False,  # D1 Edge — RSI(2) mean reversion
-    "EMA_TREND_PULLBACK_EDGE":   False,  # D1 Edge — EMA crossover + pullback
-    "BOLLINGER_REVERSION_EDGE":  False,  # D1 Edge — Bollinger bands reversion
+_DEFAULT_STRATEGY_OVERRIDES: Dict[str, bool] = {
+    "TRADING_SASHA": True,
 }
+
+_LIVE_ONLY_STRATEGIES: List[str] = [
+    "SMC_ICT",
+    "SMC_ICT_BOOST",
+    "BB_SQUEEZE_SCALPING",
+    "TRIPLE_RSI_MEAN_REVERSION",
+    "JUAN_SWING_FIB",
+    "PEPIJN_PYRAMID",
+    "PAUL_COT_FUNDAMENTAL",
+    "CHOON_SCALP",
+    "STATISTICAL_ARBITRAGE",
+]
+
+
+def get_live_strategy_names() -> List[str]:
+    """Return the normalized strategy names exposed by live-trading preferences/UI."""
+    names: List[str] = []
+    seen = set()
+
+    for name in [*get_validation_strategies(), *_LIVE_ONLY_STRATEGIES]:
+        if name not in seen:
+            names.append(name)
+            seen.add(name)
+
+    return names
+
+
+def get_live_strategy_options() -> List[Dict[str, Any]]:
+    """Return live-trading strategy options with canonical-name metadata."""
+    registered = set(StrategyFactory.list_strategies())
+    options: List[Dict[str, Any]] = []
+
+    for name in get_live_strategy_names():
+        canonical_name = StrategyFactory.resolve_name(name)
+        info = StrategyFactory.get_strategy_info(canonical_name)
+        options.append({
+            "name": name,
+            "canonical_name": canonical_name,
+            "registered": canonical_name in registered,
+            "description": info.get("description", "") if info else "",
+        })
+
+    return options
+
+
+def _default_enabled_strategies() -> Dict[str, bool]:
+    defaults = {name: False for name in get_live_strategy_names()}
+    defaults.update(_DEFAULT_STRATEGY_OVERRIDES)
+    return defaults
+
+
+_DEFAULT_ENABLED_STRATEGIES: Dict[str, bool] = _default_enabled_strategies()
 
 # Reset to clean defaults on every server restart — avoids stale
 # state from old sessions that enabled non-existent strategy names.
@@ -119,13 +153,6 @@ async def start_live_trading(
             "symbols": status.get("active_symbols", []),
             "already_running": True
         }
-
-    # Pre-flight: MT5 connection check
-    if not engine.mt5_conn.is_connected:
-        raise HTTPException(
-            status_code=400,
-            detail="MT5 not connected. Make sure mt5_bridge_service.py is running on port 5000."
-        )
 
     # Start engine
     try:
@@ -522,7 +549,7 @@ async def get_signal_log_stats(
 async def get_enabled_strategies(
     db: Optional[AsyncIOMotorDatabase] = Depends(get_database)
 ):
-    """Get user-enabled strategies."""
+    """Get user-enabled strategies and the normalized live strategy options."""
     global _user_enabled_strategies
 
     # Try to load from DB first
@@ -534,7 +561,10 @@ async def get_enabled_strategies(
         except Exception:
             pass
 
-    return {"enabled_strategies": _user_enabled_strategies}
+    return {
+        "enabled_strategies": _user_enabled_strategies,
+        "strategies": get_live_strategy_options(),
+    }
 
 
 @router.post("/strategies")
@@ -1227,7 +1257,80 @@ async def get_candles(
         fvg_bullish_zones, fvg_bearish_zones = detect_fvg(candles)
         ob_bullish_zones, ob_bearish_zones = detect_order_blocks(candles)
         eqh_zones, eql_zones, sweep_events = detect_eqh_eql_and_sweeps(candles)
-        
+
+        # ===== ATR, MA, VWAP, Bollinger Bands, Volume Profile (for strategy-specific chart elements) =====
+        import statistics as _stats
+        atr_values = []
+        ma_fast_values = []
+        ma_slow_values = []
+        vwap_accum = 0.0
+        vol_accum = 0.0
+        bb_upper = []
+        bb_lower = []
+        bb_basis = []
+        vwap_values = []
+        for i in range(len(candles)):
+            hi, lo, cl = candles[i]["high"], candles[i]["low"], candles[i]["close"]
+            tr = max(hi - lo, abs(hi - candles[i - 1]["close"]) if i > 0 else 0, abs(lo - candles[i - 1]["close"]) if i > 0 else 0)
+            if i < 13:
+                atr_values.append(None)
+            else:
+                window_trs = [max(candles[j]["high"] - candles[j]["low"], abs(candles[j]["high"] - candles[j - 1]["close"]) if j > 0 else 0, abs(candles[j]["low"] - candles[j - 1]["close"]) if j > 0 else 0) for j in range(max(0, i - 13), i + 1)]
+                atr_values.append(sum(window_trs) / len(window_trs))
+
+            if i < 19:
+                ma_fast_values.append(None)
+            else:
+                ma_fast_values.append(sum(candles[j]["close"] for j in range(i - 19, i + 1)) / 20)
+            if i < 49:
+                ma_slow_values.append(None)
+            else:
+                ma_slow_values.append(sum(candles[j]["close"] for j in range(i - 49, i + 1)) / 50)
+
+            bar_vol = 1.0
+            vwap_accum += cl * bar_vol
+            vol_accum += bar_vol
+            vwap_values.append(vwap_accum / vol_accum if vol_accum > 0 else cl)
+
+            if i < 19:
+                bb_basis.append(None)
+                bb_upper.append(None)
+                bb_lower.append(None)
+            else:
+                window_close = [candles[j]["close"] for j in range(i - 19, i + 1)]
+                mean = sum(window_close) / len(window_close)
+                std = _stats.pstdev(window_close) if len(window_close) > 1 else 0
+                bb_basis.append(mean)
+                bb_upper.append(mean + 2 * std)
+                bb_lower.append(mean - 2 * std)
+
+            candles[i]["atr"] = atr_values[-1]
+            candles[i]["ma_fast"] = ma_fast_values[-1]
+            candles[i]["ma_slow"] = ma_slow_values[-1]
+            candles[i]["vwap"] = vwap_values[-1]
+
+        # Volume Profile (last 100 bars): POC, VAH, VAL
+        vp_candles = candles[-100:] if len(candles) >= 100 else candles
+        price_bins = {}
+        for c in vp_candles:
+            bin_key = round(c["close"], 5)
+            price_bins[bin_key] = price_bins.get(bin_key, 0) + 1
+        if price_bins:
+            max_vol_price = max(price_bins, key=price_bins.get)
+            sorted_prices = sorted(price_bins.items(), key=lambda x: x[1], reverse=True)
+            total_vol = sum(price_bins.values())
+            cum_vol = 0
+            vp_low = max_vol_price
+            vp_high = max_vol_price
+            for price, vol in sorted_prices:
+                cum_vol += vol
+                if cum_vol <= total_vol * 0.70:
+                    vp_low = min(vp_low, price)
+                    vp_high = max(vp_high, price)
+            vp_data = {"poc": max_vol_price, "vah": vp_high, "val": vp_low}
+        else:
+            vp_data = {"poc": None, "vah": None, "val": None}
+
         # ===== BOS/CHoCH Detection as Events (like TradingView) =====
         bos_events = []
         choch_events = []
@@ -1380,6 +1483,8 @@ async def get_candles(
             "success": True,
             "candles": candles,
             "atr_values": atr_values,
+            "ma_fast_values": ma_fast_values,
+            "ma_slow_values": ma_slow_values,
             "premium_discount": premium_discount,
             "fvg_bullish_zones": fvg_bullish_zones,
             "fvg_bearish_zones": fvg_bearish_zones,
@@ -1393,7 +1498,12 @@ async def get_candles(
                 "liquidity_bullish": liquidity_bullish,
                 "liquidity_bearish": liquidity_bearish,
                 "sweep_events": sweep_events,
-            }
+            },
+            "vwap_values": vwap_values,
+            "bb_upper": bb_upper,
+            "bb_lower": bb_lower,
+            "bb_basis": bb_basis,
+            "volume_profile": vp_data,
         }
 
     except Exception as e:
@@ -1411,15 +1521,12 @@ async def send_signal_to_telegram(body: Dict[str, Any]):
     Send a signal log + chart screenshot to the configured Telegram channel.
     Uses sendPhoto if chart image is provided, otherwise sendMessage.
     """
-    import os
     import base64
     import io
     import aiohttp
 
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
-    if not bot_token or not chat_id:
-        return {"success": False, "error": "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set in environment"}
+    if not settings.telegram_notifications_enabled:
+        return {"success": False, "error": "Telegram is not configured"}
 
     try:
         symbol = body.get("symbol", "?")
@@ -1462,10 +1569,10 @@ async def send_signal_to_telegram(body: Dict[str, Any]):
                     image_bytes = base64.b64decode(chart_image_b64)
                     
                     # Use sendPhoto with multipart form data
-                    url = f"https://api.telegram.org/bot{bot_token}/sendPhoto"
-                    
+                    url = f"{settings.telegram_api_base}/sendPhoto"
+
                     form_data = aiohttp.FormData()
-                    form_data.add_field('chat_id', str(chat_id))
+                    form_data.add_field('chat_id', settings.telegram_chat_id)
                     form_data.add_field('caption', text)
                     form_data.add_field('parse_mode', 'HTML')
                     form_data.add_field(
@@ -1488,8 +1595,8 @@ async def send_signal_to_telegram(body: Dict[str, Any]):
                     logger.warning(f"⚠️ Failed to send photo, falling back to text: {photo_err}")
             
             # Fallback: send text-only message
-            url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-            resp = await session.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
+            url = f"{settings.telegram_api_base}/sendMessage"
+            resp = await session.post(url, json={"chat_id": settings.telegram_chat_id, "text": text, "parse_mode": "HTML"})
             result = await resp.json()
             
             if result.get("ok"):
