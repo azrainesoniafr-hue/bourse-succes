@@ -47,9 +47,6 @@ const TradingChart = ({ log }) => {
   const [premiumDiscount, setPremiumDiscount] = useState(null);
   const [fetchError, setFetchError] = useState(null);
 
-  // Indicators snapshot from API (BOS, CHoCH, Liquidity)
-  const [indicatorsSnapshot, setIndicatorsSnapshot] = useState({});
-
   // Click-to-analyze state
   const [selectedBar, setSelectedBar] = useState(null);
   const [clickedIndicators, setClickedIndicators] = useState(null);
