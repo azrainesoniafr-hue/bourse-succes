@@ -109,10 +109,6 @@ const TradingChart = ({ log }) => {
   const [drawingMode, setDrawingMode] = useState(null); // 'line', 'horizontal', 'rectangle', 'circle', 'trendline'
   const [drawings, setDrawings] = useState([]);
 
-  // ATR and Premium/Discount data
-  const [atrValues, setAtrValues] = useState([]);
-  const [premiumDiscount, setPremiumDiscount] = useState(null);
-
   // Additional indicator data from API (VWAP, BB, Volume Profile)
   const [vwapValues, setVwapValues] = useState([]);
   const [bbUpper, setBbUpper] = useState([]);
@@ -228,58 +224,48 @@ const TradingChart = ({ log }) => {
   }, [indicatorSettings]);
 
   // Fetch real candles from MT5
-  useEffect(() => {
-    const fetchCandles = async () => {
-      if (!log || !log.symbol) return;
+  const fetchCandles = async () => {
+    if (!log || !log.symbol) return;
 
-      try {
-        setLoadingCandles(true);
-        const timeframe = log.timeframe || "M15";
-        console.log(`Fetching candles for ${log.symbol} on ${timeframe}...`);
-        const response = await axios.get(`${API}/live/candles/${log.symbol}?timeframe=${timeframe}&bars=1000`);
+    try {
+      setLoadingCandles(true);
+      const timeframe = log.timeframe || "M15";
+      console.log(`Fetching candles for ${log.symbol} on ${timeframe}...`);
+      const response = await axios.get(`${API}/live/candles/${log.symbol}?timeframe=${timeframe}&bars=1000`);
 
-        if (response.data.success && response.data.candles && response.data.candles.length > 0) {
-          console.log(`✅ Loaded ${response.data.candles.length} candles from MT5`);
-          setCandlestickData(response.data.candles);
-          setCurrentBarIndex(response.data.candles.length); // Show all bars initially
+      if (response.data.success && response.data.candles && response.data.candles.length > 0) {
+        console.log(`✅ Loaded ${response.data.candles.length} candles from MT5`);
+        setCandlestickData(response.data.candles);
+        setCurrentBarIndex(response.data.candles.length);
 
-          // Store FVG, OB, and EQH/EQL zones
-          setFvgBullishZones(response.data.fvg_bullish_zones || []);
-          setFvgBearishZones(response.data.fvg_bearish_zones || []);
-          setObBullishZones(response.data.ob_bullish_zones || []);
-          setObBearishZones(response.data.ob_bearish_zones || []);
-          setEqhZones(response.data.eqh_zones || []);
-          setEqlZones(response.data.eql_zones || []);
+        setFvgBullishZones(response.data.fvg_bullish_zones || []);
+        setFvgBearishZones(response.data.fvg_bearish_zones || []);
+        setObBullishZones(response.data.ob_bullish_zones || []);
+        setObBearishZones(response.data.ob_bearish_zones || []);
+        setEqhZones(response.data.eqh_zones || []);
+        setEqlZones(response.data.eql_zones || []);
+        setIndicatorsSnapshot(response.data.indicators_snapshot || {});
+        setAtrValues(response.data.atr_values || []);
+        setPremiumDiscount(response.data.premium_discount || null);
+        setVwapValues(response.data.vwap_values || []);
+        setBbUpper(response.data.bb_upper || []);
+        setBbLower(response.data.bb_lower || []);
+        setBbBasis(response.data.bb_basis || []);
+        setVolumeProfile(response.data.volume_profile || null);
 
-          // Store indicators snapshot (BOS, CHoCH, Liquidity)
-          setIndicatorsSnapshot(response.data.indicators_snapshot || {});
-
-          // Store ATR values and Premium/Discount zones
-          setAtrValues(response.data.atr_values || []);
-          setPremiumDiscount(response.data.premium_discount || null);
-
-          // Store additional indicator data
-          setVwapValues(response.data.vwap_values || []);
-          setBbUpper(response.data.bb_upper || []);
-          setBbLower(response.data.bb_lower || []);
-          setBbBasis(response.data.bb_basis || []);
-          setVolumeProfile(response.data.volume_profile || null);
-
-          console.log(`📊 Zones: FVG=${response.data.fvg_bullish_zones?.length + response.data.fvg_bearish_zones?.length || 0}, OB=${response.data.ob_bullish_zones?.length + response.data.ob_bearish_zones?.length || 0}, EQH=${response.data.eqh_zones?.length || 0}, EQL=${response.data.eql_zones?.length || 0}`);
-          console.log(`📊 Indicators: BOS=${response.data.indicators_snapshot?.bos_events?.length || 0} events, CHoCH=${response.data.indicators_snapshot?.choch_events?.length || 0} events, Liquidity=${response.data.indicators_snapshot?.liquidity_bullish || response.data.indicators_snapshot?.liquidity_bearish ? 'Yes' : 'No'}`);
-
-          setLoadingCandles(false);
-        } else {
-          const errMsg = response.data?.error || "No candles returned from API";
-          console.warn("⚠️ " + errMsg);
-          setFetchError(errMsg);
-        }
-      } catch (error) {
-        console.error("❌ Error fetching candles:", error.response?.data || error.message);
-        setFetchError(error.response?.data?.error || error.message);
+        setLoadingCandles(false);
+      } else {
+        const errMsg = response.data?.error || "No candles returned from API";
+        console.warn("⚠️ " + errMsg);
+        setFetchError(errMsg);
       }
-    };
+    } catch (error) {
+      console.error("❌ Error fetching candles:", error.response?.data || error.message);
+      setFetchError(error.response?.data?.error || error.message);
+    }
+  };
 
+  useEffect(() => {
     fetchCandles();
   }, [log?.symbol, log?.timeframe]);
 
