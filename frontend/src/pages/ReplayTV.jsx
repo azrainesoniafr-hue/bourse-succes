@@ -253,7 +253,7 @@ const ReplayTV = () => {
           {/* Filters */}
           <div className="p-4 border-b border-white/10 space-y-3">
             <div className="flex items-center gap-2 mb-3">
-              <Filter className="w-4 h-4 text-emerald-400" />
+              <Funnel className="w-4 h-4 text-emerald-400" />
               <h3 className="text-white font-semibold">Filters</h3>
             </div>
             
@@ -415,7 +415,7 @@ const ReplayTV = () => {
                       className="w-full p-3 flex items-center justify-between hover:bg-white/5 transition-colors"
                     >
                       <div className="flex items-center gap-2">
-                        <Filter className="w-4 h-4 text-amber-400" />
+                        <Funnel className="w-4 h-4 text-amber-400" />
                         <span className="text-white font-semibold text-sm">Almost Executed</span>
                         <Badge className="bg-amber-500/20 text-amber-400 border-amber-500/30 text-xs">
                           {groupedLogs.almost_executed.length}
