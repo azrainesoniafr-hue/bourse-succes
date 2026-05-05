@@ -42,6 +42,10 @@ const TradingChart = ({ log }) => {
   const [obBearishZones, setObBearishZones] = useState([]);
   const [eqhZones, setEqhZones] = useState([]);
   const [eqlZones, setEqlZones] = useState([]);
+  const [indicatorsSnapshot, setIndicatorsSnapshot] = useState({});
+  const [atrValues, setAtrValues] = useState([]);
+  const [premiumDiscount, setPremiumDiscount] = useState(null);
+  const [fetchError, setFetchError] = useState(null);
 
   // Indicators snapshot from API (BOS, CHoCH, Liquidity)
   const [indicatorsSnapshot, setIndicatorsSnapshot] = useState({});
@@ -269,12 +273,13 @@ const TradingChart = ({ log }) => {
 
           setLoadingCandles(false);
         } else {
-          console.warn("No candles returned from API");
-          // Keep loading state - don't show chart without data
+          const errMsg = response.data?.error || "No candles returned from API";
+          console.warn("⚠️ " + errMsg);
+          setFetchError(errMsg);
         }
       } catch (error) {
         console.error("❌ Error fetching candles:", error.response?.data || error.message);
-        // Keep loading state to show error - no fallback to fake data
+        setFetchError(error.response?.data?.error || error.message);
       }
     };
 
@@ -1397,6 +1402,27 @@ const TradingChart = ({ log }) => {
     tpPrice !== null && entryPrice !== null && entryPrice !== 0
       ? `${((Math.abs(tpPrice - entryPrice) / Math.abs(entryPrice)) * 100).toFixed(2)}%`
       : '';
+
+  // Show error state
+  if (fetchError) {
+    return (
+      <div className="relative w-full h-[600px] flex flex-col items-center justify-center bg-[#0a0e27] rounded-lg border border-red-500/30">
+        <div className="flex flex-col items-center gap-3 p-6">
+          <div className="text-red-400 text-4xl">⚠️</div>
+          <div className="text-center">
+            <p className="text-red-400 text-lg font-semibold">Chart Unavailable</p>
+            <p className="text-gray-400 text-sm mt-2 max-w-md">{fetchError}</p>
+          </div>
+          <button
+            onClick={() => { setFetchError(null); setLoadingCandles(true); fetchCandles(); }}
+            className="mt-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded transition-colors"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Show loading state if no candles loaded yet
   if (loadingCandles || candlestickData.length === 0) {

@@ -759,6 +759,13 @@ async def get_candles(
     try:
         mt5 = engine.mt5_conn
 
+        if not mt5.is_connected or mt5.mt5 is None:
+            return {
+                "success": False,
+                "candles": [],
+                "error": f"MT5 not connected (type={mt5.connection_type}). Ensure MT5 terminal is running with the bridge service."
+            }
+
         # Map timeframe string to MT5 int
         tf_map = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 16385, "H4": 16388, "D1": 16408}
         tf_int = tf_map.get(timeframe, 15)
