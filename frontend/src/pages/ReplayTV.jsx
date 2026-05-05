@@ -204,11 +204,6 @@ const ReplayTV = () => {
   };
 
   // Mode filter buttons (PAPER / LIVE / ALL) using global replayMode
-  const handleModeChange = (mode) => {
-    replayMode.set(mode);
-    setModeFilter(mode);
-  };
-
   return (
     <div className="h-screen flex flex-col overflow-hidden">
       {/* Header */}
