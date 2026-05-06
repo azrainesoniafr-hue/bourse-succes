@@ -4,6 +4,7 @@ Live trading control routes.
 import asyncio
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from typing import Optional, Dict, Any, List
+import aiohttp
 
 from config.logging_config import get_logger
 from config.settings import get_settings
@@ -1615,3 +1616,138 @@ async def send_signal_to_telegram(body: Dict[str, Any]):
     except Exception as e:
         logger.error(f"Telegram send error: {e}")
         return {"success": False, "error": str(e)}
+
+
+# ================================================================
+# NanoGPT AI Analysis — Telegram Confirmation Flow
+# ================================================================
+
+# In-memory store: pending analysis requests awaiting Telegram confirmation.
+# Key = session_id (uuid), Value = { trade_context, timeframes, pending_since }
+_pending_nano_requests: Dict[str, Dict[str, Any]] = {}
+
+
+@router.post("/nano-confirm")
+async def nano_confirm_request(body: Dict[str, Any]):
+    """
+    Called by frontend when user clicks 'AI Analysis'.
+    Sends a YES/NO confirmation message to Telegram.
+    Stores the request in-memory so the Telegram bot can look it up on callback.
+
+    Returns { success, pending_id, message }.
+    """
+    import uuid
+    import time as time_module
+
+    if not settings.telegram_notifications_enabled:
+        return {"success": False, "error": "Telegram is not configured"}
+
+    try:
+        symbol = body.get("symbol", "?")
+        signal = body.get("signal", "?")
+        strategy = body.get("strategy_name", "?")
+        entry_price = body.get("entry_price") or body.get("current_price", 0)
+        sl = body.get("stop_loss_price")
+        tp = body.get("take_profit_price")
+        rr = body.get("rr_ratio")
+        timeframes = body.get("timeframes", [body.get("timeframe", "M15")])
+        reason = body.get("reason", "")
+        reasons = body.get("reasons") or []
+
+        # Generate unique session ID
+        pending_id = str(uuid.uuid4())[:8]
+        _pending_nano_requests[pending_id] = {
+            "symbol": symbol,
+            "signal": signal,
+            "strategy": strategy,
+            "entry_price": entry_price,
+            "sl": sl,
+            "tp": tp,
+            "rr": rr,
+            "timeframes": timeframes,
+            "reason": reason,
+            "reasons": reasons,
+            "pending_since": time_module.time(),
+        }
+
+        # Build confirmation message
+        signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
+        tf_list = " / ".join(timeframes)
+
+        text_lines = [
+            f"🤖 <b>Demande d'analyse IA</b>",
+            f"",
+            f"{signal_emoji} <b>{signal} {symbol}</b>",
+            f"📊 Strategy: <b>{strategy}</b>",
+            f"⏱ Timeframes: <b>{tf_list}</b>",
+            f"💰 Entry: <code>{entry_price}</code>" if entry_price else None,
+            f"🛑 SL: <code>{sl}</code>" if sl else None,
+            f"🎯 TP: <code>{tp}</code>" if tp else None,
+            f"⚖️ R:R: <b>1:{rr}</b>" if rr else None,
+            f"",
+            f"<b>Voulez-vous lancer l'analyse NanoGPT ?</b>",
+        ]
+        text_lines = [l for l in text_lines if l is not None]
+
+        keyboard = {
+            "inline_keyboard": [[
+                {"text": "✅ Oui, analyser", "callback_data": f"nano_yes_{pending_id}"},
+                {"text": "❌ Non", "callback_data": f"nano_no_{pending_id}"},
+            ]]
+        }
+
+        async with aiohttp.ClientSession() as session:
+            url = f"{settings.telegram_api_base}/sendMessage"
+            resp = await session.post(url, json={
+                "chat_id": settings.telegram_chat_id,
+                "text": "\n".join(text_lines),
+                "parse_mode": "HTML",
+                "reply_markup": keyboard,
+            })
+            result = await resp.json()
+
+            if not result.get("ok"):
+                # Clean up pending request on failure
+                _pending_nano_requests.pop(pending_id, None)
+                return {
+                    "success": False,
+                    "error": f"Telegram error: {result.get('description', 'Unknown')}"
+                }
+
+            logger.info(f"✅ NanoGPT confirmation sent to Telegram (pending_id={pending_id})")
+            return {
+                "success": True,
+                "pending_id": pending_id,
+                "message": "Confirmation demandée sur Telegram. Cliquez Oui ou Non pour lancer l'analyse."
+            }
+
+    except Exception as e:
+        logger.error(f"Nano-confirm error: {e}")
+        return {"success": False, "error": str(e)}
+
+
+@router.get("/nano-status/{pending_id}")
+async def nano_confirmation_status(pending_id: str):
+    """
+    Called by frontend to check if user confirmed on Telegram.
+    Returns status: "pending" | "confirmed" | "rejected" | "expired".
+    """
+    if pending_id not in _pending_nano_requests:
+        return {"status": "unknown", "message": "Demande introuvable."}
+
+    entry = _pending_nano_requests[pending_id]
+    import time
+    age = time.time() - entry.get("pending_since", 0)
+
+    if entry.get("status") in ("confirmed", "rejected"):
+        return {"status": entry["status"], "data": entry.get("analysis_data")}
+    elif age > 300:  # 5 minutes expiry
+        _pending_nano_requests.pop(pending_id, None)
+        return {"status": "expired", "message": "Délai expiré (5 min)."}
+    else:
+        return {"status": "pending", "message": "En attente de confirmation Telegram..."}
+
+
+# Expose pending requests store so telegram_bot can access it
+def get_pending_nano_requests() -> Dict[str, Dict[str, Any]]:
+    return _pending_nano_requests

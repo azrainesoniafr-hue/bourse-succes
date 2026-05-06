@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createChart } from 'lightweight-charts';
 import { Button } from './ui/button';
-import { Play, Pause, SkipForward, SkipBack, RefreshCw, Sun, Moon, Pencil, Minus, Square, Circle, TrendingUp, Trash2, Send } from 'lucide-react';
+import { Play, Pause, SkipForward, SkipBack, RefreshCw, Sun, Moon, Pencil, Minus, Square, Circle, TrendingUp, Trash2, Send, Brain } from 'lucide-react';
 import axios from 'axios';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -23,7 +23,7 @@ const formatFixed = (value, digits = 2, fallback = 'N/A') => {
   return n === null ? fallback : n.toFixed(digits);
 };
 
-const TradingChart = ({ log }) => {
+const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null }) => {
   const chartContainerRef = useRef(null);
   const chartRef = useRef(null);
   const candlestickSeriesRef = useRef(null);
@@ -56,6 +56,11 @@ const TradingChart = ({ log }) => {
 
   // Telegram state
   const [sendingToTelegram, setSendingToTelegram] = useState(false);
+
+  // NanoGPT analysis state
+  const [analyzingWithNano, setAnalyzingWithNano] = useState(false);
+  const [nanoGptResult, setNanoGptResult] = useState(null);
+  const [showNanoConfirm, setShowNanoConfirm] = useState(false);
 
   // Send signal + chart screenshot to Telegram
   const sendToTelegram = async () => {
@@ -102,6 +107,186 @@ const TradingChart = ({ log }) => {
       alert(`Error: ${errorMsg}`);
     } finally {
       setSendingToTelegram(false);
+    }
+  };
+
+  // ── NanoGPT multi-timeframe chart analysis (with Telegram confirmation) ──
+  const analyzeWithNanoGPT = async () => {
+    if (!log || !chartRef.current) return;
+
+    setAnalyzingWithNano(true);
+    setNanoGptResult(null);
+
+    try {
+      // Step 1: Send confirmation request to Telegram via backend
+      const confirmPayload = {
+        symbol: log.symbol,
+        signal: log.signal,
+        strategy_name: log.strategy_name || log.strategy,
+        entry_price: log.entry_price || log.current_price,
+        stop_loss_price: log.stop_loss || log.stop_loss_price,
+        take_profit_price: log.take_profit || log.take_profit_price,
+        rr_ratio: log.rr_ratio,
+        timeframes: log.timeframes || [log.timeframe || 'M15'],
+        reason: log.reason || '',
+        reasons: Array.isArray(log.reasons) ? log.reasons : [],
+      };
+
+      const confirmResp = await axios.post(`${API}/live/nano-confirm`, confirmPayload);
+
+      if (!confirmResp.data.success) {
+        alert(`⚠️ ${confirmResp.data.error || 'Erreur lors de la demande de confirmation'}`);
+        setAnalyzingWithNano(false);
+        return;
+      }
+
+      const pendingId = confirmResp.data.pending_id;
+
+      // Step 2: Poll Telegram status until user responds (or expires)
+      let status = 'pending';
+      let pollCount = 0;
+      const maxPolls = 150; // ~5 minutes at 2s interval
+
+      while (status === 'pending' && pollCount < maxPolls) {
+        await new Promise(r => setTimeout(r, 2000));
+
+        try {
+          const statusResp = await axios.get(`${API}/live/nano-status/${pendingId}`);
+          status = statusResp.data.status;
+
+          if (status === 'rejected') {
+            alert('❌ Analyse NanoGPT annulée via Telegram.');
+            setAnalyzingWithNano(false);
+            return;
+          }
+
+          if (status === 'expired') {
+            alert('⏰ Délai de confirmation expiré (5 min). Veuillez réessayer.');
+            setAnalyzingWithNano(false);
+            return;
+          }
+
+          if (status === 'unknown') {
+            alert('⚠️ Demande non trouvée. Veuillez réessayer.');
+            setAnalyzingWithNano(false);
+            return;
+          }
+        } catch (pollErr) {
+          console.warn('Polling error, retrying:', pollErr.message);
+        }
+
+        pollCount++;
+      }
+
+      if (status !== 'confirmed') {
+        alert('⏰ En attente de confirmation Telegram... (Si rien ne se passe, vérifiez vos messages Telegram)');
+        setAnalyzingWithNano(false);
+        return;
+      }
+
+      // Step 3: User confirmed on Telegram — capture screenshots and call NanoGPT
+      const timeframes = log.timeframes || [log.timeframe || 'M15'];
+      const chartImages = [];
+      const originalTimeframe = activeTimeframe;
+      const setTF = setActiveTimeframe || (() => {});
+
+      for (const tf of timeframes) {
+        setTF(tf);
+        await new Promise(r => setTimeout(r, 1200)); // Wait for chart to reload + render
+
+        if (chartRef.current) {
+          const canvas = chartRef.current.takeScreenshot();
+          if (canvas) {
+            const dataUrl = canvas.toDataURL('image/png');
+            chartImages.push({ timeframe: tf, dataUrl });
+          }
+        }
+      }
+
+      // Restore original timeframe
+      setTF(originalTimeframe);
+      await new Promise(r => setTimeout(r, 800));
+
+      if (chartImages.length === 0) {
+        alert('⚠️ Could not capture chart screenshots. Please try again.');
+        setAnalyzingWithNano(false);
+        return;
+      }
+
+      // Step 4: Build prompt with trade context + all chart images
+      const tradeContext = `
+TRADE CONTEXT:
+- Symbol: ${log.symbol}
+- Signal: ${log.signal}
+- Strategy: ${log.strategy_name || log.strategy}
+- Entry Price: ${formatFixed(log.entry_price || log.current_price, 5)}
+- Stop Loss: ${log.stop_loss || log.stop_loss_price ? formatFixed(log.stop_loss || log.stop_loss_price, 5) : 'N/A'}
+- Take Profit: ${log.take_profit || log.take_profit_price ? formatFixed(log.take_profit || log.take_profit_price, 5) : 'N/A'}
+- Risk/Reward Ratio: ${log.rr_ratio ? log.rr_ratio + ':1' : 'N/A'}
+- Confidence: ${log.confidence ? log.confidence + '%' : 'N/A'}
+- Timeframes Used: ${timeframes.join(' → ')}
+- Bot Decision: ${log.reason || 'N/A'}
+- Step-by-Step Reasons: ${Array.isArray(log.reasons) ? log.reasons.map((r, i) => `${i + 1}. ${r}`).join('\n') : 'N/A'}
+`;
+
+      const prompt = `${tradeContext}
+
+Please analyze ALL the charts above (${timeframes.join(', ')}) and evaluate our trading bot's analysis.
+For each timeframe, assess:
+1. Is the H4/H1/D1 trend aligned with the signal direction?
+2. Are key levels (support/resistance, order blocks, FVGs, liquidity zones) correctly identified?
+3. Is the entry timing good based on the M15/M5 chart?
+4. Are SL and TP levels placed at logical structural points?
+5. Overall verdict: Is this a good trade setup or a poor one?
+
+Be specific and critical. Identify any mistakes or oversights in our bot's analysis.`;
+
+      // Step 5: Call NanoGPT API
+      const nanoGptMessages = [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            ...chartImages.map(({ timeframe, dataUrl }) => ({
+              type: 'image_url',
+              image_url: { url: dataUrl, detail: 'low' },
+            })),
+          ],
+        },
+      ];
+
+      const response = await fetch('https://nano-gpt.com/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer sk-nano-8dacdf64-3366-42f6-a52c-ffdb126742dd`,
+        },
+        body: JSON.stringify({
+          model: 'gemini-pro-latest',
+          messages: nanoGptMessages,
+          max_tokens: 2048,
+          temperature: 0.3,
+        }),
+      });
+
+      if (!response.ok) {
+        const err = await response.text();
+        throw new Error(`NanoGPT API error ${response.status}: ${err}`);
+      }
+
+      const data = await response.json();
+      const analysis = data.choices?.[0]?.message?.content;
+
+      if (!analysis) {
+        throw new Error('No response from NanoGPT');
+      }
+
+      setNanoGptResult({ analysis, timeframes: chartImages.map(c => c.timeframe) });
+    } catch (error) {
+      console.error('NanoGPT analysis failed:', error);
+      alert(`NanoGPT analysis failed: ${error.message}`);
+    } finally {
+      setAnalyzingWithNano(false);
     }
   };
 
@@ -229,7 +414,7 @@ const TradingChart = ({ log }) => {
 
     try {
       setLoadingCandles(true);
-      const timeframe = log.timeframe || "M15";
+      const timeframe = activeTimeframe || log.timeframe || "M15";
       console.log(`Fetching candles for ${log.symbol} on ${timeframe}...`);
       const response = await axios.get(`${API}/live/candles/${log.symbol}?timeframe=${timeframe}&bars=1000`);
 
@@ -267,7 +452,7 @@ const TradingChart = ({ log }) => {
 
   useEffect(() => {
     fetchCandles();
-  }, [log?.symbol, log?.timeframe]);
+  }, [log?.symbol, activeTimeframe]);
 
   useEffect(() => {
     if (!chartContainerRef.current || !log || candlestickData.length === 0) return;
@@ -1450,8 +1635,44 @@ const TradingChart = ({ log }) => {
             <Send className="w-4 h-4" />
             <span className="ml-2">{sendingToTelegram ? 'Sending...' : 'Send to Telegram'}</span>
           </Button>
+
+          <Button
+            onClick={analyzeWithNanoGPT}
+            disabled={analyzingWithNano}
+            size="sm"
+            variant="outline"
+            className="bg-blue-500/20 hover:bg-blue-500/30 text-blue-400 border-blue-500/30"
+            title="Analyze all timeframe charts with NanoGPT AI — confirmation required on Telegram"
+          >
+            <Brain className="w-4 h-4" />
+            <span className="ml-2">{analyzingWithNano ? 'Telegram Confirm...' : 'AI Analysis'}</span>
+          </Button>
         </div>
       </div>
+
+      {/* ── NanoGPT Analysis Result Panel ── */}
+      {nanoGptResult && (
+        <div className="p-4 bg-white/5 rounded-lg border border-blue-500/30">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Brain className="w-4 h-4 text-blue-400" />
+              <span className="text-blue-400 text-sm font-semibold">NanoGPT AI Analysis</span>
+              <span className="text-gray-500 text-xs">
+                ({nanoGptResult.timeframes.join(', ')})
+              </span>
+            </div>
+            <button
+              onClick={() => setNanoGptResult(null)}
+              className="text-gray-500 hover:text-white text-sm"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="text-gray-300 text-xs leading-relaxed whitespace-pre-wrap max-h-96 overflow-y-auto">
+            {nanoGptResult.analysis}
+          </div>
+        </div>
+      )}
 
       {/* Chart Container */}
       <div ref={chartContainerRef} className="rounded-lg overflow-hidden border border-white/10" />

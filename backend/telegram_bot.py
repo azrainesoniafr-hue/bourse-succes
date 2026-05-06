@@ -15,14 +15,15 @@ import logging
 import aiohttp
 from typing import Dict, Any, Optional
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 # ──────────────────────────────────────────────
 # CONFIG
 # ──────────────────────────────────────────────
-BOT_TOKEN = "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw"
-CHAT_ID = "-1002724439915"
-API_BASE = f"https://api.telegram.org/bot{BOT_TOKEN}"
+API_BASE = settings.telegram_api_base
 
 SYMBOLS = [
     "EURUSD", "USDJPY", "GBPJPY", "XAUUSD",
@@ -39,7 +40,7 @@ INDICATORS = [
 sessions: Dict[int, Dict[str, Any]] = {}
 
 # Internal API base URL (same server)
-INTERNAL_API = "http://localhost:8000/api"
+INTERNAL_API = f"http://localhost:8000{settings.api_prefix}"
 
 
 # ──────────────────────────────────────────────
@@ -48,6 +49,9 @@ INTERNAL_API = "http://localhost:8000/api"
 
 async def api_call(method: str, data: Dict = None, files: Dict = None) -> Dict:
     """Call Telegram Bot API."""
+    if not settings.telegram_bot_enabled or not API_BASE:
+        return {"ok": False, "description": "Telegram bot is disabled or not configured"}
+
     url = f"{API_BASE}/{method}"
     try:
         async with aiohttp.ClientSession() as session:
@@ -353,6 +357,209 @@ async def handle_generate(chat_id, message_id):
 
 
 # ──────────────────────────────────────────────
+# NANO-GPT AI ANALYSIS CALLBACK HANDLER
+# ──────────────────────────────────────────────
+
+async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str, confirmed: bool):
+    """Handle YES/NO response from Telegram for NanoGPT analysis request."""
+    try:
+        # Import here to avoid circular import at module load time
+        from api.routes.live_trading_routes import get_pending_nano_requests
+        pending_store = get_pending_nano_requests()
+
+        if pending_id not in pending_store:
+            await edit_message(
+                chat_id, message_id,
+                "⚠️ <b>Demande expirée</b>\n\nLa demande d'analyse a expiré ou n'existe plus. Veuillez réessayer depuis Replay TV.",
+            )
+            return
+
+        entry = pending_store[pending_id]
+
+        if not confirmed:
+            # User clicked NON — cancel
+            pending_store.pop(pending_id, None)
+            await edit_message(
+                chat_id, message_id,
+                "❌ <b>Analyse annulée</b>\n\nL'analyse NanoGPT a été annulée.",
+            )
+            return
+
+        # User clicked OUI — trigger analysis
+        await edit_message(
+            chat_id, message_id,
+            "⏳ <b>Analyse NanoGPT en cours...</b>\n\n"
+            "Capture des graphiques (M15, H4, M5...) et envoi à NanoGPT pour analyse critique."
+        )
+        await send_chat_action(chat_id, "typing")
+
+        # Build trade context for the AI prompt
+        symbol = entry.get("symbol", "?")
+        signal = entry.get("signal", "?")
+        strategy = entry.get("strategy", "?")
+        timeframes = entry.get("timeframes", ["M15"])
+        reason = entry.get("reason", "")
+        reasons = entry.get("reasons") or []
+        entry_price = entry.get("entry_price", 0)
+        sl = entry.get("sl")
+        tp = entry.get("tp")
+        rr = entry.get("rr")
+
+        # Fetch candle data from internal API for ALL timeframes
+        import aiohttp
+        chart_screenshots = []  # {timeframe, data_url}
+
+        async with aiohttp.ClientSession() as session:
+            for tf in timeframes:
+                try:
+                    url = f"http://localhost:8000/api/live/candles/{symbol}?timeframe={tf}&bars=300"
+                    async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                        if resp.status != 200:
+                            logger.warning(f"Could not fetch {symbol} {tf}: status {resp.status}")
+                            continue
+                        data = await resp.json()
+                        candles = data.get("candles", [])
+                        if len(candles) < 20:
+                            continue
+                except Exception as tf_err:
+                    logger.warning(f"Failed to fetch {tf}: {tf_err}")
+                    continue
+
+                # For Telegram analysis, we generate chart images using chart_generator
+                # and send them as photo messages (Telegram has no direct canvas API)
+                try:
+                    from chart_generator import generate_chart_image
+                    indicators_data = data.get("indicators_snapshot", {})
+                    indicators_data["atr_values"] = data.get("atr_values", [])
+                    indicators_data["premium_discount"] = data.get("premium_discount")
+                    chart_bytes = generate_chart_image(
+                        candles=candles,
+                        indicators=indicators_data,
+                        fvg_bullish=data.get("fvg_bullish_zones", []),
+                        fvg_bearish=data.get("fvg_bearish_zones", []),
+                        ob_bullish=data.get("ob_bullish_zones", []),
+                        ob_bearish=data.get("ob_bearish_zones", []),
+                        eqh_zones=data.get("eqh_zones", []),
+                        eql_zones=data.get("eql_zones", []),
+                        symbol=symbol,
+                        timeframe=tf,
+                        signal_log=None,
+                        enabled_indicators=None,
+                    )
+                    if chart_bytes:
+                        # Build caption
+                        current_price = candles[-1]["close"] if candles else 0
+                        signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
+                        caption = (
+                            f"{signal_emoji} <b>{signal} {symbol}</b> | {tf}\n"
+                            f"Strategy: {strategy}\n"
+                            f"💰 {current_price:.5f}"
+                        )
+                        await send_photo(chat_id, chart_bytes, caption)
+                except Exception as chart_err:
+                    logger.warning(f"Chart generation for {tf} failed: {chart_err}")
+
+        # Now call NanoGPT API with trade context
+        trade_context = f"""
+TRADE: {signal} {symbol}
+Strategy: {strategy}
+Timeframes: {', '.join(timeframes)}
+Entry: {entry_price}
+SL: {sl}
+TP: {tp}
+R:R: {rr}
+Bot reasoning: {reason}
+Step-by-step: {reasons}
+""".strip()
+
+        prompt = f"""{trade_context}
+
+Please analyze the chart images above ({', '.join(timeframes)}) and evaluate our trading bot's analysis.
+For each timeframe, assess:
+1. Is the H4/H1/D1 trend aligned with the signal direction?
+2. Are key levels (support/resistance, order blocks, FVGs, liquidity zones) correctly identified?
+3. Is the entry timing good based on the M15/M5 chart?
+4. Are SL and TP levels placed at logical structural points?
+5. Overall verdict: Is this a good trade setup or a poor one?
+Be specific and critical. Identify any mistakes or oversights in our bot's analysis."""
+
+        nano_messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                ],
+            }
+        ]
+
+        try:
+            async with aiohttp.ClientSession() as session:
+                nano_url = "https://nano-gpt.com/api/v1/chat/completions"
+                nano_resp = await session.post(
+                    nano_url,
+                    json={
+                        "model": "gemini-pro-latest",
+                        "messages": nano_messages,
+                        "max_tokens": 2048,
+                        "temperature": 0.3,
+                    },
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer sk-nano-8dacdf64-3366-42f6-a52c-ffdb126742dd",
+                    },
+                    timeout=aiohttp.ClientTimeout(total=60),
+                )
+
+                if nano_resp.status == 200:
+                    nano_data = await nano_resp.json()
+                    analysis = nano_data.get("choices", [{}])[0].get("message", {}).get("content", "")
+
+                    # Clean up pending request
+                    pending_store.pop(pending_id, None)
+
+                    if analysis:
+                        # Build final report
+                        signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
+                        report_lines = [
+                            f"🤖 <b>Rapport d'analyse NanoGPT</b>",
+                            f"",
+                            f"{signal_emoji} <b>{signal} {symbol}</b>",
+                            f"📊 Strategy: <b>{strategy}</b>",
+                            f"⏱ Timeframes: <b>{', '.join(timeframes)}</b>",
+                            f"",
+                            f"━━━━━━━━━━━━━━━━━━━━",
+                            f"",
+                        ]
+                        report_lines.append(f"<i>{analysis}</i>")
+                        report_lines.append("")
+                        report_lines.append("━━━━━━━━━━━━━━━━━━━━")
+                        report_lines.append(f"<b>Bot Analysis:</b> {reason}")
+
+                        await edit_message(chat_id, message_id, "\n".join(report_lines))
+                        logger.info(f"✅ NanoGPT analysis complete for {symbol} (pending_id={pending_id})")
+                    else:
+                        await edit_message(chat_id, message_id,
+                            f"⚠️ <b>Réponse NanoGPT vide</b>\n\nL'analyse n'a pas pu être générée. Veuillez réessayer.")
+                else:
+                    nano_err = await nano_resp.text()
+                    logger.error(f"NanoGPT API error: {nano_resp.status} — {nano_err}")
+                    await edit_message(chat_id, message_id,
+                        f"❌ <b>Erreur NanoGPT</b>\n\nCode: {nano_resp.status}\n<code>{nano_err[:200]}</code>")
+
+        except aiohttp.ClientError as e:
+            logger.error(f"NanoGPT connection error: {e}")
+            await edit_message(chat_id, message_id,
+                f"❌ <b>Erreur de connexion NanoGPT</b>\n\n<code>{str(e)[:200]}</code>")
+
+    except Exception as e:
+        logger.error(f"_handle_nano_confirmed error: {e}", exc_info=True)
+        try:
+            await send_message(chat_id, f"❌ Erreur lors de l'analyse:\n<code>{str(e)[:200]}</code>")
+        except Exception:
+            pass
+
+
+# ──────────────────────────────────────────────
 # UPDATE PROCESSOR
 # ──────────────────────────────────────────────
 
@@ -398,6 +605,17 @@ async def process_update(update: Dict):
                 await edit_message(chat_id, message_id, text,
                                    reply_markup=build_symbol_keyboard())
 
+            # ── NanoGPT AI Analysis Confirmation ──────────────────────────────
+            elif data.startswith("nano_yes_"):
+                pending_id = data[len("nano_yes_"):]
+                await answer_callback(cb_id, "Analyse en cours... ⏳")
+                await _handle_nano_confirmed(chat_id, message_id, pending_id, confirmed=True)
+
+            elif data.startswith("nano_no_"):
+                pending_id = data[len("nano_no_"):]
+                await answer_callback(cb_id, "Analyse annulée.")
+                await _handle_nano_confirmed(chat_id, message_id, pending_id, confirmed=False)
+
     except Exception as e:
         logger.error(f"Error processing update: {e}", exc_info=True)
 
@@ -408,8 +626,12 @@ async def process_update(update: Dict):
 
 async def run_telegram_bot():
     """Main polling loop for the Telegram bot."""
+    if not settings.telegram_bot_enabled or not API_BASE:
+        logger.info("Telegram bot is disabled or not configured")
+        return
+
     logger.info("🤖 Telegram bot starting (polling)...")
-    
+
     # Delete any pending webhook (in case one was set before)
     await api_call("deleteWebhook", {"drop_pending_updates": True})
     
