@@ -262,7 +262,7 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
           Authorization: `Bearer sk-nano-8dacdf64-3366-42f6-a52c-ffdb126742dd`,
         },
         body: JSON.stringify({
-          model: 'gemini-pro-latest',
+          model: 'google/gemini-pro-latest',
           messages: nanoGptMessages,
           max_tokens: 2048,
           temperature: 0.3,

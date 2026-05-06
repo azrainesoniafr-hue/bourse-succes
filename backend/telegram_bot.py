@@ -498,7 +498,7 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
                 nano_resp = await session.post(
                     nano_url,
                     json={
-                        "model": "gemini-pro-latest",
+                        "model": "google/gemini-pro-latest",
                         "messages": nano_messages,
                         "max_tokens": 2048,
                         "temperature": 0.3,
