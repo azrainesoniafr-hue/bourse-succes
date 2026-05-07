@@ -494,7 +494,7 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
 
         try:
             async with aiohttp.ClientSession() as session:
-                nano_url = "https://api.ecomagent.in/v1/chat/completions"
+                nano_url = "https://nano-gpt.com/api/v1/chat/completions"
                 nano_resp = await session.post(
                     nano_url,
                     json={
@@ -505,7 +505,7 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
                     },
                     headers={
                         "Content-Type": "application/json",
-                        "Authorization": "Bearer sk-f97a4d067cf96b5030f80e7bb073ea58743234bcec391824",
+                        "Authorization": "Bearer sk-nano-8dacdf64-3366-42f6-a52c-ffdb126742dd",
                     },
                     timeout=aiohttp.ClientTimeout(total=60),
                 )
