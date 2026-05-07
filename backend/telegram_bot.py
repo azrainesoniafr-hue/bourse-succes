@@ -518,6 +518,34 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
                     pending_store.pop(pending_id, None)
 
                     if analysis:
+                        # ── Clean Markdown formatting from AI response ──────────
+                        # Telegram HTML mode doesn't support *, #, -, etc.
+                        # Strip/convert Markdown → plain text with emojis for structure
+                        clean = analysis
+                        # Remove bold/italic markers **text** → text
+                        import re
+                        clean = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', clean)
+                        # Remove italic markers *text* → text (but not inside <>)
+                        clean = re.sub(r'(?<!<)\*(?!\*)(.+?)(?<!<)\*(?!\*)', r'\1', clean)
+                        # Remove italic _text_
+                        clean = re.sub(r'(?<!<)_(.+?)_(?![>*])', r'\1', clean)
+                        # Remove heading ## Text → ● Text
+                        clean = re.sub(r'^#{1,3}\s+', '● ', clean, flags=re.MULTILINE)
+                        # Remove bullet - at line start
+                        clean = re.sub(r'^[-•]\s+', '○ ', clean, flags=re.MULTILINE)
+                        # Remove numbered list 1. → ●
+                        clean = re.sub(r'^\d+\.\s+', '○ ', clean, flags=re.MULTILINE)
+                        # Remove code blocks ``` and ```
+                        clean = re.sub(r'```[\w]*', '', clean)
+                        clean = re.sub(r'```', '', clean)
+                        # Remove inline code `code` → 'code'
+                        clean = re.sub(r'`(.+?)`', r"'\1'", clean)
+                        # Collapse multiple blank lines
+                        clean = re.sub(r'\n{3,}', '\n\n', clean)
+                        # Truncate if too long (Telegram message limit ~4096 chars)
+                        if len(clean) > 3800:
+                            clean = clean[:3797] + '...'
+
                         # Build final report
                         signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
                         report_lines = [
@@ -530,7 +558,7 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
                             f"━━━━━━━━━━━━━━━━━━━━",
                             f"",
                         ]
-                        report_lines.append(f"<i>{analysis}</i>")
+                        report_lines.append(clean)
                         report_lines.append("")
                         report_lines.append("━━━━━━━━━━━━━━━━━━━━")
                         report_lines.append(f"<b>Bot Analysis:</b> {reason}")
