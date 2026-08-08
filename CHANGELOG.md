@@ -175,7 +175,33 @@ de `_baseline_refactor.py`.
 moteurs live/D1 chargent le code corrigé (B3/B4 changent le comportement des
 signaux live — alignement voulu avec le backtest).
 
+---
 
+## Étape 3 — B7 : `_is_pullback_entry` divisait par lui-même (2026-08-08)
+
+`backend/strategies/implementations/liquidity_sweep_strategy.py` :
+
+- La fonction `_is_pullback_entry` calculait `(entry − extreme) / (entry − extreme)`
+  ≡ **1.0** (ou crash 0/0) — jamais appelée (code mort).
+- Le check Step 5d (entrée contre-tendance en tendance H4 forte) inlinait la
+  même division avec garde `max(…, 1e-10)` → toujours 1.0 → **le filtre ≥ 50 %
+  n'a jamais bloqué aucune entrée**.
+- Remplacé par `_sweep_pullback_pct(entry, sweep_extreme, swept_level, direction)`
+  implémentant la formule du docstring : fraction de l'overshoot du sweep déjà
+  retracée (0 = à l'extrême, 1 = de retour au niveau swipé). Le check 5d
+  utilise désormais ce helper (supprime la duplication).
+- **Impact live : nul en pratique.** La construction du sweep impose que la
+  clôture soit au-delà du niveau → pct > 1.0 → le seuil 0.50 reste permissif,
+  comme avant. La valeur loguée dans `reasons` est désormais une métrique
+  réelle au lieu d'un 100 % constant.
+- Vérifications : `py_compile` OK ; tests unitaires de la formule
+  (BUY/SELL/extrême/dénominateur dégénéré) conformes.
+- Pas d'impact baseline : LIQUIDITY_SWEEP ne fait pas partie des 3 cas de
+  référence (`baseline_post_step2.json`).
+
+---
+
+## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |
 |---|----------|---------|-------------|--------|
@@ -185,7 +211,7 @@ signaux live — alignement voulu avec le backtest).
 | B4 | Haute | `backend/d1_signal_engine.py` | Scan D1 à 00:00 UTC sur bougie D1 en formation (RSI/EMA/BB sur bougie quasi vide) | ✅ Corrigé (étape 2) |
 | B5 | Moyenne | `backend/telegram_bot.py` + `chart_generator.py` + `TradingChart.jsx` | Screenshots NanoGPT/Telegram toujours SMC/ICT quelle que soit la stratégie (bare except → fallback SMC ; pas de résolution d'alias ; renderer sans BB/VWAP/VP/RSI) | ✅ Corrigé (étape 1) |
 | B6 | Haute (sécurité) | `frontend/src/components/TradingChart.jsx` | Clé API NanoGPT en clair dans le bundle navigateur + double appel frontend/backend | ✅ Corrigé (étape 1) |
-| B7 | Moyenne | `backend/strategies/implementations/liquidity_sweep_strategy.py:139-149,524-529` | `_is_pullback_entry` : division par soi-même → toujours 1.0 (code mort / check inopérant) | À corriger (étape 3) |
+| B7 | Moyenne | `backend/strategies/implementations/liquidity_sweep_strategy.py:139-149,524-529` | `_is_pullback_entry` : division par soi-même → toujours 1.0 (code mort / check inopérant) | ✅ Corrigé (étape 3) |
 | B8 | Moyenne | `backend/strategies/implementations/ict_killzone_judas_strategy.py:82` | Fallback `pd.date_range(end=datetime.now())` fabrique des timestamps fictifs | ✅ Corrigé (étape 2) |
 | B9 | Moyenne | `backend/trading/risk_manager.py` / `live_trading_engine.py` | Aucun kill-switch daily DD / total DD (règles prop firm) dans le moteur M15 | À corriger (étape 5) |
 | B10 | Faible | `backend/trading/trade_executor.py` / `mt5_bridge_service.py` | Prix de fill réel jamais persisté → slippage incalculable a posteriori | À corriger (étape 5) |

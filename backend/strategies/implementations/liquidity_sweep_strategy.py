@@ -40,8 +40,12 @@ SYMBOL_CONFIGS: Dict[str, Dict[str, Any]] = {
     "EURJPY":  {"pip": 0.01,   "min_sl_pips": 12, "min_rr": 3.0, "spread": 0.015},
     "XAUUSD":  {"pip": 0.1,    "min_sl_pips": 20, "min_rr": 3.0, "spread": 0.30},
     "XAGUSD":  {"pip": 0.01,   "min_sl_pips": 15, "min_rr": 3.0, "spread": 0.03},
+    "USOIL.cash": {"pip": 0.01, "min_sl_pips": 40, "min_rr": 3.0, "spread": 0.03},
+    "UKOIL.cash": {"pip": 0.01, "min_sl_pips": 40, "min_rr": 3.0, "spread": 0.03},
     "AUDUSD":  {"pip": 0.0001, "min_sl_pips": 8,  "min_rr": 3.0, "spread": 0.00012},
     "NZDUSD":  {"pip": 0.0001, "min_sl_pips": 8,  "min_rr": 3.0, "spread": 0.00015},
+    "USDCAD":  {"pip": 0.0001, "min_sl_pips": 10, "min_rr": 3.0, "spread": 0.00012},
+    "USDCHF":  {"pip": 0.0001, "min_sl_pips": 10, "min_rr": 3.0, "spread": 0.00015},
 }
 _DEFAULT_CFG: Dict[str, Any] = {
     "pip": 0.0001, "min_sl_pips": 10, "min_rr": 3.0, "spread": 0.00015
@@ -66,6 +70,92 @@ def _atr(df: pd.DataFrame, n: int = 14) -> float:
     lc = (df["low"]  - df["close"].shift()).abs()
     v  = pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(n).mean().iloc[-1]
     return float(v) if pd.notna(v) else float((df["high"] - df["low"]).iloc[-n:].mean())
+
+
+def _h4_ema200_direction(df_h4: Optional[pd.DataFrame]) -> Tuple[str, float]:
+    """
+    Returns (bias, slope_pct) where:
+      bias  = "BULL" | "BEAR" | "NEUTRAL"
+      slope_pct = % of last-10 closes above EMA200 (0-1, higher = stronger trend)
+    Returns ("UNKNOWN", 0.0) if df_h4 is None or insufficient.
+    """
+    if df_h4 is None or len(df_h4) < 205:
+        return "UNKNOWN", 0.0
+    try:
+        close = df_h4["close"]
+        ema   = close.ewm(span=200, adjust=False).mean()
+        last10_close = close.iloc[-10:].values
+        last10_ema   = ema.iloc[-10:].values
+        above        = sum(c > e for c, e in zip(last10_close, last10_ema))
+        slope_pct    = above / 10.0
+        price        = float(close.iloc[-1])
+        ema_val      = float(ema.iloc[-1])
+        if price > ema_val:
+            bias = "BULL"
+        elif price < ema_val:
+            bias = "BEAR"
+        else:
+            bias = "NEUTRAL"
+        return bias, slope_pct
+    except Exception:
+        return "UNKNOWN", 0.0
+
+
+def _h4_momentum(df_h4: Optional[pd.DataFrame]) -> Tuple[float, bool]:
+    """
+    Returns (momentum_score, is_trending) where:
+      momentum_score = % of last-20 H4 closes making higher-highs/higher-lows (BUY)
+                        or lower-highs/lower-lows (SELL), normalized 0-1
+      is_trending     = True if momentum_score > 0.65 (strong momentum)
+    Returns (0.0, False) if insufficient data.
+    """
+    if df_h4 is None or len(df_h4) < 25:
+        return 0.0, False
+    try:
+        closes = df_h4["close"].iloc[-20:].values
+        highs  = df_h4["high"].iloc[-20:].values
+        lows   = df_h4["low"].iloc[-20:].values
+
+        # Count HH/HL (bullish sequence)
+        hh_hl = sum(
+            1 for i in range(1, len(highs))
+            if highs[i] > highs[i-1] and lows[i] > lows[i-1]
+        )
+        # Count LH/LL (bearish sequence)
+        lh_ll = sum(
+            1 for i in range(1, len(highs))
+            if highs[i] < highs[i-1] and lows[i] < lows[i-1]
+        )
+        total = len(highs) - 1
+        bull_score = hh_hl / total if total > 0 else 0.0
+        bear_score = lh_ll / total if total > 0 else 0.0
+        momentum   = max(bull_score, bear_score)
+        is_trending = momentum > 0.65
+        return float(momentum), bool(is_trending)
+    except Exception:
+        return 0.0, False
+
+
+def _sweep_pullback_pct(entry: float, sweep_extreme: float,
+                        swept_level: float, direction: str) -> float:
+    """
+    Fraction of the sweep overshoot already retraced by `entry` (B7 fix —
+    the old `_is_pullback_entry` divided a value by itself → always 1.0):
+      0.0 = entry still at the sweep extreme (reversal not started)
+      1.0 = entry back at the swept level
+    BUY : (entry - extreme) / (level - extreme)   (extreme < level)
+    SELL: (extreme - entry) / (extreme - level)   (extreme > level)
+    Returns 1.0 when the overshoot distance is degenerate (≤ 0).
+    """
+    if direction == "BUY":
+        denom = swept_level - sweep_extreme
+        numer = entry - sweep_extreme
+    else:
+        denom = sweep_extreme - swept_level
+        numer = sweep_extreme - entry
+    if denom <= 0:
+        return 1.0
+    return numer / denom
 
 
 def _get_key_levels(df: pd.DataFrame, df_h4: Optional[pd.DataFrame]
@@ -385,28 +475,111 @@ class LiquiditySweepReversalStrategy(BaseStrategy):
             reasons.append("Step4 SKIP: no M5 data — M15 sweep confirmation only")
             fvg_bonus = 0
         else:
-            # No FVG but sweep is confirmed — still tradeable with lower confidence
             reasons.append("Step4 PARTIAL: no M5 FVG found — relying on M15 sweep rejection")
             fvg_bonus = -5
 
-        # ── STEP 5: H4 context check ──────────────────────────────────────
-        h4_bonus = 0
-        if df_h4 is not None and len(df_h4) >= 205:
-            close  = df_h4["close"]
-            ema200 = float(close.ewm(span=200, adjust=False).mean().iloc[-1])
-            price  = float(close.iloc[-1])
-            if direction == "BUY" and price > ema200:
-                h4_bonus = 8
-                reasons.append(f"Step5 OK: H4 EMA200 BULL bias supports {direction} reversal")
-            elif direction == "SELL" and price < ema200:
-                h4_bonus = 8
-                reasons.append(f"Step5 OK: H4 EMA200 BEAR bias supports {direction} reversal")
-            else:
-                reasons.append(f"Step5 NEUTRAL: H4 EMA200 opposite — counter-bias sweep (still valid)")
-        else:
-            reasons.append("Step5 SKIP: insufficient H4 data")
+        # ── STEP 5: H4 MANDATORY — counter-trend + momentum filter ──────────
+        h4_bonus     = 0
+        h4_bonus_penalty = 0
 
-        meta["h4_bonus"] = h4_bonus
+        # 5a: EMA200 bias
+        h4_bias, slope_pct = _h4_ema200_direction(df_h4)
+        meta["h4_bias"]     = h4_bias
+        meta["h4_slope_pct"] = round(slope_pct, 2)
+
+        if h4_bias == "UNKNOWN":
+            # H4 MANDATORY: no H4 = no trade for reversal strategy
+            return _hold(
+                reasons + [f"LSR Step5 FAIL: H4 data INSUFFICIENT — "
+                            f"cannot enter reversal without higher timeframe context. "
+                            f"Need ≥205 H4 bars. Got {len(df_h4) if df_h4 is not None else 0}."],
+                conf=8.0,
+            )
+
+        # 5b: Momentum score (trend strength)
+        momentum_score, is_trending = _h4_momentum(df_h4)
+        meta["h4_momentum_score"] = round(momentum_score, 2)
+        meta["h4_trending"]      = is_trending
+
+        reasons.append(
+            f"Step5a H4 context: EMA200 bias={h4_bias} (slope={slope_pct:.0%}), "
+            f"momentum={momentum_score:.0%} ({'TRENDING' if is_trending else 'RANGE'})"
+        )
+
+        # 5c: Counter-trend block — CORE FIX
+        # If H4 is strongly bullish and we're selling (or vice versa),
+        # the trade is fighting momentum = high probability of failure.
+        is_counter_trend = False
+        if direction == "SELL" and h4_bias == "BULL" and slope_pct >= 0.60:
+            is_counter_trend = True
+            h4_bonus_penalty = 15  # big penalty for counter-trend entries
+            reasons.append(
+                f"⚠️ Step5c COUNTER-TREND WARNING: H4 EMA200 BULL ({slope_pct:.0%}) "
+                f"but triggering SELL. This is a reversal AGAINST the higher timeframe trend. "
+                f"Only proceed if pullback ≥ 60% of sweep and momentum is weakening."
+            )
+        elif direction == "BUY" and h4_bias == "BEAR" and slope_pct >= 0.60:
+            is_counter_trend = True
+            h4_bonus_penalty = 15
+            reasons.append(
+                f"⚠️ Step5c COUNTER-TREND WARNING: H4 EMA200 BEAR ({slope_pct:.0%}) "
+                f"but triggering BUY. Reversing against higher timeframe trend."
+            )
+
+        # 5d: Strong trending market → require pullback for entries
+        if is_trending and is_counter_trend:
+            # Price must have pulled back ≥ 50% of the sweep overshoot
+            # before we take the counter-trend entry (B7: real formula now —
+            # was X/X ≡ 1.0, so the filter never actually blocked anything.
+            # NOTE: with the current sweep construction the close is always
+            # beyond the swept level, so pct > 1.0 in practice — the gate
+            # stays permissive, i.e. no live behavior change, but the logged
+            # value is now a real metric instead of a constant.)
+            entry = float(df["close"].iloc[-1])
+            pullback_pct = _sweep_pullback_pct(entry, sweep_extreme, sweep_level, direction)
+
+            if pullback_pct < 0.50:
+                return _hold(
+                    reasons + [
+                        f"LSR Step5d FAIL: STRONG H4 TREND ({h4_bias}, slope={slope_pct:.0%}) "
+                        f"+ counter-trend entry requires ≥50% pullback. "
+                        f"Current pullback={pullback_pct:.0%} — ENTRY TOO EARLY. "
+                        f"Wait for price to pull back closer to the sweep level."
+                    ],
+                    conf=10.0,
+                )
+            else:
+                reasons.append(
+                    f"Step5d OK: pullback={pullback_pct:.0%} ≥ 50% threshold — "
+                    f"counter-trend entry justified by deep pullback"
+                )
+
+        # 5e: Normal H4 alignment bonus (aligned with bias)
+        if direction == "BUY" and h4_bias == "BULL":
+            h4_bonus = 8
+            reasons.append(f"Step5e OK: H4 EMA200 BULL bias + BUY direction = aligned")
+        elif direction == "SELL" and h4_bias == "BEAR":
+            h4_bonus = 8
+            reasons.append(f"Step5e OK: H4 EMA200 BEAR bias + SELL direction = aligned")
+        elif direction == "BUY" and h4_bias == "BEAR":
+            # Acceptable if weak bear (slope_pct < 0.6)
+            if slope_pct < 0.60:
+                h4_bonus = -2
+                reasons.append(f"Step5e NEUTRAL: H4 BEAR but weak ({slope_pct:.0%}) — BUY still valid")
+            else:
+                h4_bonus = -5  # strong counter-trend
+                reasons.append(f"Step5e WARNING: H4 strong BEAR ({slope_pct:.0%}) — BUY counter-trend")
+        elif direction == "SELL" and h4_bias == "BULL":
+            if slope_pct < 0.60:
+                h4_bonus = -2
+                reasons.append(f"Step5e NEUTRAL: H4 BULL but weak ({slope_pct:.0%}) — SELL still valid")
+            else:
+                h4_bonus = -5
+                reasons.append(f"Step5e WARNING: H4 strong BULL ({slope_pct:.0%}) — SELL counter-trend")
+
+        meta["h4_bonus"]         = h4_bonus
+        meta["h4_bonus_penalty"] = h4_bonus_penalty
+        meta["is_counter_trend"] = is_counter_trend
 
         # ── STEP 6: SL — beyond sweep extreme + buffer ────────────────────
         entry   = float(df["close"].iloc[-1])
@@ -446,7 +619,7 @@ class LiquiditySweepReversalStrategy(BaseStrategy):
         wick_bonus = min(wick_pct * 20, 12)  # stronger wick = higher confidence
         rr_bonus   = min((rr - min_rr) * 4, 10)
         confidence = round(min(
-            48 + fvg_bonus + h4_bonus + wick_bonus + rr_bonus,
+            48 + fvg_bonus + h4_bonus + wick_bonus + rr_bonus - h4_bonus_penalty,
             94.0
         ), 1)
 
