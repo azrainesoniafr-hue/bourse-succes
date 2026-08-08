@@ -2,12 +2,15 @@
 Centralized configuration management for the trading bot.
 Loads environment variables and provides typed configuration objects.
 """
+import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from functools import lru_cache
-import os
+
 from dotenv import load_dotenv
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from config.risk_config import SETTINGS_DEFAULT_RISK_PCT
 
 ROOT_DIR = Path(__file__).parent.parent
 
@@ -18,52 +21,83 @@ if SECRETS_ENV.exists():
     load_dotenv(SECRETS_ENV)
     print(f"[OK] Loaded credentials from {SECRETS_ENV}")
 
+
 class Settings(BaseSettings):
     """Application configuration loaded from environment variables."""
-    
+
     model_config = SettingsConfigDict(
         env_file='.env',
         env_file_encoding='utf-8',
         case_sensitive=False,
         extra='ignore'
     )
-    
+
     # Database
     mongodb_url: str = "mongodb://localhost:27017"
     mongodb_database: str = "msi_meta5_db"
-    
+
     # Legacy aliases for compatibility
     @property
     def mongo_url(self) -> str:
         return self.mongodb_url
-    
+
     @property
     def db_name(self) -> str:
         return self.mongodb_database
-    
+
     # MT5 Credentials (optional, can be set via API)
     mt5_login: Optional[str] = None
     mt5_password: Optional[str] = None
     mt5_server: Optional[str] = None
-    
+
     # Trading Configuration
     use_real_mt5: bool = False
     live_trading_enabled: bool = False
     position_sync_interval: float = 15.0
-    
-    # Risk Management
-    default_risk_per_trade: float = 0.5  # 0.5%
+    allow_readonly_bridge_healthcheck: bool = False
+    allow_mock_mt5: bool = False
+    allow_mock_backtesting_data: bool = True
+    allow_unvalidated_strategies: bool = False
+
+    # Risk Management (B11: default centralized in config/risk_config.py — value unchanged)
+    default_risk_per_trade: float = SETTINGS_DEFAULT_RISK_PCT  # 0.5%
     max_positions: int = 3
     max_correlation: float = 0.7
-    
+
     # API Configuration
     api_prefix: str = "/api"
+    # Bridge URL: loads from BRIDGE_URL env (set by docker-compose.yml in Docker).
+    # Fallback: host.docker.internal in Docker, localhost locally.
     bridge_url: str = "http://localhost:5000"
     bridge_timeout: int = 5
-    
+    cors_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    # Telegram
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    enable_telegram_bot: bool = True
+
     # Logging
     log_level: str = "INFO"
     log_file: Optional[str] = None
+
+    @property
+    def cors_origins(self) -> list[str]:
+        origins = [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+        return origins or ["http://localhost:3000"]
+
+    @property
+    def telegram_api_base(self) -> str:
+        token = self.telegram_bot_token.strip()
+        return f"https://api.telegram.org/bot{token}" if token else ""
+
+    @property
+    def telegram_notifications_enabled(self) -> bool:
+        return bool(self.telegram_bot_token.strip() and self.telegram_chat_id.strip())
+
+    @property
+    def telegram_bot_enabled(self) -> bool:
+        return bool(self.enable_telegram_bot and self.telegram_bot_token.strip())
 
 
 @lru_cache()

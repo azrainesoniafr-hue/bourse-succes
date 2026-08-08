@@ -4,7 +4,11 @@ Handles order placement, logging, and error recovery.
 
 FIX 3: Volatility Regime Filter integration — passes df_h4 to risk_manager
        for adaptive position sizing based on ATR volatility regime.
+
+B10 (étape 4): real fill price persistence + structured JSON execution log
+       (signal → theoretical price → real fill → slippage delta).
 """
+import json
 from typing import Dict, Any, Optional
 
 import pandas as pd
@@ -103,7 +107,43 @@ class TradeExecutor:
             if not result.get("volume") or result.get("volume", 0) == 0:
                 result["volume"] = volume
             result["requested_volume"] = volume
-            
+
+            # B10: theoretical vs real fill — slippage is only measurable if the
+            # broker-reported fill price is persisted alongside the signal price.
+            fill_price = result.get("price")
+            theoretical_price = signal.entry_price
+            slippage = None
+            if (
+                result.get("success")
+                and fill_price is not None
+                and theoretical_price is not None
+            ):
+                # Signed slippage in price units; positive = worse than signal
+                # for BUY (paid more), negative = worse for SELL (received less).
+                direction_sign = 1.0 if _sig_val == "BUY" else -1.0
+                slippage = (float(fill_price) - float(theoretical_price)) * direction_sign
+                result["fill_price"] = float(fill_price)
+                result["theoretical_price"] = float(theoretical_price)
+                result["slippage"] = slippage
+
+                # Structured JSON execution log (one line, machine-parseable)
+                logger.info(
+                    "EXECUTION "
+                    + json.dumps(
+                        {
+                            "symbol": symbol,
+                            "strategy": strategy_name,
+                            "action": _sig_val,
+                            "ticket": result.get("ticket"),
+                            "volume": result.get("volume"),
+                            "theoretical_price": float(theoretical_price),
+                            "fill_price": float(fill_price),
+                            "slippage": slippage,
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        }
+                    )
+                )
+
             # Log trade if successful
             if result['success'] and self.trade_repo:
                 await self._log_trade(
@@ -142,6 +182,8 @@ class TradeExecutor:
             return
         
         try:
+            # B10: keep signal (theoretical) price separate from broker fill price
+            fill_price = order_result.get("fill_price", order_result.get("price"))
             trade_log = {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "symbol": symbol,
@@ -150,6 +192,9 @@ class TradeExecutor:
                 "ticket": order_result.get('ticket'),
                 "volume": order_result.get('volume', 0.01),
                 "price": signal.entry_price,
+                "theoretical_price": signal.entry_price,
+                "fill_price": fill_price,
+                "slippage": order_result.get("slippage"),
                 "stop_loss": signal.stop_loss,
                 "take_profit": signal.take_profit,
                 "confidence": signal.confidence,

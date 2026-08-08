@@ -201,6 +201,81 @@ signaux live — alignement voulu avec le backtest).
 
 ---
 
+## Étape 4 — Risque & exécution : B9, B10, B11 (2026-08-08)
+
+### B9 — Kill-switch drawdown prop-firm (moteur M15)
+
+`backend/trading/risk_manager.py` :
+
+- Nouvelle méthode `check_drawdown_limits()` appelée **en premier** dans
+  `check_new_position()` (donc depuis `_process_signal` du moteur live) :
+  - **Daily DD** : `(day_start_balance − equity) / day_start_balance ≥ 5 %`
+    → halt des nouvelles entrées jusqu'au jour UTC suivant. La référence
+    day-start est capturée au premier check de chaque jour UTC
+    (approximation documentée du reset FTMO à minuit serveur).
+  - **Total DD** : `(initial_balance − equity) / initial_balance ≥ 10 %`
+    → halt permanent (jusqu'au redémarrage).
+  - **Equity** utilisée (pas balance) → les pertes flottantes comptent,
+    comme chez FTMO.
+  - **Fail-closed** : si `account_info` est indisponible ou incohérent,
+    les nouveaux trades sont bloqués par précaution (même politique que
+    `check_ftmo_daily_dd` du moteur D1).
+- Seuils centralisés : `FTMO_MAX_DAILY_DD_PCT=5.0`, `FTMO_MAX_TOTAL_DD_PCT=10.0`
+  dans `config/risk_config.py`.
+- Tests unitaires (dans le conteneur) : état normal → autorisé ; equity −5.5 %
+  intraday → blocage « Daily DD » ; equity −11 % vs initiale → blocage
+  « Total DD » ; `account_info=None` → blocage par précaution. 4/4 OK.
+
+### B10 — Prix de fill réel persisté + log d'exécution structuré
+
+`backend/trading/trade_executor.py` :
+
+- Le résultat MT5 (`result.price` = fill réel broker) était déjà retourné par
+  `MT5OrderExecutor` mais **jamais persisté** → slippage incalculable.
+- `execute_signal` calcule désormais `slippage = (fill − theoretical) × signe`
+  (signe : +1 BUY / −1 SELL → slippage positif = défavorable), l'ajoute au
+  `result` (`fill_price`, `theoretical_price`, `slippage`) et émet un
+  **log JSON structuré** `EXECUTION {...}` (symbol, strategy, ticket, volume,
+  prix théorique, fill, slippage, timestamp UTC).
+- `_log_trade` persiste en Mongo : `theoretical_price`, `fill_price`,
+  `slippage` (en plus de `price` = prix du signal, conservé pour
+  compatibilité).
+- `live_trading_engine._process_signal` : `_tracked_positions[ticket]` reçoit
+  aussi `fill_price` / `slippage` (le PnL de clôture reste calculé comme
+  avant — pas de changement de comportement).
+
+### B11 — Centralisation des constantes de risque (valeurs inchangées)
+
+Nouveau module `backend/config/risk_config.py` — source unique :
+
+| Constante | Valeur | Consommateur | Unité |
+|---|---|---|---|
+| `SETTINGS_DEFAULT_RISK_PCT` | 0.5 | `config/settings.py` (`default_risk_per_trade`) | % |
+| `M15_RISK_NORMAL_PCT` | 1.0 | `trading/risk_manager.py` | % |
+| `M15_RISK_DRAWDOWN_PCT` | 0.5 | `trading/risk_manager.py` | % |
+| `M15_MAX_RISK_PCT` | 1.0 | `trading/risk_manager.py` | % |
+| `D1_MAX_RISK_FRACTION` | 0.02 | `d1_signal_engine.py` (`MAX_RISK_PCT`) | fraction |
+| `FTMO_MAX_DAILY_DD_PCT` | 5.0 | risk_manager (B9) + D1 (`MAX_DD_DAILY_PCT = /100`) | % |
+| `FTMO_MAX_TOTAL_DD_PCT` | 10.0 | risk_manager (B9) | % |
+
+Les anciens noms locaux sont conservés comme alias → aucun autre site
+d'appel modifié, **valeurs effectives strictement identiques**
+(0.5 % settings / 1 % M15 / 2 % D1).
+
+### Vérifications
+
+- `python -m py_compile` OK sur les 6 fichiers (risk_config, settings,
+  risk_manager, trade_executor, live_trading_engine, d1_signal_engine).
+- Tests kill-switch : 4/4 OK dans le conteneur (voir B9).
+- Pas d'impact backtest : aucun de ces fichiers n'est utilisé par
+  `backtesting/engine.py` → baseline `baseline_post_step2.json` inchangée.
+
+**Action requise côté live** : redémarrer `trading-bot-backend` pour activer
+B9/B10 (le kill-switch bloque de nouvelles entrées en cas de DD — vérifier
+l'état du compte avant redémarrage).
+
+---
+
 ## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |
@@ -213,6 +288,6 @@ signaux live — alignement voulu avec le backtest).
 | B6 | Haute (sécurité) | `frontend/src/components/TradingChart.jsx` | Clé API NanoGPT en clair dans le bundle navigateur + double appel frontend/backend | ✅ Corrigé (étape 1) |
 | B7 | Moyenne | `backend/strategies/implementations/liquidity_sweep_strategy.py:139-149,524-529` | `_is_pullback_entry` : division par soi-même → toujours 1.0 (code mort / check inopérant) | ✅ Corrigé (étape 3) |
 | B8 | Moyenne | `backend/strategies/implementations/ict_killzone_judas_strategy.py:82` | Fallback `pd.date_range(end=datetime.now())` fabrique des timestamps fictifs | ✅ Corrigé (étape 2) |
-| B9 | Moyenne | `backend/trading/risk_manager.py` / `live_trading_engine.py` | Aucun kill-switch daily DD / total DD (règles prop firm) dans le moteur M15 | À corriger (étape 5) |
-| B10 | Faible | `backend/trading/trade_executor.py` / `mt5_bridge_service.py` | Prix de fill réel jamais persisté → slippage incalculable a posteriori | À corriger (étape 5) |
-| B11 | Faible | 3 fichiers | Risque par trade incohérent : 0.5% (settings) / 1% (M15) / 2% (D1) | Centralisé sans changement (étape 5-6) |
+| B9 | Moyenne | `backend/trading/risk_manager.py` / `live_trading_engine.py` | Aucun kill-switch daily DD / total DD (règles prop firm) dans le moteur M15 | ✅ Corrigé (étape 4) |
+| B10 | Faible | `backend/trading/trade_executor.py` / `mt5_bridge_service.py` | Prix de fill réel jamais persisté → slippage incalculable a posteriori | ✅ Corrigé (étape 4) |
+| B11 | Faible | 3 fichiers | Risque par trade incohérent : 0.5% (settings) / 1% (M15) / 2% (D1) | ✅ Centralisé sans changement de valeur (étape 4) |

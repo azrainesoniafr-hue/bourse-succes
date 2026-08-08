@@ -746,6 +746,8 @@ class LiveTradingEngine:
                         "symbol": symbol,
                         "action": signal.signal.value,
                         "entry_price": signal.entry_price,
+                        "fill_price": result.get("fill_price", result.get("price")),  # B10
+                        "slippage": result.get("slippage"),  # B10
                         "stop_loss": signal.stop_loss,
                         "take_profit": signal.take_profit,
                         "volume": result.get("volume", 0.01),

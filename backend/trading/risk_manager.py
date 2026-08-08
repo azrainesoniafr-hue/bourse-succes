@@ -24,6 +24,13 @@ import pandas as pd
 
 from config.logging_config import get_logger
 from config.settings import get_settings
+from config.risk_config import (
+    M15_RISK_NORMAL_PCT,
+    M15_RISK_DRAWDOWN_PCT,
+    M15_MAX_RISK_PCT,
+    FTMO_MAX_DAILY_DD_PCT,
+    FTMO_MAX_TOTAL_DD_PCT,
+)
 from mt5.connection_manager import MT5ConnectionManager
 from mt5.position_manager import PositionManager
 
@@ -39,10 +46,10 @@ except ImportError:
 
 logger = get_logger("risk_manager")
 
-# ── Adaptive risk constants ───────────────────────────────────────────
-RISK_NORMAL_PCT   = 1.0   # 1 % of balance when account is in profit
-RISK_DRAWDOWN_PCT = 0.5   # 0.5 % of balance when account is in drawdown
-MAX_RISK_PCT      = 1.0   # hard cap: NEVER risk more than 1 %
+# ── Adaptive risk constants (B11: centralized in config/risk_config.py) ──
+RISK_NORMAL_PCT   = M15_RISK_NORMAL_PCT      # 1 % of balance when account is in profit
+RISK_DRAWDOWN_PCT = M15_RISK_DRAWDOWN_PCT    # 0.5 % of balance when account is in drawdown
+MAX_RISK_PCT      = M15_MAX_RISK_PCT         # hard cap: NEVER risk more than 1 %
 
 # ── Safety lot caps (absolute max to prevent catastrophic errors) ────
 # These are last-resort caps, NOT the primary limiter.
@@ -51,6 +58,7 @@ SAFETY_LOT_CAP = {
     "FOREX": 2.0,     # Max 2.0 lots for forex (=$20/pip, $300 risk at 15pip SL)
     "GOLD":  0.50,    # Max 0.50 lots for XAUUSD
     "SILVER": 0.20,   # Max 0.20 lots for XAGUSD
+    "OIL":   0.20,    # Max 0.20 lots for USOIL.cash / UKOIL.cash
     "INDEX": 10.0,    # Max 10.0 lots for US30 ($1/point/lot → 10=$10/point)
     "CRYPTO": 0.10,   # Max 0.10 lots for BTC (small position for crypto)
     "GLOBAL": 10.0,   # Absolute global cap
@@ -60,7 +68,9 @@ SAFETY_LOT_CAP = {
 MIN_SL_PIPS = {
     "EURUSD": 15, "GBPUSD": 15, "USDJPY": 15, "EURJPY": 20,
     "GBPJPY": 25, "AUDUSD": 15, "NZDUSD": 15,
+    "USDCAD": 15, "USDCHF": 15, "AUDJPY": 20,
     "XAUUSD": 50, "XAGUSD": 30,
+    "USOIL.cash": 60, "UKOIL.cash": 60,
     "US30.cash": 50, "US30": 50, "US100.cash": 50, "US100": 50,
     "BTCUSD": 200,
 }
@@ -73,11 +83,16 @@ FALLBACK_SYMBOL_SPECS = {
     "GBPUSD":     (1.0,    0.00001, 0.0001),
     "AUDUSD":     (1.0,    0.00001, 0.0001),
     "NZDUSD":     (1.0,    0.00001, 0.0001),
+    "USDCAD":     (1.0,    0.00001, 0.0001),
+    "USDCHF":     (1.0,    0.00001, 0.0001),
     "USDJPY":     (0.655,  0.001,   0.01),
     "GBPJPY":     (0.655,  0.001,   0.01),
     "EURJPY":     (0.655,  0.001,   0.01),
+    "AUDJPY":     (0.655,  0.001,   0.01),
     "XAUUSD":     (1.0,    0.01,    0.10),
     "XAGUSD":     (5.0,    0.001,   0.01),
+    "USOIL.cash": (1.0,    0.01,    0.10),   # 1000 bbl × $0.01 = $10/pip/lot
+    "UKOIL.cash": (1.0,    0.01,    0.10),   # 1000 bbl × $0.01 = $10/pip/lot
     "US30":       (0.01,   0.01,    1.0),
     "US30.cash":  (0.01,   0.01,    1.0),
     "US100":      (0.01,   0.01,    1.0),
@@ -120,6 +135,10 @@ class RiskManager:
 
         # Adaptive risk: initial balance is captured on first trade
         self._initial_balance: Optional[float] = None
+
+        # B9: FTMO drawdown kill-switch state (day-start reference balance)
+        self._day_start_balance: Optional[float] = None
+        self._day_start_date: Optional[str] = None  # UTC date string YYYY-MM-DD
         
         # Cache for MT5 symbol info (refreshed every 5 minutes)
         self._symbol_info_cache: Dict[str, dict] = {}
@@ -175,7 +194,103 @@ class RiskManager:
         except Exception as e:
             logger.warning(f"Adaptive risk error: {e}, using default {self.risk_per_trade}%")
             return self.risk_per_trade, "default", 10_000
-    
+
+    # ── B9: FTMO drawdown kill-switch ─────────────────────────────────
+    async def check_drawdown_limits(self) -> Dict[str, Any]:
+        """
+        Prop-firm drawdown guard (FTMO rules).
+
+        Blocks new entries when:
+          • Daily DD  = (day_start_balance − equity) / day_start_balance
+                        >= FTMO_MAX_DAILY_DD_PCT (5 %)
+          • Total DD  = (initial_balance − equity) / initial_balance
+                        >= FTMO_MAX_TOTAL_DD_PCT (10 %)
+
+        Equity (not balance) is used so floating losses count, like FTMO.
+        Day-start reference = first balance seen each UTC day (approximation
+        of the FTMO server-midnight reset — documented).
+
+        Fail-closed: if account state cannot be fetched, new trades are
+        blocked by precaution (same policy as the D1 engine).
+        """
+        try:
+            if self.mt5_conn.is_bridge_mode:
+                account_info = await self.mt5_conn.mt5.account_info()
+            else:
+                account_info = self.mt5_conn.mt5.account_info()
+
+            if account_info is None:
+                return {
+                    "allowed": False,
+                    "reason": "DD check: account info unavailable — blocked by precaution",
+                }
+
+            balance = float(getattr(account_info, "balance", 0.0))
+            equity = float(getattr(account_info, "equity", balance))
+
+            if balance <= 0:
+                return {
+                    "allowed": False,
+                    "reason": f"DD check: invalid balance ({balance}) — blocked by precaution",
+                }
+
+            # Capture initial balance (shared with adaptive risk)
+            if self._initial_balance is None:
+                self._initial_balance = balance
+                logger.info(f"💰 Initial balance captured: {balance:.2f}")
+
+            # Capture day-start reference on first check of each UTC day
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            if self._day_start_date != today:
+                self._day_start_date = today
+                self._day_start_balance = balance
+                logger.info(f"📅 Day-start balance captured: {balance:.2f} ({today} UTC)")
+
+            # ── Daily drawdown (equity-based, FTMO-style) ──
+            daily_dd_pct = 0.0
+            if self._day_start_balance and self._day_start_balance > 0:
+                daily_dd_pct = max(
+                    0.0,
+                    (self._day_start_balance - equity) / self._day_start_balance * 100.0,
+                )
+            if daily_dd_pct >= FTMO_MAX_DAILY_DD_PCT:
+                reason = (
+                    f"Daily DD limit hit: {daily_dd_pct:.2f}% >= {FTMO_MAX_DAILY_DD_PCT:.0f}% "
+                    f"(day_start={self._day_start_balance:.2f} equity={equity:.2f}) — "
+                    f"new trades halted today"
+                )
+                logger.warning(f"🛑 {reason}")
+                return {"allowed": False, "reason": reason}
+
+            # ── Total drawdown vs initial balance ──
+            total_dd_pct = 0.0
+            if self._initial_balance and self._initial_balance > 0:
+                total_dd_pct = max(
+                    0.0,
+                    (self._initial_balance - equity) / self._initial_balance * 100.0,
+                )
+            if total_dd_pct >= FTMO_MAX_TOTAL_DD_PCT:
+                reason = (
+                    f"Total DD limit hit: {total_dd_pct:.2f}% >= {FTMO_MAX_TOTAL_DD_PCT:.0f}% "
+                    f"(initial={self._initial_balance:.2f} equity={equity:.2f}) — "
+                    f"new trades halted"
+                )
+                logger.warning(f"🛑 {reason}")
+                return {"allowed": False, "reason": reason}
+
+            logger.debug(
+                f"DD check OK: daily={daily_dd_pct:.2f}% total={total_dd_pct:.2f}% "
+                f"(equity={equity:.2f})"
+            )
+            return {"allowed": True, "reason": "DD limits OK"}
+
+        except Exception as e:
+            logger.warning(f"DD check error: {e} — blocked by precaution")
+            return {
+                "allowed": False,
+                "reason": f"DD check failed ({e}) — blocked by precaution",
+            }
+
     async def check_new_position(
         self,
         symbol: str,
@@ -185,18 +300,25 @@ class RiskManager:
         Check if a new position can be opened based on risk rules.
         
         Checks:
+          0. FTMO drawdown kill-switch (B9: daily 5 % / total 10 %, equity-based)
           1. Trade frequency limits (anti-spam)
           2. Max simultaneous positions
           3. No duplicate position on same symbol
           4. Correlation constraints
-        
+
         Args:
             symbol: Trading symbol
             direction: Trade direction (BUY/SELL)
-            
+
         Returns:
             Dictionary with 'allowed' bool and 'reason' string
         """
+        # ── B9: FTMO drawdown kill-switch (daily / total) ──
+        dd_check = await self.check_drawdown_limits()
+        if not dd_check["allowed"]:
+            logger.warning(f"🚫 Trade blocked for {symbol}: {dd_check['reason']}")
+            return dd_check
+
         # ── Check trade frequency limits ──
         freq_ok, freq_reason = self._check_trade_frequency()
         if not freq_ok:
@@ -304,6 +426,8 @@ class RiskManager:
             return SAFETY_LOT_CAP["GOLD"]
         elif "XAG" in sym:
             return SAFETY_LOT_CAP["SILVER"]
+        elif "USOIL" in sym or "UKOIL" in sym or "OIL" in sym:
+            return SAFETY_LOT_CAP["OIL"]
         elif "US30" in sym or "US100" in sym or "US500" in sym:
             return SAFETY_LOT_CAP["INDEX"]
         elif "BTC" in sym or "ETH" in sym or "LTC" in sym:
@@ -324,6 +448,8 @@ class RiskManager:
         # Generic fallback based on type
         if "JPY" in sym:
             return (0.655, 0.001, 0.01)
+        elif "OIL" in sym or "USOIL" in sym or "UKOIL" in sym:
+            return (1.0, 0.01, 0.10)
         elif "XAU" in sym:
             return (1.0, 0.01, 0.10)
         elif "XAG" in sym:
@@ -549,7 +675,8 @@ class RiskManager:
         
         logger.info(
             f"💰 [{source}] {symbol} risk={risk_pct}% ({mode}) "
-            f"balance=${balance:.0f} SL={sl_pips_display:.1f}pips ({sl_ticks:.0f}ticks) "
+            f"initial_bal=${self._initial_balance or balance:.0f} cur_bal=${balance:.0f} "
+            f"SL={sl_pips_display:.1f}pips ({sl_ticks:.0f}ticks) "
             f"tick_val=${tick_value} → {lot_size:.2f} lots "
             f"risk=${actual_risk_usd:.2f} ({actual_risk_pct:.2f}%/{MAX_RISK_PCT}%) "
             f"regime={regime_label} (×{regime_mult:.2f})"

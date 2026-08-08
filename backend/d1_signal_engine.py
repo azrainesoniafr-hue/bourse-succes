@@ -45,6 +45,7 @@ import numpy as np
 from dotenv import load_dotenv
 
 from config.settings import get_settings
+from config.risk_config import D1_MAX_RISK_FRACTION, FTMO_MAX_DAILY_DD_PCT
 
 # ---------------------------------------------------------------------------
 # Logging — dossier dédié
@@ -73,8 +74,9 @@ settings = get_settings()
 
 BRIDGE_URL        = settings.bridge_url
 ACCOUNT_BALANCE   = float(os.getenv("FTMO_BALANCE", "100000"))  # remplacé dynamiquement
-MAX_RISK_PCT      = 0.02
-MAX_DD_DAILY_PCT  = 0.05
+# B11: centralized risk constants (config/risk_config.py) — values unchanged
+MAX_RISK_PCT      = D1_MAX_RISK_FRACTION              # 0.02 (fraction)
+MAX_DD_DAILY_PCT  = FTMO_MAX_DAILY_DD_PCT / 100.0     # 0.05 (fraction)
 MAX_TOTAL_POSITIONS = 3   # MOD-4: limite globale FTMO
 # TÂCHE 3 : groupes corrélés — 1 seul trade autorisé par groupe simultanément
 CORRELATED_GROUPS: list[set[str]] = [
