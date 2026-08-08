@@ -144,13 +144,13 @@ class TestDecision(unittest.TestCase):
 class TestAggregation(unittest.TestCase):
     def test_mean_score(self):
         f = make_filter({"a": 0.6, "b": -0.2, "c": 0.2}, ["a", "b", "c"])
-        agg = f.aggregate_score(["a", "b", "c"])
+        agg = run(f.aggregate_score(["a", "b", "c"]))
         self.assertAlmostEqual(agg["score"], (0.6 - 0.2 + 0.2) / 3)
         self.assertEqual(agg["n"], 3)
 
     def test_empty(self):
         f = make_filter({}, [])
-        agg = f.aggregate_score([])
+        agg = run(f.aggregate_score([]))
         self.assertEqual(agg, {"score": 0.0, "n": 0})
 
 

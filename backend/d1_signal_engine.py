@@ -701,6 +701,38 @@ async def scan_once(
             logger.warning(f"{symbol}: lot size invalide, skip")
             continue
 
+        # ── Sentiment filter (Tâche 1 — FinDPO-lite) ─────────────────────
+        # Même politique que le moteur M15 : BLOCK → skip, REDUCE → lot ×0.5
+        try:
+            from sentiment_filter import get_sentiment_filter
+            sentiment = await get_sentiment_filter().evaluate(
+                symbol=symbol,
+                direction=sig.direction,
+                strategy_name=f"D1_{sig.strategy}",
+            )
+            if sentiment["decision"] == "BLOCK":
+                logger.warning(
+                    f"🚫 Sentiment BLOCK: {symbol} {sig.direction} "
+                    f"score={sentiment['score']:+.2f} ({sentiment['reason']})"
+                )
+                await telegram_send(
+                    session,
+                    f"🚫 {symbol} {sig.direction} bloqué par filtre sentiment "
+                    f"(score {sentiment['score']:+.2f})",
+                )
+                continue
+            if sentiment["decision"] == "REDUCE":
+                vol_min = float(sym_info.get("volume_min", 0.01))
+                sig.lot_size = max(
+                    vol_min, round(sig.lot_size * sentiment["volume_multiplier"], 2)
+                )
+                logger.info(
+                    f"📉 Sentiment REDUCE ×{sentiment['volume_multiplier']}: "
+                    f"{symbol} lot→{sig.lot_size} (score={sentiment['score']:+.2f})"
+                )
+        except Exception as e:
+            logger.warning(f"Sentiment filter error: {e} — trade autorisé (fail-open)")
+
         logger.info(f"SIGNAL: {symbol} {sig.direction} | lot={sig.lot_size} | "
                     f"SL={sig.sl:.5f} TP={sig.tp:.5f} | {sig.reason}")
         await telegram_send(session, fmt_signal_msg(sig))

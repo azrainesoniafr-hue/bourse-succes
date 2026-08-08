@@ -30,6 +30,7 @@ Logging : chaque décision émet un log JSON structuré `SENTIMENT_DECISION {...
 Fail-open : toute erreur interne → ALLOW (le filtre ne doit jamais bloquer
 le trading sur une panne de la source de news ou du modèle).
 """
+import asyncio
 import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -62,11 +63,18 @@ class SentimentFilter:
         self._regime: Dict[str, Dict[str, Any]] = {}
 
     # ── Agrégation journalière ──────────────────────────────────────────
-    def aggregate_score(self, headlines: List[str]) -> Dict[str, Any]:
-        """Score moyen sur les headlines du jour pour un symbole."""
+    async def aggregate_score(self, headlines: List[str]) -> Dict[str, Any]:
+        """Score moyen sur les headlines du jour pour un symbole.
+
+        Le scoring (inférence FinBERT CPU, ou téléchargement du modèle au
+        premier appel) est synchrone et potentiellement long → exécuté dans
+        un thread pour ne pas bloquer l'event loop des moteurs de trading.
+        """
         if not headlines:
             return {"score": 0.0, "n": 0}
-        scores = [self.scorer.score(h) for h in headlines]
+        scores = await asyncio.to_thread(
+            lambda: [self.scorer.score(h) for h in headlines]
+        )
         mean = sum(scores) / len(scores)
         return {"score": mean, "n": len(scores)}
 
@@ -180,7 +188,7 @@ class SentimentFilter:
                 return result
 
             headlines = await self.provider.get_symbol_headlines(symbol)
-            agg = self.aggregate_score(headlines)
+            agg = await self.aggregate_score(headlines)
             result["score"] = round(agg["score"], 4)
             result["n_articles"] = agg["n"]
 

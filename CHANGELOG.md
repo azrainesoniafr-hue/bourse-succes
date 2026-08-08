@@ -359,6 +359,14 @@ principes du papier FinDPO (arXiv:2507.18417) :
   `volume_multiplier=1.0` ; volume ajusté `max(0.01, round(v × mult, 2))`.
 - **`paper_trading/paper_monitor.py`** : même gate avant `_calc_volume` —
   BLOCK → `_log_paper_signal(..., False, reason)` + skip ; REDUCE → volume ×0.5.
+- **`d1_signal_engine.py`** (correctif post-commit) : même gate après
+  `calc_lot_size`, avant envoi Telegram/exécution — BLOCK → skip + notif
+  Telegram ; REDUCE → `lot_size` ×0.5 (borné `volume_min`). Sans ce point,
+  les edges D1 (RSI2_MR, EMA_TREND_PULLBACK, BOLLINGER_REVERSION)
+  échappaient au filtre.
+- **`filter.py` `aggregate_score` rendu async** (`asyncio.to_thread`) :
+  l'inférence FinBERT CPU (et le téléchargement du modèle au 1er appel)
+  sont synchrones et longs → exécutés hors de l'event loop des moteurs.
 
 Le backtest n'est PAS modifié (pas de news historiques gratuites → le filtre
 reste un garde-fou live/paper ; l'audit §5 documente pourquoi un backtest du
