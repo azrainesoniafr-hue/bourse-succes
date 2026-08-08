@@ -11,11 +11,13 @@ Key features:
 """
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
+import importlib
+import pkgutil
 import pandas as pd
 import numpy as np
 import uuid
 import random
-from dataclasses import dataclass, asdict, field
+from dataclasses import dataclass, asdict
 
 from config.logging_config import get_logger
 from strategies.strategy_factory import StrategyFactory
@@ -46,6 +48,20 @@ SYMBOL_EXECUTION: Dict[str, Dict[str, float]] = {
 
 DEFAULT_EXECUTION = {"spread_pips": 1.5, "slippage_pips": 0.5, "pip_size": 0.0001, "pip_value_per_lot": 10.0}
 
+# Duration of one bar per timeframe. A TF bar's timestamp is its OPEN time,
+# so the bar is only fully closed at open + duration. Used to exclude the
+# still-forming higher-timeframe bar from strategy slices (anti look-ahead, B1).
+_TF_BAR_DURATION: Dict[str, timedelta] = {
+    "M1": timedelta(minutes=1),
+    "M5": timedelta(minutes=5),
+    "M15": timedelta(minutes=15),
+    "M30": timedelta(minutes=30),
+    "H1": timedelta(hours=1),
+    "H4": timedelta(hours=4),
+    "D1": timedelta(days=1),
+    "W1": timedelta(weeks=1),
+}
+
 
 @dataclass
 class BacktestConfig:
@@ -62,7 +78,7 @@ class BacktestConfig:
     enable_spread: bool = True
     enable_slippage: bool = True
     slippage_mode: str = "random"  # "random" | "worst_case" | "none"
-    execution_delay_bars: int = 0  # Bars delay before execution (0 = immediate)
+    execution_delay_bars: int = 1  # Bars between signal close and execution (min 1 = fill at next bar open)
 
     def __post_init__(self):
         if self.parameters is None:
@@ -108,8 +124,11 @@ class BacktestResult:
     total_return: float
     trades: List[Dict[str, Any]]
     created_at: str
+    result_type: str = "backtest"
+    error: Optional[str] = None
     total_spread_cost: float = 0.0
     total_slippage_cost: float = 0.0
+    metadata: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -119,6 +138,9 @@ class BacktestEngine:
     """
     Realistic backtesting engine with multi-timeframe support.
     """
+
+    _daily_cap_dicts: Optional[List[dict]] = None
+    _daily_state_classes: Optional[List[type]] = None
 
     def __init__(self, data_provider: DataProvider):
         self.data_provider = data_provider
@@ -149,8 +171,10 @@ class BacktestEngine:
             if df_m15 is None or len(df_m15) == 0:
                 raise ValueError("No historical data available for M15")
 
-            # Load H4 and M5 data for MTF strategies
-            df_h4, df_m5 = await self._load_mtf_data(config)
+            # Load MTF and optional runtime context data
+            mtf_data = await self._load_mtf_data(config)
+            basket_data = await self._load_basket_data(config)
+            smt_data = await self._load_smt_data(config)
 
             # Initialize strategy
             strategy = StrategyFactory.create(
@@ -166,20 +190,16 @@ class BacktestEngine:
             indicators = await self._calculate_indicators(df_m15, config.strategy_name, tf_int)
             df_m15 = self._merge_indicators(df_m15, indicators)
 
-            # Also calculate indicators on H4 if available
-            if df_h4 is not None and len(df_h4) > 20:
-                h4_indicators = await self._calculate_indicators(df_h4, config.strategy_name, 16388)
-                df_h4 = self._merge_indicators(df_h4, h4_indicators)
-
             # Run simulation
             trades = await self._simulate_trading(
                 df_m15=df_m15,
-                df_h4=df_h4,
-                df_m5=df_m5,
+                mtf_data=mtf_data,
                 strategy=strategy,
                 indicators=indicators,
                 config=config,
-                timeframe_int=tf_int
+                timeframe_int=tf_int,
+                basket_data=basket_data,
+                smt_data=smt_data,
             )
 
             result = self._calculate_results(trades, config, job_id)
@@ -214,39 +234,111 @@ class BacktestEngine:
         timeframe_int = self.data_provider.get_timeframe_int(config.timeframe)
         return df, timeframe_int
 
-    async def _load_mtf_data(self, config: BacktestConfig) -> Tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]:
-        """Load H4 and M5 data for multi-timeframe analysis."""
+    async def _load_mtf_data(self, config: BacktestConfig) -> Dict[str, Optional[pd.DataFrame]]:
+        """Load MTF and optional runtime context data needed by strategies."""
         start_date = datetime.strptime(config.start_date, "%Y-%m-%d")
         end_date = datetime.strptime(config.end_date, "%Y-%m-%d")
 
-        # Load with extra lookback for H4
-        h4_start = start_date - timedelta(days=30)
-        df_h4 = None
-        df_m5 = None
+        runtime_spec = StrategyFactory.get_runtime_spec(config.strategy_name)
+        required_tfs = set(runtime_spec.get("timeframes", {}).values())
+
+        loaded: Dict[str, Optional[pd.DataFrame]] = {}
+        for tf_name in sorted(required_tfs):
+            loaded[tf_name] = await self._load_context_dataframe(config, config.symbol, tf_name, start_date, end_date)
+
+        return loaded
+
+    async def _load_basket_data(self, config: BacktestConfig) -> Dict[str, pd.DataFrame]:
+        runtime_spec = StrategyFactory.get_runtime_spec(config.strategy_name)
+        basket_cfg = runtime_spec.get("basket")
+        if not basket_cfg:
+            return {}
+
+        start_date = datetime.strptime(config.start_date, "%Y-%m-%d")
+        end_date = datetime.strptime(config.end_date, "%Y-%m-%d")
+        timeframe = basket_cfg["timeframe"]
+        basket: Dict[str, pd.DataFrame] = {}
+
+        for symbol in basket_cfg["symbols"]:
+            if symbol == config.symbol:
+                continue
+            tf_df = await self._load_context_dataframe(config, symbol, timeframe, start_date, end_date)
+            if isinstance(tf_df, pd.DataFrame) and len(tf_df) > 0:
+                basket[symbol] = tf_df
+
+        return basket
+
+    async def _load_smt_data(self, config: BacktestConfig) -> Optional[pd.DataFrame]:
+        runtime_spec = StrategyFactory.get_runtime_spec(config.strategy_name)
+        smt_cfg = runtime_spec.get("smt")
+        if not smt_cfg:
+            return None
+
+        smt_pair = StrategyFactory.get_smt_pair(config.strategy_name, config.symbol)
+        if not smt_pair:
+            return None
+
+        start_date = datetime.strptime(config.start_date, "%Y-%m-%d")
+        end_date = datetime.strptime(config.end_date, "%Y-%m-%d")
+        return await self._load_context_dataframe(
+            config,
+            smt_pair,
+            smt_cfg.get("timeframe", "H4"),
+            start_date,
+            end_date,
+        )
+
+    async def _load_context_dataframe(
+        self,
+        config: BacktestConfig,
+        symbol: str,
+        timeframe: str,
+        start_date: datetime,
+        end_date: datetime,
+    ) -> Optional[pd.DataFrame]:
+        cache = getattr(self, "_context_df_cache", None)
+        if cache is None:
+            cache = {}
+            self._context_df_cache = cache
+
+        cache_key = (symbol, timeframe, config.start_date, config.end_date, config.strategy_name)
+        if cache_key in cache:
+            return cache[cache_key]
+
+        lookbacks = {
+            "M5": timedelta(days=7),
+            "M15": timedelta(days=14),
+            "H1": timedelta(days=30),
+            "H4": timedelta(days=60),
+            "D1": timedelta(days=400),
+        }
+        tf_start = start_date - lookbacks.get(timeframe, timedelta(days=30))
 
         try:
-            df_h4 = await self.data_provider.get_data(
-                symbol=config.symbol,
-                timeframe="H4",
-                start_date=h4_start,
-                end_date=end_date
+            tf_df = await self.data_provider.get_data(
+                symbol=symbol,
+                timeframe=timeframe,
+                start_date=tf_start,
+                end_date=end_date,
             )
-            self.logger.info(f"H4 data loaded: {len(df_h4) if df_h4 is not None else 0} bars")
+            if isinstance(tf_df, pd.DataFrame):
+                self.logger.info(f"{timeframe} data loaded for {symbol}: {len(tf_df)} bars")
+            else:
+                self.logger.info(f"{timeframe} data loaded for {symbol}: 0 bars")
         except Exception as e:
-            self.logger.warning(f"Could not load H4 data: {e}")
+            tf_df = None
+            self.logger.warning(f"Could not load {timeframe} data for {symbol}: {e}")
 
-        try:
-            df_m5 = await self.data_provider.get_data(
-                symbol=config.symbol,
-                timeframe="M5",
-                start_date=start_date,
-                end_date=end_date
-            )
-            self.logger.info(f"M5 data loaded: {len(df_m5) if df_m5 is not None else 0} bars")
-        except Exception as e:
-            self.logger.warning(f"Could not load M5 data: {e}")
+        if isinstance(tf_df, pd.DataFrame) and len(tf_df) > 20:
+            try:
+                context_tf_int = self.data_provider.get_timeframe_int(timeframe)
+                tf_indicators = await self._calculate_indicators(tf_df, config.strategy_name, context_tf_int)
+                tf_df = self._merge_indicators(tf_df, tf_indicators)
+            except Exception as e:
+                self.logger.debug(f"Indicator merge failed for {symbol} {timeframe}: {e}")
 
-        return df_h4, df_m5
+        cache[cache_key] = tf_df
+        return tf_df
 
     async def _calculate_indicators(
         self,
@@ -384,14 +476,15 @@ class BacktestEngine:
     async def _simulate_trading(
         self,
         df_m15: pd.DataFrame,
-        df_h4: Optional[pd.DataFrame],
-        df_m5: Optional[pd.DataFrame],
+        mtf_data: Dict[str, Optional[pd.DataFrame]],
         strategy,
         indicators: Dict[str, Any],
         config: BacktestConfig,
-        timeframe_int: int
+        timeframe_int: int,
+        basket_data: Optional[Dict[str, pd.DataFrame]] = None,
+        smt_data: Optional[pd.DataFrame] = None,
     ) -> List[Trade]:
-        trades = []
+        trades: List[Trade] = []
         capital = config.initial_capital
         position = None
 
@@ -399,9 +492,21 @@ class BacktestEngine:
         cooldown_bars = self._get_cooldown_bars(timeframe_int)
         last_trade_bar = -cooldown_bars
 
+        timeframes_for_slice = ["H4", "H1", "M5", "D1"]
+        tf_positions: Dict[str, int] = {tf: 0 for tf in timeframes_for_slice}
+        tf_indexes: Dict[str, Any] = {}
+        tf_lengths: Dict[str, int] = {}
+        for tf_name in timeframes_for_slice:
+            tf_df = mtf_data.get(tf_name)
+            if isinstance(tf_df, pd.DataFrame) and len(tf_df) > 0:
+                tf_indexes[tf_name] = tf_df.index
+                tf_lengths[tf_name] = len(tf_df)
+
         self.logger.debug(
             f"Simulating: {len(df_m15)} bars, start={min_period}, cooldown={cooldown_bars}"
         )
+
+        last_sim_date = None
 
         for i in range(min_period, len(df_m15)):
             current_bar = df_m15.iloc[i]
@@ -410,11 +515,14 @@ class BacktestEngine:
                 current_bar.name if hasattr(current_bar, "name") else datetime.now(timezone.utc)
             )
 
-            # Skip Sunday
+            sim_date = current_time.date() if hasattr(current_time, "date") else None
+            if sim_date != last_sim_date:
+                StrategyFactory.reset_strategy_daily_state()
+                last_sim_date = sim_date
+
             if hasattr(current_time, "weekday") and current_time.weekday() == 6:
                 continue
 
-            # ── Check exit for open position ──
             if position is not None:
                 exit_result = self._check_exit_realistic(
                     position=position,
@@ -430,54 +538,65 @@ class BacktestEngine:
                     last_trade_bar = i
                     continue
 
-            # ── Cooldown check ──
             if position is None and (i - last_trade_bar) < cooldown_bars:
                 continue
 
-            # ── Generate signal with MTF data ──
-            if position is None:
-                # Build per-bar indicators dict (ATR at this specific bar)
-                bar_indicators = {}
-                for col in ['atr', 'rsi', 'sma_20', 'sma_50']:
-                    if col in df_m15.columns and pd.notna(df_m15[col].iloc[i]):
-                        bar_indicators[col] = float(df_m15[col].iloc[i])
+            if position is not None:
+                continue
 
-                # Pass H4 and M5 data as kwargs for MTF strategies
-                kwargs = {}
-                if df_h4 is not None:
-                    kwargs["df_h4"] = df_h4
-                if df_m5 is not None:
-                    kwargs["df_m5"] = df_m5
-                kwargs["current_time"] = current_time
+            df_slice = df_m15.iloc[:i + 1]
+            bar_indicators = {}
+            for col in ["atr", "rsi", "sma_20", "sma_50"]:
+                if col in df_m15.columns and pd.notna(df_m15[col].iloc[i]):
+                    bar_indicators[col] = float(df_m15[col].iloc[i])
 
+            kwargs = self._build_runtime_kwargs(
+                config=config,
+                current_time=current_time,
+                mtf_data=mtf_data,
+                tf_positions=tf_positions,
+                tf_indexes=tf_indexes,
+                tf_lengths=tf_lengths,
+                basket_data=basket_data or {},
+                smt_data=smt_data,
+            )
+
+            try:
                 signal_result = strategy.analyze(
-                    df=df_m15,
+                    df=df_slice,
                     index=i,
                     indicators=bar_indicators,
-                    **kwargs
+                    **kwargs,
                 )
+            except Exception as e:
+                self.logger.debug(f"analyze() error at bar {i}: {e}")
+                continue
 
-                if signal_result.signal != Signal.HOLD and strategy.validate_signal(signal_result):
-                    # Apply execution delay
-                    if config.execution_delay_bars > 0:
-                        exec_bar = i + config.execution_delay_bars
-                        if exec_bar >= len(df_m15):
-                            continue
-                        exec_price = float(df_m15.iloc[exec_bar]["close"])
-                    else:
-                        exec_price = current_price
+            signal_value = getattr(signal_result.signal, "value", str(signal_result.signal)).upper()
+            if signal_value == "HOLD":
+                continue
 
-                    position = self._open_position_realistic(
-                        signal=signal_result,
-                        execution_price=exec_price,
-                        current_time=current_time,
-                        capital=capital,
-                        risk_per_trade=config.risk_per_trade,
-                        symbol=config.symbol,
-                        config=config,
-                    )
+            if signal_result.stop_loss is None or signal_result.take_profit is None:
+                continue
 
-        # Close remaining position
+            exec_bar_index, exec_time, exec_price = self._get_execution_bar(df_m15, i, config)
+            if exec_bar_index is None:
+                continue
+
+            direction = "buy" if signal_value == "BUY" else "sell"
+            if not self._is_signal_geometry_valid(signal_result, exec_price, direction, config.symbol):
+                continue
+
+            position = self._open_position_realistic(
+                signal=signal_result,
+                execution_price=exec_price,
+                current_time=exec_time,
+                capital=capital,
+                risk_per_trade=config.risk_per_trade,
+                symbol=config.symbol,
+                config=config,
+            )
+
         if position is not None:
             final_bar = df_m15.iloc[-1]
             final_price = float(final_bar["close"])
@@ -491,6 +610,121 @@ class BacktestEngine:
             capital += pnl
 
         return trades
+
+    def _build_runtime_kwargs(
+        self,
+        config: BacktestConfig,
+        current_time,
+        mtf_data: Dict[str, Optional[pd.DataFrame]],
+        tf_positions: Dict[str, int],
+        tf_indexes: Dict[str, Any],
+        tf_lengths: Dict[str, int],
+        basket_data: Dict[str, pd.DataFrame],
+        smt_data: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, Any]:
+        kwargs: Dict[str, Any] = {"current_time": current_time}
+        runtime_spec = StrategyFactory.get_runtime_spec(config.strategy_name)
+
+        for kwarg_name, tf_name in runtime_spec.get("timeframes", {}).items():
+            tf_slice = self._slice_timeframe_until(
+                mtf_data.get(tf_name), tf_name, current_time, tf_positions, tf_indexes, tf_lengths
+            )
+            if tf_slice is not None and len(tf_slice) > 0:
+                kwargs[kwarg_name] = tf_slice
+
+        basket_cfg = runtime_spec.get("basket")
+        if basket_cfg and basket_data:
+            # Same anti look-ahead rule as _slice_timeframe_until (B1):
+            # exclude the basket bar that is still forming at current_time.
+            basket_duration = _TF_BAR_DURATION.get(basket_cfg.get("timeframe", ""))
+            sliced_basket: Dict[str, pd.DataFrame] = {}
+            for symbol, df in basket_data.items():
+                if not isinstance(df, pd.DataFrame) or len(df) == 0:
+                    continue
+                if basket_duration is not None:
+                    sliced = df.loc[df.index + basket_duration <= current_time]
+                else:
+                    sliced = df.loc[df.index <= current_time]
+                if len(sliced) > 0:
+                    sliced_basket[symbol] = sliced
+            if sliced_basket:
+                kwargs[basket_cfg["kwarg"]] = sliced_basket
+
+        smt_cfg = runtime_spec.get("smt")
+        if smt_cfg and isinstance(smt_data, pd.DataFrame) and len(smt_data) > 0:
+            tf_name = smt_cfg.get("timeframe", "H4")
+            tf_slice = self._slice_timeframe_until(
+                smt_data, tf_name, current_time, tf_positions, tf_indexes, tf_lengths
+            )
+            if tf_slice is not None and len(tf_slice) > 0:
+                kwargs[smt_cfg.get("kwarg", "df_smt")] = tf_slice
+
+        if runtime_spec.get("requires_news_events"):
+            kwargs.setdefault("news_events", [])
+
+        if runtime_spec.get("requires_last_rebalance_date"):
+            kwargs.setdefault("last_rebalance_date", None)
+
+        return kwargs
+
+    def _slice_timeframe_until(
+        self,
+        tf_df: Optional[pd.DataFrame],
+        tf_name: str,
+        current_time,
+        tf_positions: Dict[str, int],
+        tf_indexes: Dict[str, Any],
+        tf_lengths: Dict[str, int],
+    ) -> Optional[pd.DataFrame]:
+        if not isinstance(tf_df, pd.DataFrame) or tf_name not in tf_indexes:
+            return tf_df
+
+        pos = tf_positions.get(tf_name, 0)
+        idx = tf_indexes[tf_name]
+        length = tf_lengths[tf_name]
+        bar_duration = _TF_BAR_DURATION.get(tf_name)
+
+        if bar_duration is not None:
+            # Only include bars fully CLOSED at current_time (anti look-ahead B1):
+            # a TF bar timestamped at its open is still forming until open+duration,
+            # and its close is future data.
+            while pos < length and idx[pos] + bar_duration <= current_time:
+                pos += 1
+        else:
+            while pos < length and idx[pos] <= current_time:
+                pos += 1
+
+        tf_positions[tf_name] = pos
+        return tf_df.iloc[:pos]
+
+    def _get_execution_bar(self, df_m15: pd.DataFrame, i: int, config: BacktestConfig):
+        # Anti look-ahead (B2): a signal computed at the close of bar i cannot be
+        # filled at that same close — the earliest attainable price is the OPEN of
+        # the next bar. execution_delay_bars is therefore clamped to >= 1 and the
+        # fill price is the execution bar's open (not its close).
+        exec_bar = i + max(config.execution_delay_bars, 1)
+        if exec_bar >= len(df_m15):
+            return None, None, None
+        bar = df_m15.iloc[exec_bar]
+        exec_time = bar["time"] if "time" in bar.index else (bar.name if hasattr(bar, "name") else datetime.now(timezone.utc))
+        exec_price = float(bar["open"]) if "open" in bar.index else float(bar["close"])
+        return exec_bar, exec_time, exec_price
+
+    def _is_signal_geometry_valid(self, signal, execution_price: float, direction: str, symbol: str) -> bool:
+        if signal.stop_loss is None or signal.take_profit is None:
+            return False
+
+        if direction == "buy":
+            if signal.stop_loss >= execution_price or signal.take_profit <= execution_price:
+                return False
+        else:
+            if signal.stop_loss <= execution_price or signal.take_profit >= execution_price:
+                return False
+
+        params = self._get_execution_params(symbol)
+        min_sl_distance = 2 * params["pip_size"]
+        sl_dist = abs(execution_price - signal.stop_loss)
+        return sl_dist >= min_sl_distance
 
     def _calculate_min_period(self, indicators: Dict[str, Any]) -> int:
         min_period = 50

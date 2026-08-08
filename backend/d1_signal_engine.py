@@ -44,6 +44,8 @@ import aiohttp
 import numpy as np
 from dotenv import load_dotenv
 
+from config.settings import get_settings
+
 # ---------------------------------------------------------------------------
 # Logging — dossier dédié
 # ---------------------------------------------------------------------------
@@ -67,10 +69,9 @@ logger = logging.getLogger("d1_engine")
 # ---------------------------------------------------------------------------
 ROOT_DIR = Path(__file__).parent.parent
 load_dotenv(ROOT_DIR / "secrets.env", override=False)
+settings = get_settings()
 
-BRIDGE_URL        = os.getenv("MT5_BRIDGE_URL", "http://localhost:5000")
-TELE_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
-TELE_CHAT         = os.getenv("TELEGRAM_CHAT_ID", "")
+BRIDGE_URL        = settings.bridge_url
 ACCOUNT_BALANCE   = float(os.getenv("FTMO_BALANCE", "100000"))  # remplacé dynamiquement
 MAX_RISK_PCT      = 0.02
 MAX_DD_DAILY_PCT  = 0.05
@@ -194,12 +195,12 @@ async def _post(session: aiohttp.ClientSession, path: str, payload: dict,
 # Telegram
 # ---------------------------------------------------------------------------
 async def telegram_send(session: aiohttp.ClientSession, text: str) -> None:
-    if not (TELE_TOKEN and TELE_CHAT):
+    if not settings.telegram_notifications_enabled:
         return
     try:
         async with session.post(
-            f"https://api.telegram.org/bot{TELE_TOKEN}/sendMessage",
-            json={"chat_id": TELE_CHAT, "text": text, "parse_mode": "HTML"},
+            f"{settings.telegram_api_base}/sendMessage",
+            json={"chat_id": settings.telegram_chat_id, "text": text, "parse_mode": "HTML"},
             timeout=aiohttp.ClientTimeout(total=10),
         ) as r:
             if r.status != 200:
@@ -332,9 +333,18 @@ def calc_lot_size(entry: float, sl: float, sym_info: dict, risk_amount: float) -
     if pips_dist <= 0:
         return vol_min
     vol_step = float(sym_info.get("volume_step", vol_min)) or vol_min
+    if vol_step <= 0:
+        vol_step = vol_min
+
     lot = risk_amount / (pips_dist * tick_value)
     lot = round(lot / vol_step) * vol_step
-    return round(max(vol_min, min(10.0, lot)), 2)
+
+    # Respect broker precision derived from volume_step (not always 2 decimals)
+    step_txt = f"{vol_step:.10f}".rstrip("0")
+    decimals = len(step_txt.split(".")[1]) if "." in step_txt else 0
+
+    clamped = max(vol_min, min(10.0, lot))
+    return round(clamped, decimals)
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +422,11 @@ def compute_signal(symbol: str, bars: np.ndarray, cfg: dict) -> Signal | None:
     if fn is None:
         logger.warning(f"{symbol}: stratégie inconnue {cfg['strategy']}")
         return None
-    sig = fn(bars, cfg)
+    # Anti look-ahead (B4): the last bar returned by MT5 is the still-forming
+    # D1 candle (the scan fires right after its open at 00:00 UTC). Indicators
+    # must be computed on CLOSED bars only, i.e. up to yesterday's bar.
+    closed_bars = bars[:-1] if len(bars) > 1 else bars
+    sig = fn(closed_bars, cfg)
     if sig:
         sig.symbol = symbol
     return sig
@@ -465,17 +479,26 @@ async def check_ftmo_daily_dd(session: aiohttp.ClientSession, state: DailyState)
 # ---------------------------------------------------------------------------
 # Order execution
 # ---------------------------------------------------------------------------
+def _fmt_price(p: float) -> str:
+    return f"{p:.8f}".rstrip("0").rstrip(".")
+
+
 async def execute_signal(
     session: aiohttp.ClientSession, sig: Signal, state: DailyState, dry_run: bool = False
 ) -> bool:
     """Envoie l'ordre. Retry 2x avec délai 5s. Retourne True si succès."""
     payload: dict[str, Any] = {
-        "symbol": sig.symbol, "type": sig.direction, "lot_size": sig.lot_size,
-        "sl": round(sig.sl, 5), "tp": round(sig.tp, 5), "comment": f"D1_{sig.strategy}",
+        "symbol": sig.symbol,
+        "type": sig.direction,
+        "lot_size": sig.lot_size,
+        # Keep raw prices (bridge/broker enforce symbol precision). Avoid hard-coded 5 decimals.
+        "sl": float(sig.sl),
+        "tp": float(sig.tp),
+        "comment": f"D1_{sig.strategy}",
     }
     if dry_run:
         logger.info(f"[DRY-RUN] {sig.symbol} {sig.direction} lot={sig.lot_size} "
-                    f"SL={sig.sl:.5f} TP={sig.tp:.5f} | {sig.reason}")
+                    f"SL={_fmt_price(sig.sl)} TP={_fmt_price(sig.tp)} | {sig.reason}")
         return True
     result: dict | None = None
     for attempt in range(1, 3):
@@ -499,8 +522,8 @@ async def execute_signal(
 def fmt_signal_msg(sig: Signal) -> str:
     arrow = "📈" if sig.direction == "BUY" else "📉"
     return (f"{arrow} <b>{sig.symbol} {sig.direction}</b>\n"
-            f"Strategy : {sig.strategy}\nEntry : {sig.entry:.5f}\n"
-            f"SL : {sig.sl:.5f}\nTP : {sig.tp:.5f}\nLot : {sig.lot_size}\nReason : {sig.reason}")
+            f"Strategy : {sig.strategy}\nEntry : {_fmt_price(sig.entry)}\n"
+            f"SL : {_fmt_price(sig.sl)}\nTP : {_fmt_price(sig.tp)}\nLot : {sig.lot_size}\nReason : {sig.reason}")
 
 
 # MOD-5: rapport journalier
@@ -693,17 +716,34 @@ async def scan_once(
 
 
 # TÂCHE 1 : Validation des symboles au démarrage
-async def validate_symbols(session: aiohttp.ClientSession) -> dict[str, dict[str, Any]]:
-    """Vérifie chaque symbole de EDGES via /mt5/symbol_info. Retourne les symboles valides."""
+async def validate_symbols(session: aiohttp.ClientSession, target_symbol: str | None = None) -> dict[str, dict[str, Any]]:
+    """Vérifie les symboles via /mt5/symbol_info. Retourne les symboles valides."""
     valid: dict[str, dict[str, Any]] = {}
-    for symbol, cfg in EDGES.items():
+
+    if target_symbol:
+        cfg = EDGES.get(target_symbol)
+        if cfg is None:
+            logger.error(f"Symbole cible inconnu dans EDGES: {target_symbol}")
+            return {}
+        symbols_to_check = [(target_symbol, cfg)]
+    else:
+        symbols_to_check = list(EDGES.items())
+
+    for symbol, cfg in symbols_to_check:
         info = await _post(session, "/mt5/symbol_info", {"symbol": symbol})
+
+        # Distinguish connectivity failure from invalid symbol mapping
+        if info and str(info.get("detail", "")).lower().startswith("mt5 not connected"):
+            logger.error("MT5 non connecté — validation des symboles impossible")
+            return {}
+
         if info and info.get("success"):
             valid[symbol] = cfg
             logger.info(f"✅ Symbole validé : {symbol}")
         else:
             logger.warning(f"⚠️  Symbole INVALIDE : {symbol} — introuvable chez ce broker. "
                            f"Corrige la clé dans EDGES{{}} (ex: SP500, US500, NASDAQ...)")
+
     if not valid:
         logger.error("AUCUN symbole valide — vérifier connexion MT5 et noms dans EDGES{}")
     return valid
@@ -726,17 +766,18 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
     connector = aiohttp.TCPConnector(limit=10, ttl_dns_cache=300)
     async with aiohttp.ClientSession(connector=connector) as session:
         ACCOUNT_BALANCE = await fetch_account_balance(session)
-        active_edges = await validate_symbols(session)  # TÂCHE 1
+        active_edges = await validate_symbols(session, target_symbol=target_symbol)  # TÂCHE 1
         if not active_edges:
             logger.error("Arrêt engine : aucun symbole valide")
             await telegram_send(session, "🚨 Engine arrêté : aucun symbole valide dans MT5")
             return
         mode_str = " [DRY-RUN]" if dry_run else ""
+        display_symbols = list(active_edges.keys())
         await telegram_send(session,
             f"🚀 D1 Signal Engine démarré{mode_str}\n"
-            f"Symboles : {', '.join(EDGES.keys() if not target_symbol else [target_symbol])}\n"
+            f"Symboles : {', '.join(display_symbols)}\n"
             f"Balance  : ${ACCOUNT_BALANCE:,.2f} | Bridge : {BRIDGE_URL}\n"
-            f"🔍 Actifs ({len(active_edges)}/{len(EDGES)}) : {', '.join(active_edges.keys())}"
+            f"🔍 Actifs ({len(active_edges)}/{len(EDGES)}) : {', '.join(display_symbols)}"
         )
 
         while True:
@@ -806,7 +847,7 @@ def main() -> None:
             state = DailyState()
             async with aiohttp.ClientSession() as session:
                 ACCOUNT_BALANCE = await fetch_account_balance(session)
-                active_edges = await validate_symbols(session)
+                active_edges = await validate_symbols(session, target_symbol=args.symbol)
                 if not active_edges:
                     logger.error("Aucun symbole valide — abandon")
                     return

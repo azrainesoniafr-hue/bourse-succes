@@ -383,6 +383,15 @@ class LiveTradingEngine:
             market_data_cache[cache_key] = await self._get_market_data(symbol, timeframe)
         return market_data_cache.get(cache_key)
 
+    @staticmethod
+    def _closed_bars_only(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+        """Drop the still-forming last candle (MT5 copy_rates always returns it
+        as the last row). Strategies read .iloc[-1] internally, so passing the
+        forming candle would diverge live from backtest (anti look-ahead B3)."""
+        if not isinstance(df, pd.DataFrame) or len(df) < 2:
+            return None
+        return df.iloc[:-1]
+
     async def _build_strategy_runtime_kwargs(
         self,
         symbol: str,
@@ -401,8 +410,10 @@ class LiveTradingEngine:
             if tf_const is None:
                 continue
             tf_market = await self._get_cached_market_data(symbol, tf_const, market_data_cache)
-            if tf_market is not None and isinstance(tf_market.get("df"), pd.DataFrame):
-                extra_kwargs[kwarg_name] = tf_market["df"]
+            if tf_market is not None:
+                closed_df = self._closed_bars_only(tf_market.get("df"))
+                if closed_df is not None:
+                    extra_kwargs[kwarg_name] = closed_df
 
         basket_cfg = runtime_spec.get("basket")
         if basket_cfg:
@@ -418,9 +429,9 @@ class LiveTradingEngine:
                         basket_tf_const,
                         market_data_cache,
                     )
-                    if basket_market is not None and isinstance(basket_market.get("df"), pd.DataFrame):
-                        basket_df = basket_market["df"]
-                        if not basket_df.empty:
+                    if basket_market is not None:
+                        basket_df = self._closed_bars_only(basket_market.get("df"))
+                        if basket_df is not None and not basket_df.empty:
                             df_basket[basket_symbol] = basket_df
                 if df_basket:
                     extra_kwargs[basket_cfg.get("kwarg", "df_basket")] = df_basket
@@ -431,9 +442,9 @@ class LiveTradingEngine:
             smt_tf_const = StrategyFactory.get_mt5_timeframe_constant(smt_cfg.get("timeframe", "H4"))
             if smt_pair and smt_tf_const is not None:
                 smt_market = await self._get_cached_market_data(smt_pair, smt_tf_const, market_data_cache)
-                if smt_market is not None and isinstance(smt_market.get("df"), pd.DataFrame):
-                    smt_df = smt_market["df"]
-                    if not smt_df.empty:
+                if smt_market is not None:
+                    smt_df = self._closed_bars_only(smt_market.get("df"))
+                    if smt_df is not None and not smt_df.empty:
                         extra_kwargs[smt_cfg.get("kwarg", "df_smt")] = smt_df
 
         if runtime_spec.get("requires_news_events"):
@@ -536,8 +547,8 @@ class LiveTradingEngine:
                         )
 
                         signal = strategy.analyze(
-                            df=df_main,
-                            index=len(df_main) - 2,    # last closed bar (anti look-ahead)
+                            df=df_main.iloc[:-1],      # closed bars only (anti look-ahead B3)
+                            index=len(df_main) - 2,    # last closed bar == iloc[-1] of sliced df
                             indicators=market_data.get("indicators", {}),
                             **extra_kwargs
                         )
@@ -1272,11 +1283,14 @@ class LiveTradingEngine:
                 true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
                 df['atr'] = true_range.rolling(14).mean()
                 
+                # Scalars describe the LAST CLOSED bar (iloc[-2]); iloc[-1] is the
+                # still-forming candle (anti look-ahead B3). Rolling columns are
+                # causal, so closed-bar values are unaffected by the forming bar.
                 indicators = {
-                    'sma_20': df['sma_20'].iloc[-1] if pd.notna(df['sma_20'].iloc[-1]) else None,
-                    'sma_50': df['sma_50'].iloc[-1] if pd.notna(df['sma_50'].iloc[-1]) else None,
-                    'rsi': df['rsi'].iloc[-1] if pd.notna(df['rsi'].iloc[-1]) else None,
-                    'atr': df['atr'].iloc[-1] if pd.notna(df['atr'].iloc[-1]) else None,
+                    'sma_20': df['sma_20'].iloc[-2] if pd.notna(df['sma_20'].iloc[-2]) else None,
+                    'sma_50': df['sma_50'].iloc[-2] if pd.notna(df['sma_50'].iloc[-2]) else None,
+                    'rsi': df['rsi'].iloc[-2] if pd.notna(df['rsi'].iloc[-2]) else None,
+                    'atr': df['atr'].iloc[-2] if pd.notna(df['atr'].iloc[-2]) else None,
                 }
                 
                 # ═══════════════════════════════════════════════════════════════
@@ -1291,9 +1305,9 @@ class LiveTradingEngine:
                     if df.iloc[i-2]['high'] < df.iloc[i]['low']:
                         gap_upper = float(df.iloc[i]['low'])
                         gap_lower = float(df.iloc[i-2]['high'])
-                        # Check if gap is still unfilled
+                        # Check if gap is still unfilled (closed bars only — B3)
                         is_unfilled = True
-                        for j in range(i + 1, len(df)):
+                        for j in range(i + 1, len(df) - 1):
                             if df.iloc[j]['low'] <= gap_lower:
                                 is_unfilled = False
                                 break
@@ -1305,7 +1319,7 @@ class LiveTradingEngine:
                         gap_upper = float(df.iloc[i-2]['low'])
                         gap_lower = float(df.iloc[i]['high'])
                         is_unfilled = True
-                        for j in range(i + 1, len(df)):
+                        for j in range(i + 1, len(df) - 1):
                             if df.iloc[j]['high'] >= gap_upper:
                                 is_unfilled = False
                                 break
@@ -1326,9 +1340,9 @@ class LiveTradingEngine:
                     if candle['close'] < candle['open']:
                         body_size = candle['open'] - candle['close']
                         if body_size > 1.2 * atr_val:
-                            # Check for bullish reaction after
+                            # Check for bullish reaction after (closed bars only — B3)
                             has_reacted = False
-                            for j in range(i + 1, min(i + 8, len(df))):
+                            for j in range(i + 1, min(i + 8, len(df) - 1)):
                                 if df.iloc[j]['close'] > candle['open']:
                                     has_reacted = True
                                     break
@@ -1346,7 +1360,7 @@ class LiveTradingEngine:
                         body_size = candle['close'] - candle['open']
                         if body_size > 1.2 * atr_val:
                             has_reacted = False
-                            for j in range(i + 1, min(i + 8, len(df))):
+                            for j in range(i + 1, min(i + 8, len(df) - 1)):
                                 if df.iloc[j]['close'] < candle['open']:
                                     has_reacted = True
                                     break
@@ -1446,13 +1460,13 @@ class LiveTradingEngine:
                 
                 indicators['sweeps'] = sweeps[-5:] if sweeps else []
                 
-                # 7. Premium/Discount Zone
-                if len(df) >= 50:
-                    lookback_window = df.iloc[-50:]
+                # 7. Premium/Discount Zone (closed bars only — B3)
+                if len(df) >= 51:
+                    lookback_window = df.iloc[-51:-1]
                     range_high = float(lookback_window['high'].max())
                     range_low = float(lookback_window['low'].min())
                     range_mid = (range_high + range_low) / 2
-                    current_price = float(df.iloc[-1]['close'])
+                    current_price = float(df.iloc[-2]['close'])
                     
                     if current_price > range_mid + (range_high - range_mid) * 0.2:
                         indicators['premium_discount_zone'] = 'PREMIUM'

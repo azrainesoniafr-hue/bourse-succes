@@ -76,10 +76,14 @@ def _utc_index(df: pd.DataFrame) -> pd.DatetimeIndex:
     elif "time" in df.columns:
         idx = pd.to_datetime(df["time"])
     else:
-        idx = pd.to_datetime(df.index, errors="coerce")
-        if idx.isna().all():
-            # Last-resort fallback to keep strategy operational; chronology is preserved
-            idx = pd.date_range(end=datetime.now(timezone.utc), periods=len(df), freq="15min")
+        # Fail loud (B8): this strategy is time-dependent (kill zones). The old
+        # fallback fabricated a date_range anchored at wall-clock now(), which
+        # silently anchored kill zones to the wrong time of day. Callers
+        # (backtest/live engines) catch the exception and skip the bar.
+        raise ValueError(
+            "ICT_KILLZONE_JUDAS requires a DatetimeIndex or a 'time' column; "
+            "cannot derive kill zones without real timestamps"
+        )
 
     if idx.tz is None:
         return idx.tz_localize("UTC")

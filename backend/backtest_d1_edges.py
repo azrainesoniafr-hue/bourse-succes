@@ -28,13 +28,16 @@ import io
 import aiohttp
 import numpy as np
 
+from config.settings import get_settings
+
 # Fix Windows cp1252 encoding for emoji output
 if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
 # ── Config ────────────────────────────────────────────────────────────────
-BRIDGE_URL = "http://localhost:5000"
+_settings = get_settings()
+BRIDGE_URL = _settings.bridge_url
 DEFAULT_CAPITAL = 100_000.0
 MAX_RISK_PCT = 0.02  # 2% par trade (FTMO)
 
@@ -275,67 +278,59 @@ def run_backtest_symbol(
     close = bars["close"]
     high = bars["high"]
     low = bars["low"]
+    open_ = bars["open"]
     trades: list[TradeRecord] = []
     warmup = 60  # enough for EMA(50) + RSI(14)
 
     in_trade = False
     current_trade: TradeRecord | None = None
 
+    def _close_trade(t: TradeRecord, exit_price: float, exit_time: str, result: str) -> None:
+        """Finalize a trade: exit price, PnL net of spread+slippage, append."""
+        t.exit_price = exit_price
+        t.exit_time = exit_time
+        t.result = result
+        raw_diff = (t.exit_price - t.entry_price) if t.direction == "BUY" else (t.entry_price - t.exit_price)
+        spread_cost = exec_cost["spread"] + exec_cost["slippage"]
+        raw_diff -= spread_cost
+        # PnL = diff / tick_size * tick_value * lots
+        if symbol in ("US500.cash", "US100.cash"):
+            t.pnl = raw_diff * t.lot_size  # $1/point/lot for indices
+        elif symbol in ("USDJPY",):
+            t.pnl = raw_diff / 0.01 * 6.7 * t.lot_size  # JPY pairs
+        elif symbol == "XAUUSD":
+            t.pnl = raw_diff / 0.1 * 10.0 * t.lot_size  # Gold: $10/pip (0.1)
+        else:
+            t.pnl = raw_diff / 0.0001 * 10.0 * t.lot_size  # Standard FX
+        trades.append(t)
+
+    def _eval_sl_tp(t: TradeRecord, bar_high: float, bar_low: float) -> tuple[float, str] | None:
+        """Intra-bar SL/TP detection. Both hit → SL first (conservative)."""
+        if t.direction == "BUY":
+            hit_sl, hit_tp = bar_low <= t.sl, bar_high >= t.tp
+        else:
+            hit_sl, hit_tp = bar_high >= t.sl, bar_low <= t.tp
+        if hit_sl:
+            return (t.sl, "SL")
+        if hit_tp:
+            return (t.tp, "TP")
+        return None
+
     for i in range(warmup, len(bars) - 1):
-        bar_time = datetime.fromtimestamp(int(bars["time"][i]), tz=timezone.utc).strftime("%Y-%m-%d")
+        next_open = open_[i + 1]
         next_high = high[i + 1]
         next_low = low[i + 1]
-        next_close = close[i + 1]
         next_time = datetime.fromtimestamp(int(bars["time"][i + 1]), tz=timezone.utc).strftime("%Y-%m-%d")
 
         # ── Check exit on next bar (intra-bar SL/TP detection) ──
         if in_trade and current_trade:
-            t = current_trade
-            hit_sl = False
-            hit_tp = False
-
-            if t.direction == "BUY":
-                hit_sl = next_low <= t.sl
-                hit_tp = next_high >= t.tp
-            else:
-                hit_sl = next_high >= t.sl
-                hit_tp = next_low <= t.tp
-
-            if hit_sl and hit_tp:
-                # Both hit in same bar → assume SL hit first (conservative)
-                t.exit_price = t.sl
-                t.result = "SL"
-            elif hit_sl:
-                t.exit_price = t.sl
-                t.result = "SL"
-            elif hit_tp:
-                t.exit_price = t.tp
-                t.result = "TP"
-            else:
-                # Still open — continue
-                pass
-
-            if t.result:
-                t.exit_time = next_time
-                raw_diff = (t.exit_price - t.entry_price) if t.direction == "BUY" else (t.entry_price - t.exit_price)
-                spread_cost = exec_cost["spread"] + exec_cost["slippage"]
-                raw_diff -= spread_cost
-                # PnL = diff / tick_size * tick_value * lots
-                # For simplicity use pip_value: pnl = diff_pips * pip_value * lots
-                if symbol in ("US500.cash", "US100.cash"):
-                    t.pnl = raw_diff * t.lot_size  # $1/point/lot for indices
-                elif symbol in ("USDJPY",):
-                    t.pnl = raw_diff / 0.01 * 6.7 * t.lot_size  # JPY pairs
-                elif symbol == "XAUUSD":
-                    t.pnl = raw_diff / 0.1 * 10.0 * t.lot_size  # Gold: $10/pip (0.1)
-                else:
-                    t.pnl = raw_diff / 0.0001 * 10.0 * t.lot_size  # Standard FX
-
-                trades.append(t)
+            hit = _eval_sl_tp(current_trade, next_high, next_low)
+            if hit:
+                _close_trade(current_trade, hit[0], next_time, hit[1])
                 in_trade = False
                 current_trade = None
 
-        # ── Generate signal on bar close ──
+        # ── Signal on bar close → fill at NEXT bar OPEN (anti look-ahead B2) ──
         if not in_trade:
             # Slice up to and including current bar
             hist = bars[:i + 1]
@@ -348,7 +343,14 @@ def run_backtest_symbol(
                 continue
 
             direction, sl, tp, reason = sig
-            entry_price = close[i]
+            # A signal known at close[i] can only be filled at open[i+1]
+            entry_price = next_open
+
+            # Geometry guard: an overnight gap through SL/TP invalidates the setup
+            if direction == "BUY" and not (sl < entry_price < tp):
+                continue
+            if direction == "SELL" and not (tp < entry_price < sl):
+                continue
 
             # Lot sizing: 2% risk
             sl_dist = abs(entry_price - sl)
@@ -372,30 +374,29 @@ def run_backtest_symbol(
                 symbol=symbol,
                 strategy=strategy,
                 direction=direction,
-                entry_time=bar_time,
+                entry_time=next_time,
                 entry_price=entry_price,
                 sl=sl,
                 tp=tp,
                 lot_size=lot,
             )
-            in_trade = True
+
+            # The entry bar (i+1) itself can already hit SL/TP — the next loop
+            # iteration only evaluates bar i+2, so check it now.
+            hit = _eval_sl_tp(current_trade, next_high, next_low)
+            if hit:
+                _close_trade(current_trade, hit[0], next_time, hit[1])
+            else:
+                in_trade = True
 
     # Close any open trade at last bar
     if in_trade and current_trade:
-        t = current_trade
-        t.exit_price = close[-1]
-        t.exit_time = datetime.fromtimestamp(int(bars["time"][-1]), tz=timezone.utc).strftime("%Y-%m-%d")
-        t.result = "CLOSE"
-        raw_diff = (t.exit_price - t.entry_price) if t.direction == "BUY" else (t.entry_price - t.exit_price)
-        if symbol in ("US500.cash", "US100.cash"):
-            t.pnl = raw_diff * t.lot_size
-        elif symbol == "USDJPY":
-            t.pnl = raw_diff / 0.01 * 6.7 * t.lot_size
-        elif symbol == "XAUUSD":
-            t.pnl = raw_diff / 0.1 * 10.0 * t.lot_size
-        else:
-            t.pnl = raw_diff / 0.0001 * 10.0 * t.lot_size
-        trades.append(t)
+        _close_trade(
+            current_trade,
+            close[-1],
+            datetime.fromtimestamp(int(bars["time"][-1]), tz=timezone.utc).strftime("%Y-%m-%d"),
+            "CLOSE",
+        )
 
     return trades
 

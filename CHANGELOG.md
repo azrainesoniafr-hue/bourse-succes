@@ -1,0 +1,192 @@
+# Changelog — Refactoring MSI-Meta5 Trading System
+
+Toutes les modifications structurelles majeures du refactoring sont documentées ici.
+Format : une section par étape validée, plus la liste des biais/bugs trouvés et corrigés.
+
+Contraintes respectées pendant tout le refactoring :
+- `.env*`, `Dockerfile`, `docker-compose.yml` et scripts de déploiement **inchangés**.
+- Stratégie **ORB_LONDON_OPEN non modifiée** (contrainte permanente).
+- Intégrations Telegram / NanoGPT / MT5 bridge conservées fonctionnelles.
+- Valeurs de risque effectives conservées (1% M15 / 2% D1) lors de la centralisation.
+
+---
+
+## Étape 0 — Filet de sécurité (2026-08-07)
+
+- Création de ce `CHANGELOG.md`.
+- Baseline de référence : backtests RSI×EURUSD, VolumeProfile_FTMO×GBPJPY,
+  BB_SQUEEZE_SCALPING×EURUSD sur 2025-12-01 → 2025-12-07 (données réelles
+  HistData via `CSVDataLoader`, slippage `worst_case` déterministe, seed fixe)
+  + hash SHA256 des trades. **Correction (étape 2)** : le run d'étape 0 a été
+  interrompu avant la fin — seul `backend/_baseline_log.txt` (partiel) existe :
+  RSI×EURUSD = 4 trades, hash `ea27420e6be7`. Le JSON consolidé
+  (`backtest-data/baseline_pre_refactor.json`) n'a jamais été écrit. La
+  référence pour les étapes 3+ est désormais `backtest-data/baseline_post_step2.json`.
+- Export du leaderboard de validation MongoDB : `backtest-data/baseline_leaderboard.json`.
+
+---
+
+## Étape 1 — Screenshots NanoGPT/Telegram toujours SMC (2026-08-08)
+
+Bug B5 + B6 : les screenshots Telegram et les analyses NanoGPT affichaient toujours
+les indicateurs SMC/ICT (FVG, OB, BOS, liquidité) quelle que soit la stratégie du
+signal, et la clé API NanoGPT était embarquée en clair dans le bundle navigateur.
+
+### Backend
+
+- `backend/telegram_bot.py` (`_handle_nano_confirmed`) :
+  - Le `except Exception:` silencieux retombait sur un set SMC/ICT complet →
+    remplacé par un fallback **chart propre + ATR** avec warning loggé.
+  - Prompt NanoGPT désormais **strategy-aware** : construit depuis
+    `strategies_prompt_config.STRATEGIES_CONFIG` (description, indicateurs,
+    niveaux clés, checklist propres à la stratégie du signal) au lieu du texte
+    SMC/ICT hardcodé.
+  - Les données BB/VWAP/VolumeProfile fournies par `/live/candles` sont copiées
+    dans `indicators_data` transmis au chart generator.
+  - Le rapport Gemini est stocké dans `_pending_nano_requests[id]["analysis_data"]`
+    avec statut `done` / `error` (au lieu de supprimer l'entrée).
+- `backend/chart_generator.py` :
+  - Fallback `enabled_indicators=None` → chart propre + ATR (était : full SMC).
+  - Ajout du rendu **Bollinger** (basis/upper/lower + fill), **VWAP**,
+    **Volume Profile** (POC/VAH/VAL) et **panneau RSI** (subplot 30/70) —
+    ces données étaient déjà fournies par l'API mais jamais dessinées.
+  - Les lignes de liquidité sont désormais gatées derrière le flag `Liquidity`
+    (étaient tracées inconditionnellement).
+- `backend/strategies/strategy_factory.py` :
+  - Alias ajoutés : `RSI_MEAN_REVERSION→RSI`, `VOLUME_PROFILE_FTMO→VolumeProfile_FTMO`,
+    `GAMMA_SCALPING→BB_SQUEEZE_SCALPING`.
+  - `_STRATEGY_INDICATOR_MAP` étendu : flags `Liquidity` (familles SMC/ICT),
+    `BB` (BB_SQUEEZE*), `VWAP` (VWAP_INSTITUTIONAL_REVERSAL),
+    `VolumeProfile` (VolumeProfile_FTMO), `RSI` (RSI/TREND_RSI_PULLBACK/TRIPLE_RSI).
+  - Fallback par défaut étendu aux nouveaux flags (tous `False`).
+- `backend/api/routes/live_trading_routes.py` : `GET /live/nano-status/{id}`
+  retourne désormais aussi `done`/`error` avec `data` (rapport + timeframes).
+- `backend/strategies_prompt_config.py` : typo `STATISTICAL_ARBITRATION` →
+  `STATISTICAL_ARBITRAGE`.
+
+### Frontend (`frontend/src/components/TradingChart.jsx`)
+
+- **Sécurité (B6)** : suppression complète de l'appel direct navigateur → NanoGPT
+  (clé API `sk-nano-…` hardcodée + double appel). Le rapport est désormais récupéré
+  via le polling backend existant `GET /live/nano-status/{id}` — fonctionnalité
+  identique, clé sortie du bundle. Vérifié : zéro occurrence `sk-nano` /
+  `nano-gpt.com` dans `frontend/`.
+- Ajout de `STRATEGY_ALIASES` (miroir backend) + `CLEAN_VISIBILITY` +
+  `resolveStrategyKey()` : une stratégie inconnue retombe sur un **chart propre**
+  explicite au lieu de conserver l'état SMC précédent.
+- État initial des indicateurs neutre (tout `false`, était tout-SMC).
+- Ordre d'application corrigé : settings DB **puis** défauts de la stratégie du
+  signal affiché (les défauts stratégie ne sont plus écrasés).
+- Typo `STATISTICAL_ARBITRATION` → `STATISTICAL_ARBITRAGE`.
+
+### Vérifications
+
+- `python -m py_compile` OK sur les 5 fichiers backend modifiés.
+- `npm run build` frontend OK (JSX valide).
+- Test de fumée chart generator : RSI → panneau RSI + BB, aucun FVG/OB ;
+  VolumeProfile_FTMO → POC/VAH/VAL ; stratégie inconnue → chart propre.
+
+## Étape 2 — Look-ahead bias : bougies en formation + exécution au close (2026-08-08)
+
+Bugs B1, B2, B3, B4, B8 : plusieurs canaux laissaient des données futures
+(bougie en formation) entrer dans la décision, et l'exécution backtest se
+faisait à un prix inatteignable en réel (close de la barre de signal).
+
+### Backend — moteur de backtest (`backend/backtesting/engine.py`)
+
+- **B1** `_slice_timeframe_until` : le pointeur incluait la bougie MTF dont
+  l'open ≤ `current_time`, c.-à-d. la bougie H4/H1/M5/D1 **en formation** (son
+  close est une donnée future). Nouvelle table `_TF_BAR_DURATION` ; une barre
+  TF n'est incluse que si `open + durée ≤ current_time`. Même règle appliquée
+  au slicing du basket dans `_build_runtime_kwargs` (était `index <= current_time`).
+- **B2** `_get_execution_bar` : un signal calculé au close de la barre `i`
+  était exécuté au **close de cette même barre** (`execution_delay_bars=0`),
+  prix théoriquement inatteignable. Désormais : délai clampé à `>= 1` et prix
+  de fill = **open de la barre d'exécution**. Défaut config passé de 0 à 1.
+
+### Backend — backtest D1 (`backend/backtest_d1_edges.py`)
+
+- **B2** : entrée à `close[i]` → **open de la barre suivante** (`open[i+1]`),
+  `entry_time` = barre i+1. Garde de géométrie ajoutée (gap overnight à
+  travers SL/TP → trade invalidé). La barre d'entrée (i+1) peut désormais
+  toucher SL/TP (elle était systématiquement sautée avant : premier check en
+  i+2). Factorisation `_close_trade` / `_eval_sl_tp` (suppression de la
+  duplication PnL ×3) ; la clôture de fin de période déduit maintenant aussi
+  spread+slippage (était exemptée — incohérence).
+
+### Backend — moteur live (`backend/trading/live_trading_engine.py`)
+
+- **B3** : `analyze()` recevait `df_main` complet avec la bougie **en
+  formation** en `iloc[-1]` (seul `index=len-2` était anti-biais, mais les
+  stratégies lisent `.iloc[-1]` en interne) → divergence live/backtest.
+  - `analyze(df=df_main.iloc[:-1])` → `.iloc[-1]` = dernière bougie clôturée,
+    aligné avec le backtest.
+  - Nouveau helper `_closed_bars_only()` appliqué aux kwargs MTF (`df_h4`…),
+    basket et SMT (MT5 `copy_rates` retourne toujours la bougie en formation).
+  - `_get_market_data` : scalaires `indicators` (sma/rsi/atr) lus à `iloc[-2]`
+    (était `iloc[-1]` = bougie en formation). Scans internes FVG/OB plafonnés
+    à `len(df)-1` (la confirmation ne regarde plus la bougie en formation).
+    Zone Premium/Discount : fenêtre `iloc[-51:-1]`, prix de référence
+    `iloc[-2]` (était fenêtre et prix incluant la bougie en formation).
+
+### Backend — moteur D1 live (`backend/d1_signal_engine.py`)
+
+- **B4** : le scan se déclenche à l'apparition de la nouvelle bougie D1
+  (00:00 UTC) ; `compute_signal` passait le tableau brut dont la dernière
+  barre venait de s'ouvrir (quasi vide) → RSI/EMA/BB et prix d'entrée calculés
+  sur une bougie en formation. Désormais `fn(bars[:-1], cfg)` : indicateurs
+  sur bougies clôturées uniquement. (Le timestamp de dédup `bar_ts` reste
+  celui de la nouvelle bougie — rôle de marqueur inchangé.)
+
+### Backend — stratégie ICT (`backend/strategies/implementations/ict_killzone_judas_strategy.py`)
+
+- **B8** : `_utc_index` fabriquait un `pd.date_range(end=now())` quand l'index
+  n'était pas datetime → kill zones ancrées sur l'horloge murale au lieu du
+  temps des données. Remplacé par un `ValueError` explicite (les deux moteurs
+  attrapent l'exception et sautent la barre — fail-safe pour une stratégie
+  dépendante du temps).
+
+### Impact attendu sur la baseline
+
+Les résultats de la baseline de l'étape 0 **changent volontairement** pour
+B1/B2 (suppression du biais optimiste : fill au next-open + MTF sans bougie
+en formation). Les deltas sont mesurés et consignés ci-dessous après exécution
+de `_baseline_refactor.py`.
+
+### Vérifications
+
+- `python -m py_compile` OK sur les 5 fichiers modifiés.
+- Baseline post-étape 2 exécutée (run complet ~5h, le chargeur HistData
+  re-parse tout l'historique tick par appel — coût identique avant/après) :
+
+| Cas | Étape 0 (partiel) | Étape 2 | Lecture |
+|-----|-------------------|---------|---------|
+| RSI × EURUSD | 4 trades, hash `ea27420e6be7` | 4 trades, hash `273e707d936c` | **Signaux identiques en nombre**, hash différent = fill décalé close→next-open (B2). Signature exacte attendue : RSI n'a pas de contexte MTF, donc B1 n'y change rien. |
+| VolumeProfile_FTMO × GBPJPY | (run interrompu) | 2 trades, return −1.03%, hash `afd3f7ac4f61` | Nouvelle référence (VP utilise H4 → B1+B2 actifs). |
+| BB_SQUEEZE_SCALPING × EURUSD | (run interrompu) | 7 trades, return −1.35%, hash `e3a063a04849` | Nouvelle référence. |
+
+- Résultat complet figé dans `backtest-data/baseline_post_step2.json`
+  (remplace la baseline d'étape 0 jamais finalisée).
+- Note : un trade BB_SQUEEZE clôturé `take_profit` avec PnL net négatif
+  (−142.68) : gain brut +1.5 pip < coûts spread+slippage aller-retour en mode
+  `worst_case`. Comportement du modèle de coûts, pas une régression.
+
+**Action requise côté live** : redémarrer `trading-bot-backend` pour que les
+moteurs live/D1 chargent le code corrigé (B3/B4 changent le comportement des
+signaux live — alignement voulu avec le backtest).
+
+
+
+| # | Sévérité | Fichier | Description | Statut |
+|---|----------|---------|-------------|--------|
+| B1 | Haute | `backend/backtesting/engine.py` `_slice_timeframe_until` | Bougie MTF en formation incluse dans les slices → la stratégie voit le close futur (look-ahead) | ✅ Corrigé (étape 2) |
+| B2 | Haute | `backend/backtesting/engine.py` / `backtest_d1_edges.py` | Exécution au close de la barre de signal (`execution_delay_bars=0`) → biais optimiste | ✅ Corrigé (étape 2) |
+| B3 | Haute | `backend/trading/live_trading_engine.py` | df passé aux stratégies inclut la bougie en formation (`iloc[-1]`) → divergence live/backtest | ✅ Corrigé (étape 2) |
+| B4 | Haute | `backend/d1_signal_engine.py` | Scan D1 à 00:00 UTC sur bougie D1 en formation (RSI/EMA/BB sur bougie quasi vide) | ✅ Corrigé (étape 2) |
+| B5 | Moyenne | `backend/telegram_bot.py` + `chart_generator.py` + `TradingChart.jsx` | Screenshots NanoGPT/Telegram toujours SMC/ICT quelle que soit la stratégie (bare except → fallback SMC ; pas de résolution d'alias ; renderer sans BB/VWAP/VP/RSI) | ✅ Corrigé (étape 1) |
+| B6 | Haute (sécurité) | `frontend/src/components/TradingChart.jsx` | Clé API NanoGPT en clair dans le bundle navigateur + double appel frontend/backend | ✅ Corrigé (étape 1) |
+| B7 | Moyenne | `backend/strategies/implementations/liquidity_sweep_strategy.py:139-149,524-529` | `_is_pullback_entry` : division par soi-même → toujours 1.0 (code mort / check inopérant) | À corriger (étape 3) |
+| B8 | Moyenne | `backend/strategies/implementations/ict_killzone_judas_strategy.py:82` | Fallback `pd.date_range(end=datetime.now())` fabrique des timestamps fictifs | ✅ Corrigé (étape 2) |
+| B9 | Moyenne | `backend/trading/risk_manager.py` / `live_trading_engine.py` | Aucun kill-switch daily DD / total DD (règles prop firm) dans le moteur M15 | À corriger (étape 5) |
+| B10 | Faible | `backend/trading/trade_executor.py` / `mt5_bridge_service.py` | Prix de fill réel jamais persisté → slippage incalculable a posteriori | À corriger (étape 5) |
+| B11 | Faible | 3 fichiers | Risque par trade incohérent : 0.5% (settings) / 1% (M15) / 2% (D1) | Centralisé sans changement (étape 5-6) |
