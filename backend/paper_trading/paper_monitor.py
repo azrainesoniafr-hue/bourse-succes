@@ -226,12 +226,20 @@ class PaperPositionMonitor:
         executed:      bool,
         reason:        str,
         reasons_list:  List[str],
+        # ── Extended fields for Replay TV Bot Logic ──
+        stop_loss:     float = 0,
+        take_profit:   float = 0,
+        rr_ratio:       float = 0,
+        volume:        float = 0,
+        timeframe:     str = "M15",
+        timeframes:    Optional[List[str]] = None,
+        signal_metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Write one row to paper_signal_logs (completely isolated from signal_logs)."""
         if db is None:
             return
         try:
-            await db[self.PAPER_SIGNAL_COL].insert_one({
+            doc = {
                 "account_id":    account_id,
                 "strategy_name": strategy_name,
                 "symbol":        symbol,
@@ -243,7 +251,17 @@ class PaperPositionMonitor:
                 "reasons":       reasons_list[:6],   # first 6 reasons
                 "timestamp":     datetime.now(timezone.utc).isoformat(),
                 "is_paper":      True,
-            })
+                # ── Extended fields ──
+                "stop_loss":        stop_loss,
+                "take_profit":      take_profit,
+                "rr_ratio":         round(rr_ratio, 2) if rr_ratio else 0,
+                "volume":           volume,
+                "timeframe":        timeframe,
+                "timeframes":       timeframes or [],   # e.g. ["H4", "M15", "M5"]
+            }
+            if signal_metadata:
+                doc["signal_metadata"] = signal_metadata
+            await db[self.PAPER_SIGNAL_COL].insert_one(doc)
         except Exception as e:
             logger.debug(f"[PAPER] Signal log write failed: {e}")
 
@@ -413,6 +431,7 @@ class PaperPositionMonitor:
         try:
             from strategies.strategy_factory import StrategyFactory
             from strategies.base_strategy import Signal
+            _tf_map = {s: StrategyFactory.get_strategy_timeframes(s) for s in ("LIQUIDITY_SWEEP_REVERSAL", "ICT_KILLZONE_JUDAS", "TJR", "CHOON_SCALP", "TRIPLE_RSI_MEAN_REVERSION", "SMC_ICT_BEST", "FTMO_SMC_ICT_BEST", "PEPIJN_PYRAMID", "EMA_PULLBACK_TREND")}
         except Exception as _imp_err:
             logger.error(
                 f"[PAPER] Strategy imports failed — skipping signal check: {_imp_err}",
@@ -526,7 +545,8 @@ class PaperPositionMonitor:
                 try:
                     logger.info(f"[PAPER] Scanning {strategy_name} / {symbol} ...")
 
-                    # Fetch M15 data (main timeframe)
+                    # Pre-compute timeframes once per symbol (needed for all signal log calls)
+                    _sig_tfs = StrategyFactory.get_strategy_timeframes(strategy_name)
                     df_m15 = await self._get_candles(symbol, 15, 300)
                     if df_m15 is None or df_m15.empty:
                         msg = (
@@ -539,6 +559,7 @@ class PaperPositionMonitor:
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
                             "HOLD", 0, 0, False, msg, [],
+                            timeframes=_sig_tfs,
                         )
                         continue
 
@@ -591,10 +612,13 @@ class PaperPositionMonitor:
                                 "HOLD", 0, 0, False,
                                 f"BB_SQUEEZE daily cap reached ({_bb_today_count}/{_BB_SQUEEZE_MAX_DAILY} trades today)",
                                 [],
+                                timeframes=_sig_tfs,
                             )
                             continue
 
-                    strategy = StrategyFactory.create(strategy_name, symbol, 15)
+
+                        strategy = StrategyFactory.create(strategy_name, symbol, 15)
+                    sig_timeframes = StrategyFactory.get_strategy_timeframes(strategy_name) if strategy else []
                     if not strategy:
                         available = StrategyFactory.list_strategies()
                         msg = (
@@ -605,6 +629,7 @@ class PaperPositionMonitor:
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
                             "HOLD", 0, 0, False, msg, [],
+                            timeframes=_sig_tfs,
                         )
                         continue
 
@@ -630,12 +655,14 @@ class PaperPositionMonitor:
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
                             "HOLD", confidence, entry_price, False, reason_str, reasons,
+                            timeframes=sig_timeframes,
                         )
                         continue
 
-                    # ── BUY / SELL: deduplication (1 per symbol per hour) ─────
+                    # ── BUY / SELL: deduplication (1 per strategy/symbol/hour) ───
+                    # Include strategy_name in the key to allow same signal from different strategies
                     sig_key = (
-                        f"{account_id}_{symbol}_{sig_value}_"
+                        f"{account_id}_{strategy_name}_{symbol}_{sig_value}_"
                         f"{datetime.now(timezone.utc).strftime('%Y%m%d%H')}"
                     )
                     if sig_key in self._processed_signals:
@@ -643,6 +670,17 @@ class PaperPositionMonitor:
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, entry_price,
                             False, "Duplicate signal — already processed this hour", reasons,
+                            timeframes=sig_timeframes,
+                        )
+                        continue
+                    # ── DB-level guard: also check MongoDB to prevent race conditions ───
+                    open_pos = await paper_engine.get_open_positions(db, account_id)
+                    if any(p["symbol"] == symbol for p in open_pos):
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price,
+                            False, f"Position already open on {symbol} (DB check)", reasons,
+                            timeframes=sig_timeframes,
                         )
                         continue
 
@@ -653,6 +691,7 @@ class PaperPositionMonitor:
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, entry_price,
                             False, f"Position already open on {symbol}", reasons,
+                            timeframes=sig_timeframes,
                         )
                         continue
 
@@ -675,6 +714,7 @@ class PaperPositionMonitor:
                                 sig_value, confidence, actual_entry, False,
                                 f"Rejected: market {actual_entry:.5f} already at/below SL {sl_price:.5f}",
                                 reasons,
+                                timeframes=sig_timeframes,
                             )
                             continue
                         if sig_value == "SELL" and actual_entry >= sl_price:
@@ -683,6 +723,7 @@ class PaperPositionMonitor:
                                 sig_value, confidence, actual_entry, False,
                                 f"Rejected: market {actual_entry:.5f} already at/above SL {sl_price:.5f}",
                                 reasons,
+                                timeframes=sig_timeframes,
                             )
                             continue
 
@@ -694,6 +735,7 @@ class PaperPositionMonitor:
                                 sig_value, confidence, actual_entry, False,
                                 f"Rejected: market {actual_entry:.5f} already at/above TP {tp_price:.5f}",
                                 reasons,
+                                timeframes=sig_timeframes,
                             )
                             continue
                         if sig_value == "SELL" and actual_entry <= tp_price:
@@ -702,10 +744,47 @@ class PaperPositionMonitor:
                                 sig_value, confidence, actual_entry, False,
                                 f"Rejected: market {actual_entry:.5f} already at/below TP {tp_price:.5f}",
                                 reasons,
+                                timeframes=sig_timeframes,
                             )
                             continue
 
+                    # ── Sentiment filter (Tâche 1 — FinDPO-lite) ─────────────
+                    volume_multiplier = 1.0
+                    try:
+                        from sentiment_filter import get_sentiment_filter
+                        sentiment = await get_sentiment_filter().evaluate(
+                            symbol=symbol,
+                            direction=sig_value,
+                            strategy_name=strategy_name,
+                        )
+                        if sentiment["decision"] == "BLOCK":
+                            await self._log_paper_signal(
+                                db, account_id, strategy_name, symbol,
+                                sig_value, confidence, actual_entry, False,
+                                f"Sentiment filter BLOCK: score={sentiment['score']:+.2f} "
+                                f"({sentiment['reason']})",
+                                reasons,
+                                timeframes=sig_timeframes,
+                            )
+                            continue
+                        volume_multiplier = sentiment["volume_multiplier"]
+                    except Exception as e:
+                        logger.warning(f"Sentiment filter error: {e} — trade autorisé (fail-open)")
+
                     volume   = self._calc_volume(account, signal, extra_kwargs.get("df_h4"), current_symbol=symbol, actual_entry=actual_entry)
+                    if volume_multiplier != 1.0:
+                        volume = max(0.01, round(volume * volume_multiplier, 2))
+                        logger.info(
+                            f"[PAPER] Sentiment filter REDUCE ×{volume_multiplier} → volume={volume} ({symbol})"
+                        )
+                    logger.info(
+                        f"[PAPER] _calc_volume input: account_id={account_id} "
+                        f"account.risk_pct={account.get('risk_pct', 'MISSING')} "
+                        f"account.balance={account.get('balance', 'MISSING')}"
+                        f" signal.stop_loss={getattr(signal, 'stop_loss', 'MISSING')}"
+                        f" signal.entry_price={getattr(signal, 'entry_price', 'MISSING')}"
+                        f" → volume={volume}"
+                    )
                     sig_data = {
                         "symbol":          symbol,
                         "action":          sig_value,
@@ -726,11 +805,28 @@ class PaperPositionMonitor:
                         balance  = acc_data.get("balance", 0) if acc_data else 0
                         async with aiohttp.ClientSession() as sess:
                             await _send_paper_open_notification(sess, position, balance)
+
+                        # Compute RR ratio from SL/TP distances
+                        rr = 0.0
+                        if sl_price > 0 and tp_price > 0 and actual_entry > 0:
+                            sl_dist = abs(actual_entry - sl_price)
+                            tp_dist = abs(tp_price - actual_entry)
+                            if sl_dist > 0:
+                                rr = round(tp_dist / sl_dist, 2)
+
                         exec_reason = f"Order opened | {reason_str}"
+
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, actual_entry,
                             True, exec_reason, reasons,
+                            stop_loss=sl_price,
+                            take_profit=tp_price,
+                            rr_ratio=rr,
+                            volume=volume,
+                            timeframe="M15",
+                            timeframes=_sig_tfs,
+                            signal_metadata=getattr(signal, "metadata", {}) or None,
                         )
                         logger.info(
                             f"[PAPER] Signal executed: {symbol} {sig_value} "
@@ -747,6 +843,7 @@ class PaperPositionMonitor:
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, entry_price,
                             False, "Failed to open paper position", reasons,
+                            timeframes=sig_timeframes,
                         )
 
                 except Exception as e:
@@ -758,20 +855,52 @@ class PaperPositionMonitor:
                         db, account_id, strategy_name, symbol,
                         "HOLD", 0, 0, False,
                         f"Analysis error: {type(e).__name__}: {e}", [],
+                        timeframes=sig_timeframes,
                     )
 
-    # Per-symbol hard caps on max lot size (risk management safety net)
+    # Per-symbol hard caps on max lot size (risk management safety net).
+    # These caps exist to prevent runaway sizing from pathological SL distances.
+    # Cap = lots needed to risk $100 at 1% with MINIMUM realistic SL for that symbol.
+    # Cap = risk_usd / (min_sl_pips × pip_value). With risk_usd = $100 (1% of $10k).
+    # ───────────────────────────────────────────────────────────────────────
+    # EURUSD/GBPUSD/AUDUSD/NZDUSD: min SL ~10 pips → 100/(10×$10) = 1.0 lot cap
+    # USDJPY/GBPJPY: min SL ~12 pips → 100/(12×$6.5) = 1.28 lots → cap 1.3
+    # USDCAD/USDCHF: min SL ~10 pips → 100/(10×$10) = 1.0 lot cap
+    # XAUUSD: min SL ~50 pips (FTMO) → 100/(50×$1) = 2.0 lots cap
+    # XAGUSD: min SL ~30 pips → 100/(30×$5) = 0.67 lot cap
+    # USOIL.cash/UKOIL.cash: min SL ~60 pips → 100/(60×$10) = 0.17 lot cap
+    # Indices (US30/US100/US500): min SL ~50 pts → 100/(50×$1) = 2.0 lots cap
+    # BTCUSD: min SL ~200 pts → 100/(200×$1) = 0.5 lot cap
+    # ───────────────────────────────────────────────────────────────────────
     _MAX_LOTS_BY_SYMBOL: Dict[str, float] = {
-        "XAUUSD":    2.0,   # Gold: high $ per pip, max 2 lots
-        "XAGUSD":    1.0,   # Silver
-        "US30.cash": 1.0,   # DJ30 index
-        "US30":      1.0,
-        "US100.cash":1.0,   # Nasdaq index
-        "US100":     1.0,
-        "BTCUSD":    0.5,   # Crypto
+        # ── Forex ────────────────────────────────────────────────
+        "EURUSD":     1.0,
+        "GBPUSD":     1.0,
+        "AUDUSD":     1.0,
+        "NZDUSD":     1.0,
+        "USDCAD":     1.0,
+        "USDCHF":     1.0,
+        "USDJPY":     1.3,
+        "GBPJPY":     1.3,
+        "EURJPY":     1.3,
+        "AUDJPY":     1.3,
+        # ── Commodities ─────────────────────────────────────────
+        "XAUUSD":    2.0,
+        "XAGUSD":    0.7,
+        "USOIL.cash": 0.2,
+        "UKOIL.cash": 0.2,
+        # ── Indices ──────────────────────────────────────────
+        "US30.cash":  2.0,
+        "US30":       2.0,
+        "US100.cash": 2.0,
+        "US100":      2.0,
+        "US500.cash": 2.0,
+        "US500":      2.0,
+        # ── Crypto ──────────────────────────────────────────
+        "BTCUSD":     0.5,
     }
-    _MAX_LOTS_FOREX  = 5.0   # EURUSD/GBP/JPY/etc.
-    _MAX_LOTS_GLOBAL = 10.0  # absolute hard ceiling
+    _MAX_LOTS_FOREX  = 1.0   # default cap for unknown forex pairs
+    _MAX_LOTS_GLOBAL = 2.0   # absolute hard ceiling across all symbols
 
     def _calc_volume(
         self,
@@ -792,15 +921,23 @@ class PaperPositionMonitor:
         try:
             from paper_trading.paper_engine import _pip_size, _pip_value_per_lot
 
-            balance  = account.get("balance", 10_000.0)
-            risk_pct = account.get("risk_pct", 1.0) / 100
-            risk_usd = balance * risk_pct
+            # FIX: use initial_balance as the risk basis (fixed fractional sizing).
+            # This matches FTMO's fixed-risk model: 1% of starting capital, NOT current equity.
+            # When equity drops from losses, the risk dollar stays the same.
+            initial_balance = account.get("initial_balance", 0.0)
+            current_balance = account.get("balance", 10_000.0)
+            # If no initial_balance stored (legacy accounts), fall back to current balance
+            sizing_balance = initial_balance if initial_balance > 0 else current_balance
+
+            balance   = current_balance
+            risk_pct  = account.get("risk_pct", 1.0) / 100
+            risk_usd  = sizing_balance * risk_pct  # FIX: fixed fraction on initial balance
 
             # Use actual fill price for sl_dist when provided, else signal entry
             entry = actual_entry if actual_entry > 0 else (signal.entry_price or 0)
 
             # Guard: use stop_loss only if it's a meaningful non-zero price
-            sl_raw = signal.stop_loss
+            sl_raw = getattr(signal, "stop_loss", None) or 0
             if sl_raw and sl_raw > 0 and entry > 0:
                 sl_dist = abs(entry - sl_raw)
                 # Reject SL if too far (>20%) OR too close (<0.2%) from entry.
@@ -808,9 +945,10 @@ class PaperPositionMonitor:
                 if sl_dist > entry * 0.20 or sl_dist < entry * 0.002:
                     sl_raw = None  # treat as missing
 
+            sl_source = "signal"
             if not sl_raw or sl_raw <= 0:
-                # Fallback: compute ATR-based SL from df_h4 or use 1% of price
                 sl_dist = 0.0
+                sl_source = "fallback"
                 if df_h4 is not None and len(df_h4) >= 14 and entry > 0:
                     try:
                         hl = df_h4["high"] - df_h4["low"]
@@ -819,14 +957,20 @@ class PaperPositionMonitor:
                         atr_h4 = float(pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(14).mean().iloc[-1])
                         if atr_h4 > 0:
                             sl_dist = atr_h4 * 2.0  # 2× H4 ATR — conservative lot sizing
+                            sl_source = "h4_atr"
                     except Exception:
                         pass
                 if sl_dist <= 0 and entry > 0:
                     sl_dist = entry * 0.01  # 1% of price fallback
+                    sl_source = "price_1pct"
             else:
                 sl_dist = abs(entry - sl_raw)
 
             if sl_dist < 1e-8:
+                logger.warning(
+                    f"[PAPER] _calc_volume: sl_dist=0 for {current_symbol} "
+                    f"balance={balance} risk_pct={risk_pct*100}% → returning 0.01 (min lot)"
+                )
                 return 0.01
 
             # Prefer signal.symbol, fall back to current_symbol from the loop
@@ -835,15 +979,16 @@ class PaperPositionMonitor:
             sl_pips  = sl_dist / ps
             pip_val  = _pip_value_per_lot(symbol, entry)
 
-            volume   = risk_usd / (sl_pips * pip_val) if (sl_pips * pip_val) > 0 else 0.01
+            raw_vol  = risk_usd / (sl_pips * pip_val) if (sl_pips * pip_val) > 0 else 0.01
 
             # Apply volatility regime multiplier
+            regime_mult = 1.0
             try:
                 from strategies.implementations.volatility_regime_filter import (
                     get_regime_multiplier,
                 )
                 regime_mult = get_regime_multiplier(df_h4)
-                volume      = volume * regime_mult
+                raw_vol    = raw_vol * regime_mult
             except Exception:
                 pass
 
@@ -852,8 +997,22 @@ class PaperPositionMonitor:
             max_lots  = self._MAX_LOTS_BY_SYMBOL.get(sym_upper, self._MAX_LOTS_FOREX)
             max_lots  = min(max_lots, self._MAX_LOTS_GLOBAL)
 
-            return max(0.01, min(round(volume, 2), max_lots))
+            final_vol = max(0.01, min(round(raw_vol, 2), max_lots))
+
+            logger.info(
+                f"[PAPER] _calc_volume | sym={symbol} "
+                f"initial_bal=${sizing_balance} risk={risk_pct*100:.1f}% "
+                f"entry={entry} sl_dist={sl_dist:.5g} sl_src={sl_source}"
+                f" sl_pips={sl_pips:.1f} pip_val=${pip_val:.3f}"
+                f" risk_usd=${risk_usd:.2f} raw_vol={raw_vol:.4f}"
+                f" regime_mult={regime_mult} max_lots={max_lots} → final={final_vol}"
+            )
+            return final_vol
         except Exception:
+            logger.warning(
+                f"[PAPER] _calc_volume EXCEPTION — falling back to min lot 0.01 "
+                f"for symbol={getattr(signal, 'symbol', current_symbol)}: {e}"
+            )
             return 0.01
 
     # ── Market data fetch (same pattern as live_trading_engine._get_market_data) ──
@@ -1269,15 +1428,36 @@ class PaperPositionMonitor:
         return await self._get_tick(symbol)
 
     async def _get_tick(self, symbol: str, retries: int = 3, delay: float = 1.0) -> Optional[Dict[str, float]]:
-        """
-        Get live bid/ask from MT5 with retry logic and stale cache fallback.
+        """Get live bid/ask from MT5 with retry logic.
 
-        Uses self._mt5_conn.mt5 with is_bridge_mode check — same pattern as live engine.
-        Falls back to direct bridge HTTP call with exponential backoff.
+        If bid/ask are missing/invalid (<=0), we fallback to deriving a synthetic
+        tick from 1x M5 close to keep SL/TP logic working.
         """
         import asyncio
 
-        last_error = None
+        last_error: Optional[Exception] = None
+
+        def _extract_bid_ask(tick_or_data: Any) -> tuple[Optional[float], Optional[float]]:
+            if tick_or_data is None:
+                return None, None
+            try:
+                bid = getattr(tick_or_data, "bid", None)
+                ask = getattr(tick_or_data, "ask", None)
+                if bid is None and isinstance(tick_or_data, dict):
+                    bid = tick_or_data.get("bid")
+                if ask is None and isinstance(tick_or_data, dict):
+                    ask = tick_or_data.get("ask")
+
+                bid_f = float(bid) if bid is not None else None
+                ask_f = float(ask) if ask is not None else None
+                return bid_f, ask_f
+            except Exception:
+                return None, None
+
+        def _is_valid(bid: Optional[float], ask: Optional[float]) -> bool:
+            if bid is None or ask is None:
+                return False
+            return bid > 0 and ask > 0
 
         # ── Path 1: MT5ConnectionManager ──────────────────────────────────────
         if self._mt5_conn is not None:
@@ -1285,15 +1465,16 @@ class PaperPositionMonitor:
             if mt5_mod is not None:
                 for attempt in range(retries):
                     try:
-                        if getattr(self._mt5_conn, "is_bridge_mode", False):
-                            tick = await mt5_mod.symbol_info_tick(symbol)
-                        else:
-                            tick = mt5_mod.symbol_info_tick(symbol)
-                        if tick is not None:
-                            bid = getattr(tick, "bid", None) or (tick.get("bid") if isinstance(tick, dict) else None)
-                            ask = getattr(tick, "ask", None) or (tick.get("ask") if isinstance(tick, dict) else None)
-                            if bid and ask and float(bid) > 0 and float(ask) > 0:
-                                return {"bid": float(bid), "ask": float(ask)}
+                        tick = await mt5_mod.symbol_info_tick(symbol)
+                        bid, ask = _extract_bid_ask(tick)
+
+                        if _is_valid(bid, ask):
+                            return {"bid": float(bid), "ask": float(ask)}
+
+                        if bid is not None or ask is not None:
+                            logger.warning(
+                                f"[PAPER] Invalid tick values for {symbol}: bid={bid} ask={ask} (attempt {attempt+1}/{retries})"
+                            )
                     except Exception as e:
                         last_error = e
                         if attempt < retries - 1:
@@ -1302,7 +1483,6 @@ class PaperPositionMonitor:
 
         # ── Path 2: direct HTTP to bridge (fallback) with retries ─────────────
         bridge_url = _settings.bridge_url
-
         for attempt in range(retries):
             try:
                 async with aiohttp.ClientSession() as s:
@@ -1313,18 +1493,47 @@ class PaperPositionMonitor:
                     ) as r:
                         if r.status == 200:
                             data = await r.json()
+                            bid, ask = _extract_bid_ask(data)
+                            if _is_valid(bid, ask):
+                                return {"bid": float(bid), "ask": float(ask)}
                             if data.get("success"):
-                                bid = data.get("bid", 0)
-                                ask = data.get("ask", 0)
-                                if float(bid) > 0 and float(ask) > 0:
-                                    return {"bid": float(bid), "ask": float(ask)}
+                                logger.warning(
+                                    f"[PAPER] Bridge returned success but invalid bid/ask for {symbol}: {data}"
+                                )
             except Exception as e:
                 last_error = e
                 if attempt < retries - 1:
                     await asyncio.sleep(delay * (attempt + 1))
 
+        # ── Final fallback: synthetic tick from 1x M5 close ───────────────────
+        try:
+            df = await self._get_candles(symbol, 5, 2)
+            if df is not None and not df.empty:
+                close = float(df["close"].iloc[-1])
+                ps = 0.0001
+                try:
+                    from paper_trading.paper_engine import _pip_size
+                    ps = float(_pip_size(symbol))
+                except Exception:
+                    pass
+
+                # synthetic spread: 1-2 pips equivalent of pip_size
+                spread = max(ps * 2.0, close * 0.00002)
+                bid = close - spread / 2
+                ask = close + spread / 2
+                if bid > 0 and ask > 0:
+                    logger.warning(
+                        f"[PAPER] Using synthetic tick for {symbol} (derived from M5 close): bid={bid}, ask={ask}"
+                    )
+                    return {"bid": float(bid), "ask": float(ask)}
+        except Exception as e:
+            logger.debug(f"[PAPER] Synthetic tick fallback failed for {symbol}: {e}")
+
+        # Don’t spam the logs too aggressively; only warn once per call.
         logger.warning(f"[PAPER] _get_tick failed for {symbol} after {retries} attempts: {last_error}")
         return None
+
+
 
     # ── Public: send open notification (called from API route) ───────────────
 

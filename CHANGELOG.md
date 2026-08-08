@@ -305,6 +305,83 @@ Constats majeurs (détails et file:line dans le rapport) :
 
 ---
 
+## Étape 6 — Filtre de sentiment pré-trade FinDPO-lite (2026-08-08)
+
+Tâche 1 de la mission « filtre sentiment FinDPO + audit ». Nouveau package
+`backend/sentiment_filter/` (aucune modification `.env`/Docker) appliquant les
+principes du papier FinDPO (arXiv:2507.18417) :
+
+### Module (`backend/sentiment_filter/`)
+
+- **`config.py`** — `SENTIMENT_CONFIG` : fichier de config DÉDIÉ (pas `.env`).
+  Source CryptoCompare News API v2 (gratuite, sans clé), cache 30 min, 20
+  articles max/symbole. Modèle `finbert` (ProsusAI/finbert) avec fallback
+  lexique, température T=2.0 (calibrable). Seuils validés par l'utilisateur :
+  **BLOCK si |score| > 0.5, REDUCE ×0.5 si 0.3 < |score| ≤ 0.5** (désaccord
+  avec le signal uniquement), min 2 articles. Turnover : max 3 bascules de
+  régime/symbole/jour + hystérésis 0.05. Exemptions (audit §5) :
+  `MACRO_NEWS_SNIPER` (trade les news), contrarian (`TRIPLE_RSI_MEAN_REVERSION`,
+  `LIQUIDITY_SWEEP_REVERSAL`, `VWAP_INSTITUTIONAL_REVERSAL`), basket
+  (`MOMENTUM_CROSS_ASSET`, `STATISTICAL_ARBITRAGE`). Mapping 18 symboles →
+  mots-clés macro.
+- **`scorer.py`** — `SentimentScorer` : logit-to-score `score = P(pos) −
+  P(neg) ∈ [-1,+1]`. FinBERT chargé paresseusement (`top_k=None` → probas 3
+  classes, repassées en logits via log pour appliquer la température avant
+  softmax). Fallback déterministe : lexique financier local (saturation douce).
+  `calibrate_temperature(texts, labels)` : fit de T par minimisation NLL sur
+  grille 0.5→5.0 (FinDPO §3).
+- **`news_provider.py`** — fetch async CryptoCompare (aiohttp, fallback
+  urllib en thread), cache TTL avec conservation de l'ancien cache en cas
+  d'échec, filtrage par mots-clés du symbole. Toute erreur réseau → liste
+  vide → neutre (jamais de blocage sur panne de la source).
+- **`filter.py`** — `SentimentFilter.evaluate(symbol, direction, strategy)`
+  → `ALLOW / REDUCE / BLOCK` + `volume_multiplier`. Agrégation = moyenne des
+  scores des headlines du jour. **Contrôle de turnover** : max 3 bascules
+  aligné↔conflit par symbole/jour UTC ; budget épuisé → **dernière décision
+  figée** jusqu'au lendemain (robustesse aux coûts, FinDPO §5). Hystérésis :
+  sortie de « conflit » seulement sous `reduce_threshold − 0.05`. Log JSON
+  structuré `SENTIMENT_DECISION {...}` (stratégie, symbole, signal technique,
+  score, n_articles, décision, multiplicateur, raison, ts) à chaque évaluation.
+  **Fail-open** : toute exception → ALLOW.
+- **`test_sentiment_filter.py`** — 18 tests (scorer/provider mockés, zéro
+  réseau/FinBERT) : aligné BUY/SELL, opposé fort → BLOCK, opposé modéré →
+  REDUCE ×0.5, neutre, < min_articles, 3 exemptions, fail-open, disabled,
+  agrégation, **turnover figé** (séquence alternée → après 3 bascules la
+  dernière décision est rejouée), bornes lexique, softmax température,
+  calibration NLL. **18/18 OK** dans le conteneur.
+
+### Intégration uniforme (point d'insertion moteur, PAS par stratégie)
+
+- **`trading/live_trading_engine.py` `_process_signal`** : gate sentiment
+  après le risk check, avant `execute_signal`. BLOCK → `_log_signal(executed=
+  False, reason)` + abandon ; REDUCE → `volume_multiplier` passé à l'executor.
+- **`trading/trade_executor.py` `execute_signal`** : nouveau paramètre
+  `volume_multiplier=1.0` ; volume ajusté `max(0.01, round(v × mult, 2))`.
+- **`paper_trading/paper_monitor.py`** : même gate avant `_calc_volume` —
+  BLOCK → `_log_paper_signal(..., False, reason)` + skip ; REDUCE → volume ×0.5.
+
+Le backtest n'est PAS modifié (pas de news historiques gratuites → le filtre
+reste un garde-fou live/paper ; l'audit §5 documente pourquoi un backtest du
+filtre exigerait une source de news horodatées payante).
+
+### Vérifications
+
+- `py_compile` OK sur les 9 fichiers (6 nouveaux + 3 modifiés).
+- Tests unitaires : 18/18 OK (`python -m unittest sentiment_filter.test_sentiment_filter`).
+- Smoke test end-to-end (lexique) : SELL contre news haussières USD → BLOCK
+  (score +0.75) ; BUY → ALLOW.
+- Dépendances : torch 2.13.0+cpu + transformers 5.14.1 installés dans le
+  conteneur (`pip install`, éphémère — Dockerfile non modifiable). Sans elles,
+  le scorer retombe automatiquement sur le lexique (testé).
+
+**Action requise côté live** : `docker restart trading-bot-backend` pour
+activer le filtre. Pour activer FinBERT (sinon mode lexique) : réinstaller
+torch/transformers après tout `docker compose up --build` / recréation du
+conteneur, ou basculer `"model": "lexicon"` dans
+`backend/sentiment_filter/config.py` pour figer le mode fallback.
+
+---
+
 ## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |

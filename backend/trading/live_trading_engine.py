@@ -716,7 +716,35 @@ class LiveTradingEngine:
             logger.warning(f"Risk check failed: {risk_check['reason']}")
             await self._log_signal(symbol, strategy, signal, executed=False, reason=risk_check['reason'])
             return False
-        
+
+        # ── Sentiment filter (Tâche 1 — FinDPO-lite) ────────────────────
+        # Appliqué uniformément à TOUTES les stratégies via ce point unique
+        # (exemptions gérées dans la config : news-trading / contrarian / basket).
+        volume_multiplier = 1.0
+        try:
+            from sentiment_filter import get_sentiment_filter
+            sentiment = await get_sentiment_filter().evaluate(
+                symbol=symbol,
+                direction=signal.signal.value,
+                strategy_name=strategy.get_name(),
+            )
+            if sentiment["decision"] == "BLOCK":
+                reason = (
+                    f"Sentiment filter BLOCK: score={sentiment['score']:+.2f} "
+                    f"({sentiment['reason']})"
+                )
+                logger.warning(f"🚫 {reason} — {symbol} {signal.signal.value} {strategy.get_name()}")
+                await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+                return False
+            volume_multiplier = sentiment["volume_multiplier"]
+            if sentiment["decision"] == "REDUCE":
+                logger.info(
+                    f"📉 Sentiment filter REDUCE ×{volume_multiplier}: {symbol} "
+                    f"{signal.signal.value} (score={sentiment['score']:+.2f})"
+                )
+        except Exception as e:
+            logger.warning(f"Sentiment filter error: {e} — trade autorisé (fail-open)")
+
         # Execute trade
         # FIX 3: Pass df_h4 for volatility regime sizing
         try:
@@ -725,6 +753,7 @@ class LiveTradingEngine:
                 strategy_name=strategy.get_name(),
                 signal=signal,
                 df_h4=df_h4,  # FIX 3: Pass H4 for volatility regime sizing
+                volume_multiplier=volume_multiplier,
             )
             
             if result['success']:

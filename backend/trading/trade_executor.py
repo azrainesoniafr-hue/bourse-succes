@@ -58,16 +58,19 @@ class TradeExecutor:
         strategy_name: str,
         signal,
         df_h4: Optional[pd.DataFrame] = None,
+        volume_multiplier: float = 1.0,
     ) -> Dict[str, Any]:
         """
         Execute a trading signal.
-        
+
         Args:
             symbol: Trading symbol
             strategy_name: Strategy name
             signal: Strategy signal object
             df_h4: Optional H4 DataFrame for volatility regime sizing (FIX 3)
-            
+            volume_multiplier: Sentiment filter size scaling (1.0 = normal,
+                0.5 = reduced on moderate sentiment disagreement)
+
         Returns:
             Execution result dictionary
         """
@@ -91,6 +94,13 @@ class TradeExecutor:
                         logger.info(f"Risk-based lot size for {symbol}: {volume}")
                 except Exception as e:
                     logger.warning(f"Position sizing failed, using 0.01: {e}")
+
+            # Sentiment filter (Tâche 1): reduce size on moderate disagreement
+            if volume_multiplier != 1.0:
+                volume = max(0.01, round(volume * volume_multiplier, 2))
+                logger.info(
+                    f"Sentiment filter: volume réduit ×{volume_multiplier} → {volume} ({symbol})"
+                )
             
             # Execute order
             result = await self.order_executor.execute_order(
