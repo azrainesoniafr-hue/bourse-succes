@@ -399,6 +399,28 @@ filtre exigerait une source de news horodatées payante).
   utilise `_sig_tfs` (toujours lié). Vérifié après restart : 44 scans
   stratégie×symbole sans erreur, tous services OK.
 
+### Couverture multi-timeframes (vérification)
+
+Le filtre est **indifférent au timeframe** (agrégation news journalière par
+symbole) et tous les chemins d'exécution automatisés sont couverts :
+
+- **Live** : chaque stratégie déclare son `strategy.timeframe` (M1=1, M5=5,
+  M15=15, H1…) ; `_check_signals` fetch les données du bon TF
+  (`live_trading_engine.py:521-522`) mais **tous** les signaux — quel que
+  soit le TF — passent par `_process_signal` (funel unique, `:558`) où se
+  trouve le gate sentiment. M1/M5/M15/H1 couverts sans distinction.
+- **Paper** : `paper_monitor` est aussi un funnel unique (gate avant
+  `_calc_volume`) — toutes stratégies/TF couvertes.
+- **D1** : gate dans `d1_signal_engine.py`.
+- **Volontairement NON filtrés** : endpoint `/live/test-trade`
+  (`live_trading_routes.py:741`, trade manuel de test UI = décision
+  utilisateur) et `mitnick-active_position_manager.py` (clôtures de
+  positions = risk management, ne doit jamais être bloqué).
+- **Dormants** (non exécutés par le conteneur, CMD = `server.py`) :
+  `mitnick-server.py`, `mitnick-live_ftmo_smc_ict.py`,
+  `mitnick-live_ftmo_vp.py`. Si l'un est relancé un jour, il faudra y
+  ajouter le gate.
+
 **Action requise côté live** : ~~`docker restart trading-bot-backend`~~
 **FAIT** (2026-08-08 ~21:43) — le filtre est actif, FinBERT opérationnel.
 Après une recréation du conteneur (`docker compose up --build`) : réinstaller
