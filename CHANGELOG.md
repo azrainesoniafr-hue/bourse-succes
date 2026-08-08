@@ -378,14 +378,31 @@ filtre exigerait une source de news horodatées payante).
 - Tests unitaires : 18/18 OK (`python -m unittest sentiment_filter.test_sentiment_filter`).
 - Smoke test end-to-end (lexique) : SELL contre news haussières USD → BLOCK
   (score +0.75) ; BUY → ALLOW.
+- FinBERT pré-téléchargé dans le conteneur : `backend: finbert`, score +0.39
+  sur texte haussier (adouci par T=2.0, cohérent).
 - Dépendances : torch 2.13.0+cpu + transformers 5.14.1 installés dans le
-  conteneur (`pip install`, éphémère — Dockerfile non modifiable). Sans elles,
-  le scorer retombe automatiquement sur le lexique (testé).
+  conteneur (`pip install`, survit au `docker restart`, perdu à la
+  recréation — Dockerfile non modifiable). Sans elles, fallback lexique
+  automatique (testé).
 
-**Action requise côté live** : `docker restart trading-bot-backend` pour
-activer le filtre. Pour activer FinBERT (sinon mode lexique) : réinstaller
-torch/transformers après tout `docker compose up --build` / recréation du
-conteneur, ou basculer `"model": "lexicon"` dans
+### Correctif post-déploiement (révélé par le restart)
+
+- **`paper_trading/paper_monitor.py`** : un edit non commité d'une session
+  antérieure (embarqué par inadvertance dans `12a651b`) avait ré-indenté
+  `strategy = StrategyFactory.create(...)` **dans** le bloc
+  `if strategy_name == "BB_SQUEEZE_SCALPING":` → `UnboundLocalError` pour
+  toutes les autres stratégies, et le handler `except` référençait
+  `sig_timeframes` (également non lié à ce stade) → double exception,
+  génération de signaux paper totalement cassée. Le processus conteneur
+  tournait sur l'ancien code en mémoire → bug dormant jusqu'au restart.
+  Corrigé : création de la stratégie sortie du bloc if ; handler `except`
+  utilise `_sig_tfs` (toujours lié). Vérifié après restart : 44 scans
+  stratégie×symbole sans erreur, tous services OK.
+
+**Action requise côté live** : ~~`docker restart trading-bot-backend`~~
+**FAIT** (2026-08-08 ~21:43) — le filtre est actif, FinBERT opérationnel.
+Après une recréation du conteneur (`docker compose up --build`) : réinstaller
+torch/transformers, ou basculer `"model": "lexicon"` dans
 `backend/sentiment_filter/config.py` pour figer le mode fallback.
 
 ---

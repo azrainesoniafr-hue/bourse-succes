@@ -616,8 +616,7 @@ class PaperPositionMonitor:
                             )
                             continue
 
-
-                        strategy = StrategyFactory.create(strategy_name, symbol, 15)
+                    strategy = StrategyFactory.create(strategy_name, symbol, 15)
                     sig_timeframes = StrategyFactory.get_strategy_timeframes(strategy_name) if strategy else []
                     if not strategy:
                         available = StrategyFactory.list_strategies()
@@ -855,7 +854,7 @@ class PaperPositionMonitor:
                         db, account_id, strategy_name, symbol,
                         "HOLD", 0, 0, False,
                         f"Analysis error: {type(e).__name__}: {e}", [],
-                        timeframes=sig_timeframes,
+                        timeframes=_sig_tfs,  # toujours lié (ligne ~549), contrairement à sig_timeframes
                     )
 
     # Per-symbol hard caps on max lot size (risk management safety net).
