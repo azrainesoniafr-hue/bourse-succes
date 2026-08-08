@@ -70,6 +70,27 @@ def generate_chart_image(
 
 
 # ──────────────────────────────────────────────
+# HELPERS
+# ──────────────────────────────────────────────
+
+def _compute_rsi(closes: List[float], period: int = 14) -> List[Optional[float]]:
+    """Wilder RSI. Returns a list aligned with *closes* (None during warmup)."""
+    n = len(closes)
+    out: List[Optional[float]] = [None] * n
+    if n < period + 1:
+        return out
+    avg_gain = sum(max(closes[i] - closes[i - 1], 0.0) for i in range(1, period + 1)) / period
+    avg_loss = sum(max(closes[i - 1] - closes[i], 0.0) for i in range(1, period + 1)) / period
+    out[period] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    for i in range(period + 1, n):
+        d = closes[i] - closes[i - 1]
+        avg_gain = (avg_gain * (period - 1) + max(d, 0.0)) / period
+        avg_loss = (avg_loss * (period - 1) + max(-d, 0.0)) / period
+        out[i] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    return out
+
+
+# ──────────────────────────────────────────────
 # COLORS
 # ──────────────────────────────────────────────
 BG_COLOR = '#0a0e27'
@@ -113,13 +134,20 @@ def _generate_chart_impl(
 ) -> bytes:
     """Internal chart generation — all errors propagate to caller."""
 
-    # Default: show all indicators
+    # Default: clean chart + ATR only (never assume SMC/ICT).
+    # The AI Analysis pipeline always passes explicit strategy_defaults.
     if enabled_indicators is None:
+        logger.warning(
+            "[chart_generator] enabled_indicators=None — falling back to "
+            "clean chart + ATR (no SMC/ICT overlays)."
+        )
         enabled_indicators = {
-            "MA Fast": True, "MA Slow": True, "BOS": True, "CHoCH": True,
-            "FVG": True, "OB": True, "EQH": True, "EQL": True,
-            "Sweep": True, "Sessions": True, "ATR": False,
-            "Premium/Discount": False,
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+            "Liquidity": False, "BB": False, "VWAP": False,
+            "VolumeProfile": False, "RSI": False,
         }
 
     if indicators is None:
@@ -152,9 +180,28 @@ def _generate_chart_impl(
         return n - 1
 
     # ──────────────────────────────────────────────
-    # FIGURE SETUP — Dark theme
+    # FIGURE SETUP — Dark theme (+ optional RSI sub-panel)
     # ──────────────────────────────────────────────
-    fig, ax = plt.subplots(1, 1, figsize=(18, 10), facecolor=BG_COLOR)
+    rsi_display = None
+    if enabled_indicators.get("RSI", False):
+        rsi_full = indicators.get("rsi_values")
+        if not rsi_full or len(rsi_full) < len(candles):
+            rsi_full = _compute_rsi([float(c["close"]) for c in candles], 14)
+        rsi_display = rsi_full[-N_DISPLAY:]
+
+    if rsi_display is not None:
+        fig, (ax, ax_rsi) = plt.subplots(
+            2, 1, figsize=(18, 12), facecolor=BG_COLOR, sharex=True,
+            gridspec_kw={"height_ratios": [4, 1], "hspace": 0.05},
+        )
+        ax_rsi.set_facecolor(BG_COLOR)
+        ax_rsi.tick_params(colors=TEXT_DIM, labelsize=7)
+        for spine in ax_rsi.spines.values():
+            spine.set_color(BORDER_COLOR)
+        ax_rsi.grid(True, color=GRID_COLOR, linewidth=0.5, alpha=0.5)
+    else:
+        fig, ax = plt.subplots(1, 1, figsize=(18, 10), facecolor=BG_COLOR)
+        ax_rsi = None
     ax.set_facecolor(BG_COLOR)
     ax.tick_params(colors=TEXT_DIM, labelsize=7)
     for spine in ax.spines.values():
@@ -212,6 +259,48 @@ def _generate_chart_impl(
             ax.plot([p[0] for p in pts], [p[1] for p in pts],
                     color=C_MA_SLOW, linewidth=1.2, alpha=0.9, label='MA 50')
             ind_counts["MA50"] = len(pts)
+
+    # ──────────────────────────────────────────────
+    # 3b. BOLLINGER BANDS (basis + upper/lower, data from /live/candles)
+    # ──────────────────────────────────────────────
+    if enabled_indicators.get("BB", False):
+        def _tail(key):
+            vals = indicators.get(key) or []
+            return vals[-N_DISPLAY:] if len(vals) >= N_DISPLAY else vals
+        for key, color, lbl in (
+            ("bb_upper", '#8b5cf6', 'BB upper'),
+            ("bb_basis", '#60a5fa', 'BB basis'),
+            ("bb_lower", '#8b5cf6', 'BB lower'),
+        ):
+            series = _tail(key)
+            pts = [(i, float(v)) for i, v in enumerate(series)
+                   if v is not None]
+            if pts:
+                ax.plot([p[0] for p in pts], [p[1] for p in pts],
+                        color=color, linewidth=1.0, alpha=0.85, label=lbl)
+        # Fill between upper/lower for the squeeze visual
+        up, lo = _tail("bb_upper"), _tail("bb_lower")
+        xs = [i for i in range(min(len(up), len(lo)))
+              if up[i] is not None and lo[i] is not None]
+        if xs:
+            ax.fill_between(xs, [float(lo[i]) for i in xs],
+                            [float(up[i]) for i in xs],
+                            color='#8b5cf6', alpha=0.07)
+            ind_counts["BB"] = len(xs)
+
+    # ──────────────────────────────────────────────
+    # 3c. VWAP
+    # ──────────────────────────────────────────────
+    if enabled_indicators.get("VWAP", False):
+        vwap_series = indicators.get("vwap_values") or []
+        vwap_series = (vwap_series[-N_DISPLAY:]
+                       if len(vwap_series) >= N_DISPLAY else vwap_series)
+        pts = [(i, float(v)) for i, v in enumerate(vwap_series)
+               if v is not None]
+        if pts:
+            ax.plot([p[0] for p in pts], [p[1] for p in pts],
+                    color='#22d3ee', linewidth=1.4, alpha=0.9, label='VWAP')
+            ind_counts["VWAP"] = len(pts)
 
     # ──────────────────────────────────────────────
     # 4. FVG ZONES (filled rectangles that extend to right edge)
@@ -447,22 +536,46 @@ def _generate_chart_impl(
             ind_counts["SWEEP"] = sweep_count
 
     # ──────────────────────────────────────────────
-    # 11. LIQUIDITY LEVELS (always shown if present)
+    # 11. LIQUIDITY LEVELS (gated behind the "Liquidity" flag)
     # ──────────────────────────────────────────────
-    liq_bull = indicators.get("liquidity_bullish")
-    liq_bear = indicators.get("liquidity_bearish")
-    if liq_bull:
-        ax.axhline(y=liq_bull, color=C_LIQ_BULL, linewidth=0.8, linestyle=':', alpha=0.6)
-        fmt = f'{liq_bull:.5f}' if liq_bull < 10 else f'{liq_bull:.2f}'
-        ax.annotate(f'Liq. Bull {fmt}', xy=(n - 1, liq_bull),
-                    fontsize=5.5, color=C_LIQ_BULL, ha='right',
-                    bbox=dict(boxstyle='round,pad=0.15', facecolor=BG_COLOR, alpha=0.8))
-    if liq_bear:
-        ax.axhline(y=liq_bear, color=C_LIQ_BEAR, linewidth=0.8, linestyle=':', alpha=0.6)
-        fmt = f'{liq_bear:.5f}' if liq_bear < 10 else f'{liq_bear:.2f}'
-        ax.annotate(f'Liq. Bear {fmt}', xy=(n - 1, liq_bear),
-                    fontsize=5.5, color=C_LIQ_BEAR, ha='right',
-                    bbox=dict(boxstyle='round,pad=0.15', facecolor=BG_COLOR, alpha=0.8))
+    if enabled_indicators.get("Liquidity", False):
+        liq_bull = indicators.get("liquidity_bullish")
+        liq_bear = indicators.get("liquidity_bearish")
+        if liq_bull:
+            ax.axhline(y=liq_bull, color=C_LIQ_BULL, linewidth=0.8, linestyle=':', alpha=0.6)
+            fmt = f'{liq_bull:.5f}' if liq_bull < 10 else f'{liq_bull:.2f}'
+            ax.annotate(f'Liq. Bull {fmt}', xy=(n - 1, liq_bull),
+                        fontsize=5.5, color=C_LIQ_BULL, ha='right',
+                        bbox=dict(boxstyle='round,pad=0.15', facecolor=BG_COLOR, alpha=0.8))
+        if liq_bear:
+            ax.axhline(y=liq_bear, color=C_LIQ_BEAR, linewidth=0.8, linestyle=':', alpha=0.6)
+            fmt = f'{liq_bear:.5f}' if liq_bear < 10 else f'{liq_bear:.2f}'
+            ax.annotate(f'Liq. Bear {fmt}', xy=(n - 1, liq_bear),
+                        fontsize=5.5, color=C_LIQ_BEAR, ha='right',
+                        bbox=dict(boxstyle='round,pad=0.15', facecolor=BG_COLOR, alpha=0.8))
+
+    # ──────────────────────────────────────────────
+    # 11b. VOLUME PROFILE LEVELS (POC / VAH / VAL)
+    # ──────────────────────────────────────────────
+    if enabled_indicators.get("VolumeProfile", False):
+        vp = indicators.get("volume_profile") or {}
+        for vp_key, vp_color, vp_lbl in (
+            ("poc", '#fbbf24', 'POC'),
+            ("vah", '#10b981', 'VAH'),
+            ("val", '#ef4444', 'VAL'),
+        ):
+            lvl = vp.get(vp_key)
+            if lvl:
+                ax.axhline(y=lvl, color=vp_color, linewidth=1.1,
+                           linestyle='--', alpha=0.75)
+                fmt = f'{lvl:.5f}' if lvl < 10 else f'{lvl:.2f}'
+                ax.annotate(f'{vp_lbl} {fmt}', xy=(n - 1, lvl),
+                            fontsize=6, fontweight='bold', color=vp_color,
+                            ha='right', va='bottom' if vp_key != 'val' else 'top',
+                            bbox=dict(boxstyle='round,pad=0.15',
+                                      facecolor=BG_COLOR, alpha=0.85,
+                                      edgecolor=vp_color))
+                ind_counts[vp_lbl] = fmt
 
     # ──────────────────────────────────────────────
     # 12a. ATR (as a second Y-axis panel)
@@ -578,15 +691,40 @@ def _generate_chart_impl(
                 ha='center', va='bottom')
 
     # ──────────────────────────────────────────────
-    # X-AXIS TIME LABELS
+    # RSI SUB-PANEL (drawn last, below the price chart)
     # ──────────────────────────────────────────────
+    if ax_rsi is not None and rsi_display is not None:
+        pts = [(i, float(v)) for i, v in enumerate(rsi_display) if v is not None]
+        if pts:
+            ax_rsi.plot([p[0] for p in pts], [p[1] for p in pts],
+                        color='#a78bfa', linewidth=1.1, alpha=0.95)
+            ax_rsi.axhline(y=70, color='#ef4444', linewidth=0.7,
+                           linestyle='--', alpha=0.6)
+            ax_rsi.axhline(y=30, color='#10b981', linewidth=0.7,
+                           linestyle='--', alpha=0.6)
+            ax_rsi.axhspan(30, 70, color='#a78bfa', alpha=0.04)
+            ax_rsi.annotate('70', xy=(n - 1, 70), fontsize=5.5,
+                            color='#ef4444', ha='right', va='bottom')
+            ax_rsi.annotate('30', xy=(n - 1, 30), fontsize=5.5,
+                            color='#10b981', ha='right', va='top')
+            ax_rsi.set_ylim(0, 100)
+            ax_rsi.set_xlim(-2, n + 2)
+            ax_rsi.set_ylabel('RSI(14)', color='#a78bfa', fontsize=7)
+            ind_counts["RSI"] = len(pts)
+
+    # ──────────────────────────────────────────────
+    # X-AXIS TIME LABELS (on the bottom-most axis)
+    # ──────────────────────────────────────────────
+    x_ax = ax_rsi if ax_rsi is not None else ax
     n_labels = min(15, n // 30)
     if n_labels > 0:
         step = max(1, n // n_labels)
         tick_pos = list(range(0, n, step))
         tick_lbl = [times[i].strftime('%m/%d %H:%M') for i in tick_pos if i < len(times)]
-        ax.set_xticks(tick_pos[:len(tick_lbl)])
-        ax.set_xticklabels(tick_lbl, rotation=30, ha='right', fontsize=6, color=TEXT_DIM)
+        x_ax.set_xticks(tick_pos[:len(tick_lbl)])
+        x_ax.set_xticklabels(tick_lbl, rotation=30, ha='right', fontsize=6, color=TEXT_DIM)
+    if ax_rsi is not None:
+        plt.setp(ax.get_xticklabels(), visible=False)
 
     ax.set_xlim(-2, n + 2)
 

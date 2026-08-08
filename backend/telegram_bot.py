@@ -26,7 +26,7 @@ settings = get_settings()
 API_BASE = settings.telegram_api_base
 
 SYMBOLS = [
-    "EURUSD", "USDJPY", "GBPJPY", "XAUUSD",
+    "EURUSD", "USDJPY", "GBPJPY", "XAUUSD", "USOIL.cash", "UKOIL.cash",
     "GBPUSD", "XAGUSD", "US30.cash", "EURJPY",
 ]
 
@@ -376,8 +376,12 @@ async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str,
 
         entry = pending_store[pending_id]
 
+        # Write status immediately so frontend polling can detect "confirmed"
+        entry["status"] = "confirmed"
+
         if not confirmed:
             # User clicked NON — cancel
+            entry["status"] = "rejected"
             pending_store.pop(pending_id, None)
             await edit_message(
                 chat_id, message_id,
@@ -389,11 +393,11 @@ async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str,
         await edit_message(
             chat_id, message_id,
             "⏳ <b>Analyse NanoGPT en cours...</b>\n\n"
-            "Capture des graphiques (M15, H4, M5...) et envoi à NanoGPT pour analyse critique."
+            "Génération des graphiques et envoi à Gemini pour analyse critique."
         )
         await send_chat_action(chat_id, "typing")
 
-        # Build trade context for the AI prompt
+        # Build trade context
         symbol = entry.get("symbol", "?")
         signal = entry.get("signal", "?")
         strategy = entry.get("strategy", "?")
@@ -405,14 +409,95 @@ async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str,
         tp = entry.get("tp")
         rr = entry.get("rr")
 
-        # Fetch candle data from internal API for ALL timeframes
-        import aiohttp
-        chart_screenshots = []  # {timeframe, data_url}
+        # Get strategy-specific indicator settings from StrategyFactory
+        strategy_key = strategy  # strategy already stores the resolved canonical name
+        try:
+            from strategies.strategy_factory import StrategyFactory
+            strategy_defaults = StrategyFactory.get_strategy_indicator_defaults(strategy_key)
+        except Exception as e:
+            logger.warning(
+                f"[AI_ANALYSIS] get_strategy_indicator_defaults failed for "
+                f"'{strategy_key}': {e} — falling back to clean chart + ATR"
+            )
+            strategy_defaults = {
+                "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+                "FVG": False, "OB": False, "EQH": False, "EQL": False,
+                "Sweep": False, "Sessions": False, "ATR": True,
+                "Premium/Discount": False, "Judas Levels": False,
+                "Liquidity": False, "BB": False, "VWAP": False,
+                "VolumeProfile": False, "RSI": False,
+            }
+
+        # Build trade context text (to go with images in Gemini prompt)
+        from datetime import datetime, timezone
+        trade_context = f"""TRADE: {signal} {symbol}
+<environment_details>
+Current time: {datetime.now(timezone.utc).isoformat()}
+</environment_details>
+
+Strategy: {strategy}
+Timeframes: {', '.join(timeframes)}
+Entry: {entry_price}
+SL: {sl}
+TP: {tp}
+R:R: {rr}
+Bot reasoning: {reason}
+Step-by-step: {reasons}
+""".strip()
+
+        # Strategy-specific prompt: description + indicators + checklist
+        # (reuses strategies_prompt_config — single source of truth)
+        try:
+            from strategies_prompt_config import STRATEGIES_CONFIG, DEFAULT_STRATEGY_CONFIG
+            from strategies.strategy_factory import StrategyFactory as _SF
+            _resolved = _SF.resolve_name(str(strategy))
+            strat_cfg = (STRATEGIES_CONFIG.get(_resolved)
+                         or STRATEGIES_CONFIG.get(_resolved.upper())
+                         or DEFAULT_STRATEGY_CONFIG)
+        except Exception:
+            strat_cfg = {}
+
+        enabled_list = [k for k, v in strategy_defaults.items() if v]
+        cfg_indicators = strat_cfg.get("indicators") or []
+        cfg_checklist = strat_cfg.get("checklist") or []
+        indicator_context = (
+            f"STRATEGY: {strategy}\n"
+            f"HOW IT WORKS: {strat_cfg.get('description', 'n/a')}\n"
+            f"INDICATORS USED BY THIS STRATEGY: "
+            f"{', '.join(cfg_indicators) if cfg_indicators else 'n/a'}\n"
+            f"DRAWN ON CHART: "
+            f"{', '.join(enabled_list) if enabled_list else 'clean chart (price + ATR only)'}"
+        )
+        if cfg_checklist:
+            checks_text = "\n".join(f"   - {q}" for q in cfg_checklist)
+        else:
+            checks_text = "   - Evaluate each visible indicator's accuracy with specific evidence."
+
+        prompt_text = f"""{trade_context}
+
+{indicator_context}
+
+Look at the chart images above ({', '.join(timeframes)}) and evaluate our trading bot's analysis.
+
+YOUR TASK — Be specific and critical:
+1. TREND CHECK: Is the higher timeframe aligned with the signal direction?
+2. STRATEGY CHECKLIST (specific to {strategy}):
+{checks_text}
+3. INDICATOR ACCURACY: For each indicator drawn on the chart (listed in DRAWN ON CHART), is it correctly computed and placed? Call out anything mislabeled with evidence.
+4. ENTRY QUALITY: Is the entry zone well-chosen? Are candles showing rejection/absorption before entry?
+5. SL/TP PLACEMENT: Are SL and TP at logical structural points (not too tight, not too loose)?
+6. OVERALL VERDICT: Good trade or poor trade? And WHY specifically.
+
+Be brutally honest. If an indicator is wrong or mislabeled, call it out with specific evidence from the chart."""
+
+        # Send charts to Telegram first (so user sees them) + collect base64
+        chart_base64_list = []
 
         async with aiohttp.ClientSession() as session:
             for tf in timeframes:
                 try:
-                    url = f"http://localhost:8000/api/live/candles/{symbol}?timeframe={tf}&bars=300"
+                    # Fetch more bars so chart_generator has good data
+                    url = f"http://localhost:8000/api/live/candles/{symbol}?timeframe={tf}&bars=1000"
                     async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
                         if resp.status != 200:
                             logger.warning(f"Could not fetch {symbol} {tf}: status {resp.status}")
@@ -425,13 +510,18 @@ async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str,
                     logger.warning(f"Failed to fetch {tf}: {tf_err}")
                     continue
 
-                # For Telegram analysis, we generate chart images using chart_generator
-                # and send them as photo messages (Telegram has no direct canvas API)
                 try:
                     from chart_generator import generate_chart_image
                     indicators_data = data.get("indicators_snapshot", {})
                     indicators_data["atr_values"] = data.get("atr_values", [])
                     indicators_data["premium_discount"] = data.get("premium_discount")
+                    # Strategy-specific series already computed by /live/candles
+                    indicators_data["bb_upper"] = data.get("bb_upper", [])
+                    indicators_data["bb_basis"] = data.get("bb_basis", [])
+                    indicators_data["bb_lower"] = data.get("bb_lower", [])
+                    indicators_data["vwap_values"] = data.get("vwap_values", [])
+                    indicators_data["volume_profile"] = data.get("volume_profile")
+
                     chart_bytes = generate_chart_image(
                         candles=candles,
                         indicators=indicators_data,
@@ -444,59 +534,59 @@ async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str,
                         symbol=symbol,
                         timeframe=tf,
                         signal_log=None,
-                        enabled_indicators=None,
+                        enabled_indicators=strategy_defaults,
                     )
+                    logger.info(
+                        f"[AI_ANALYSIS] Generating chart for strategy: {strategy} "
+                        f"| indicators: {[k for k, v in strategy_defaults.items() if v]}"
+                    )
+
                     if chart_bytes:
-                        # Build caption
+                        # Send to Telegram for user to see
                         current_price = candles[-1]["close"] if candles else 0
                         signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
                         caption = (
                             f"{signal_emoji} <b>{signal} {symbol}</b> | {tf}\n"
-                            f"Strategy: {strategy}\n"
+                            f"Strategy: <b>{strategy}</b>\n"
                             f"💰 {current_price:.5f}"
                         )
                         await send_photo(chat_id, chart_bytes, caption)
+                        # Store base64 for Gemini
+                        import base64
+                        chart_base64_list.append({
+                            "timeframe": tf,
+                            "b64": base64.b64encode(chart_bytes).decode(),
+                        })
+                        logger.info(f"✅ Chart sent to Telegram: {symbol} {tf}")
                 except Exception as chart_err:
                     logger.warning(f"Chart generation for {tf} failed: {chart_err}")
 
-        # Now call NanoGPT API with trade context
-        trade_context = f"""
-TRADE: {signal} {symbol}
-Strategy: {strategy}
-Timeframes: {', '.join(timeframes)}
-Entry: {entry_price}
-SL: {sl}
-TP: {tp}
-R:R: {rr}
-Bot reasoning: {reason}
-Step-by-step: {reasons}
-""".strip()
-
-        prompt = f"""{trade_context}
-
-Please analyze the chart images above ({', '.join(timeframes)}) and evaluate our trading bot's analysis.
-For each timeframe, assess:
-1. Is the H4/H1/D1 trend aligned with the signal direction?
-2. Are key levels (support/resistance, order blocks, FVGs, liquidity zones) correctly identified?
-3. Is the entry timing good based on the M15/M5 chart?
-4. Are SL and TP levels placed at logical structural points?
-5. Overall verdict: Is this a good trade setup or a poor one?
-Be specific and critical. Identify any mistakes or oversights in our bot's analysis."""
+        # Call Gemini with images (base64) + trade context
+        signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
 
         nano_messages = [
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": prompt},
+                    {"type": "text", "text": prompt_text},
+                    *[
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/png;base64,{item['b64']}",
+                                "detail": "high",
+                            }
+                        }
+                        for item in chart_base64_list
+                    ],
                 ],
             }
         ]
 
         try:
             async with aiohttp.ClientSession() as session:
-                nano_url = "https://nano-gpt.com/api/v1/chat/completions"
                 nano_resp = await session.post(
-                    nano_url,
+                    "https://nano-gpt.com/api/v1/chat/completions",
                     json={
                         "model": "google/gemini-pro-latest",
                         "messages": nano_messages,
@@ -507,53 +597,38 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
                         "Content-Type": "application/json",
                         "Authorization": "Bearer sk-nano-8dacdf64-3366-42f6-a52c-ffdb126742dd",
                     },
-                    timeout=aiohttp.ClientTimeout(total=60),
+                    timeout=aiohttp.ClientTimeout(total=120),
                 )
 
                 if nano_resp.status == 200:
                     nano_data = await nano_resp.json()
                     analysis = nano_data.get("choices", [{}])[0].get("message", {}).get("content", "")
 
-                    # Clean up pending request
-                    pending_store.pop(pending_id, None)
-
                     if analysis:
-                        # ── Clean Markdown formatting from AI response ──────────
-                        # Telegram HTML mode doesn't support *, #, -, etc.
-                        # Strip/convert Markdown → plain text with emojis for structure
-                        clean = analysis
-                        # Remove bold/italic markers **text** → text
+                        # ── Clean Markdown and truncate for Telegram ──
                         import re
+                        clean = analysis
                         clean = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', clean)
-                        # Remove italic markers *text* → text (but not inside <>)
                         clean = re.sub(r'(?<!<)\*(?!\*)(.+?)(?<!<)\*(?!\*)', r'\1', clean)
-                        # Remove italic _text_
                         clean = re.sub(r'(?<!<)_(.+?)_(?![>*])', r'\1', clean)
-                        # Remove heading ## Text → ● Text
                         clean = re.sub(r'^#{1,3}\s+', '● ', clean, flags=re.MULTILINE)
-                        # Remove bullet - at line start
                         clean = re.sub(r'^[-•]\s+', '○ ', clean, flags=re.MULTILINE)
-                        # Remove numbered list 1. → ●
                         clean = re.sub(r'^\d+\.\s+', '○ ', clean, flags=re.MULTILINE)
-                        # Remove code blocks ``` and ```
                         clean = re.sub(r'```[\w]*', '', clean)
                         clean = re.sub(r'```', '', clean)
-                        # Remove inline code `code` → 'code'
                         clean = re.sub(r'`(.+?)`', r"'\1'", clean)
-                        # Collapse multiple blank lines
                         clean = re.sub(r'\n{3,}', '\n\n', clean)
-                        # Truncate if too long (Telegram message limit ~4096 chars)
-                        if len(clean) > 3800:
-                            clean = clean[:3797] + '...'
+                        if len(clean) > 3500:
+                            clean = clean[:3497] + '...'
 
-                        # Build final report
-                        signal_emoji = "🟢" if signal == "BUY" else "🔴" if signal == "SELL" else "⏸️"
                         report_lines = [
-                            f"🤖 <b>Rapport d'analyse NanoGPT</b>",
+                            f"🤖 <b>Rapport Gemini — {strategy}</b>",
                             f"",
                             f"{signal_emoji} <b>{signal} {symbol}</b>",
-                            f"📊 Strategy: <b>{strategy}</b>",
-                            f"⏱ Timeframes: <b>{', '.join(timeframes)}</b>",
+                            f"📊 Timeframes: <b>{', '.join(timeframes)}</b>",
+                            f"💰 Entry: <code>{entry_price}</code>",
+                            f"🛑 SL: <code>{sl}</code>",
+                            f"🎯 TP: <code>{tp}</code>",
                             f"",
                             f"━━━━━━━━━━━━━━━━━━━━",
                             f"",
@@ -561,23 +636,44 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
                         report_lines.append(clean)
                         report_lines.append("")
                         report_lines.append("━━━━━━━━━━━━━━━━━━━━")
-                        report_lines.append(f"<b>Bot Analysis:</b> {reason}")
+                        report_lines.append(f"<b>Bot reasoning:</b> {reason}")
+
+                        # Expose the report to the frontend via /live/nano-status
+                        # (raw markdown version, before Telegram HTML cleaning)
+                        entry["analysis_data"] = {
+                            "report": analysis,
+                            "strategy": strategy,
+                            "symbol": symbol,
+                            "signal": signal,
+                            "timeframes": timeframes,
+                            "entry_price": entry_price,
+                            "sl": sl,
+                            "tp": tp,
+                            "rr": rr,
+                        }
+                        entry["status"] = "done"
 
                         await edit_message(chat_id, message_id, "\n".join(report_lines))
-                        logger.info(f"✅ NanoGPT analysis complete for {symbol} (pending_id={pending_id})")
+                        logger.info(f"✅ NanoGPT analysis complete for {symbol} ({strategy})")
                     else:
+                        entry["status"] = "error"
+                        entry["analysis_data"] = {"error": "Réponse Gemini vide"}
                         await edit_message(chat_id, message_id,
-                            f"⚠️ <b>Réponse NanoGPT vide</b>\n\nL'analyse n'a pas pu être générée. Veuillez réessayer.")
+                            f"⚠️ <b>Réponse Gemini vide</b>\n\nL'analyse n'a pas pu être générée. Veuillez réessayer.")
                 else:
                     nano_err = await nano_resp.text()
                     logger.error(f"NanoGPT API error: {nano_resp.status} — {nano_err}")
+                    entry["status"] = "error"
+                    entry["analysis_data"] = {"error": f"Gemini HTTP {nano_resp.status}"}
                     await edit_message(chat_id, message_id,
-                        f"❌ <b>Erreur NanoGPT</b>\n\nCode: {nano_resp.status}\n<code>{nano_err[:200]}</code>")
+                        f"❌ <b>Erreur Gemini</b>\n\nCode: {nano_resp.status}\n<code>{nano_err[:200]}</code>")
 
         except aiohttp.ClientError as e:
             logger.error(f"NanoGPT connection error: {e}")
+            entry["status"] = "error"
+            entry["analysis_data"] = {"error": f"Connexion Gemini: {e}"}
             await edit_message(chat_id, message_id,
-                f"❌ <b>Erreur de connexion NanoGPT</b>\n\n<code>{str(e)[:200]}</code>")
+                f"❌ <b>Erreur de connexion Gemini</b>\n\n<code>{str(e)[:200]}</code>")
 
     except Exception as e:
         logger.error(f"_handle_nano_confirmed error: {e}", exc_info=True)

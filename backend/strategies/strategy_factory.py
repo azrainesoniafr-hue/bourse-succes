@@ -1,7 +1,10 @@
 """
 Factory for creating strategy instances.
 """
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
+import importlib
+import pkgutil
+
 from .base_strategy import BaseStrategy
 from config.logging_config import get_logger
 
@@ -21,8 +24,11 @@ class StrategyFactory:
     _ALIASES: Dict[str, str] = {
         # Simple renames
         "RSI_STRATEGY":               "RSI",
+        "RSI_MEAN_REVERSION":         "RSI",
         "MOVING_AVERAGE":             "MovingAverage",
         "VOLUME_PROFILE":             "VolumeProfile_FTMO",
+        "VOLUME_PROFILE_FTMO":        "VolumeProfile_FTMO",
+        "GAMMA_SCALPING":             "BB_SQUEEZE_SCALPING",
         # Longer registered names
         "SILVER_BULLET":              "ICT_SILVER_BULLET",
         "TJR_STRATEGY":               "TJR",
@@ -47,12 +53,284 @@ class StrategyFactory:
         "PriceAction":                "TRADING_SASHA",
         "SupplyDemand":               "SMC_ICT_LIQUIDITY",
     }
-    
+
+    # Canonical runtime contract used by backtest / validation / live / paper.
+    # Timeframes are logical names; each engine maps them to its own loader.
+    _RUNTIME_SPECS: Dict[str, Dict[str, Any]] = {
+        # ── Standard ─────────────────────────────────────────────────────────
+        "RSI": {
+            "timeframes": {"df_h4": "H4"},
+        },
+        "MovingAverage": {
+            "timeframes": {"df_h4": "H4"},
+        },
+        "TREND_RSI_PULLBACK": {
+            "timeframes": {"df_h4": "H4"},
+        },
+        "VolumeProfile_FTMO": {
+            "timeframes": {"df_h4": "H4"},
+        },
+        "ASIAN_RANGE_BREAKOUT": {
+            "timeframes": {"df_h4": "H4"},
+        },
+        "EMA_PULLBACK_TREND": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "KILLZONE_ORDER_BLOCK": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "ICT_SILVER_BULLET": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "ORB_LONDON_OPEN": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "LIQUIDITY_SWEEP_REVERSAL": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "VWAP_INSTITUTIONAL_REVERSAL": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "QNN_REGIME": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "ICT_KILLZONE_JUDAS": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        # ── SMC/ICT family ───────────────────────────────────────────────────
+        "SMC_ICT": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "SMC_ICT_BOOST": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "SMC_ICT_BEST": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "SMC_ICT_LIQUIDITY": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        "TRADING_SASHA": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+        },
+        # ── Multi-TF / special ────────────────────────────────────────────────
+        "TJR": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+            "smt": {
+                "kwarg": "df_smt",
+                "timeframe": "H4",
+                "pairs": {
+                    "EURUSD": "GBPUSD",
+                    "GBPUSD": "EURUSD",
+                    "USDJPY": "GBPJPY",
+                    "GBPJPY": "USDJPY",
+                    "XAUUSD": "XAGUSD",
+                    "XAGUSD": "XAUUSD",
+                },
+            },
+        },
+        "TRIPLE_RSI_MEAN_REVERSION": {
+            "timeframes": {"df_d1": "D1", "df_h4": "H4"},
+        },
+        "CHOON_SCALP": {
+            "timeframes": {"df_h1": "H1", "df_m5": "M5", "df_h4": "H4"},
+        },
+        "MACRO_NEWS_SNIPER": {
+            "timeframes": {"df_h1": "H1", "df_m5": "M5"},
+            "requires_news_events": True,
+        },
+        "STATISTICAL_ARBITRAGE": {
+            "timeframes": {"df_h1": "H1"},
+            "basket": {
+                "timeframe": "H1",
+                "kwarg": "df_basket",
+                "symbols": [
+                    "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY",
+                    "GBPJPY", "EURJPY", "XAUUSD", "XAGUSD",
+                    "US100.cash", "US30.cash",
+                ],
+            },
+        },
+        "MOMENTUM_CROSS_ASSET": {
+            "timeframes": {"df_d1": "D1"},
+            "requires_last_rebalance_date": True,
+            "basket": {
+                "timeframe": "D1",
+                "kwarg": "df_basket",
+                "symbols": [
+                    "EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "EURJPY",
+                    "AUDUSD", "NZDUSD", "XAUUSD", "XAGUSD",
+                    "US100.cash", "US30.cash",
+                ],
+            },
+        },
+        # ── Added 2026-05-08: were missing from _RUNTIME_SPECS ───────────────
+        "JUAN_SWING_FIB": {
+            "timeframes": {"df_h1": "H1", "df_d1": "D1", "df_h4": "H4"},
+            # Primary df (M15) passed as positional arg; no basket/SMT/news
+        },
+        "PEPIJN_PYRAMID": {
+            "timeframes": {"df_h4": "H4", "df_h1": "H1", "df_m5": "M5"},
+            # Primary df (M15) passed as positional arg; no basket/SMT/news
+        },
+        "PAUL_COT_FUNDAMENTAL": {
+            "timeframes": {"df_h4": "H4", "df_h1": "H1"},
+            # Primary df (M15) passed as positional arg; no basket/SMT/news
+        },
+        "BB_SQUEEZE_SCALPING": {
+            "timeframes": {"df_h4": "H4", "df_m5": "M5"},
+            # Primary df (M15) passed as positional arg; no basket/SMT/news
+        },
+    }
+
+    _MT5_TIMEFRAME_CONSTANTS: Dict[str, int] = {
+        "M5": 5,
+        "M15": 15,
+        "H1": 16385,
+        "H4": 16388,
+        "D1": 16408,
+    }
+
+    @classmethod
+    def get_strategy_timeframes(cls, strategy_name: str) -> List[str]:
+        """Return ordered list of timeframe labels used by a strategy.
+        e.g. ['H4', 'M15', 'M5'] for SMC_ICT, ['D1', 'H4'] for TripleRSI.
+        Used by Replay TV to show timeframe buttons in the Bot Logic panel.
+        """
+        tf_map = {
+            # strategy_name: (main_tf, additional_tfs)
+            "SMC_ICT":              ["M15", "H4", "M5"],
+            "SMC_ICT_BOOST":        ["M15", "H4", "M5"],
+            "SMC_ICT_BEST":        ["M15", "H4", "M5"],
+            "SMC_ICT_LIQUIDITY":   ["M15", "H4", "M5"],
+            "TRADING_SASHA":       ["M15", "H4", "M5"],
+            "BB_SQUEEZE_SCALPING": ["M15", "H4", "M5"],
+            "RSI":                 ["M15", "H4"],
+            "MovingAverage":       ["M15", "H4"],
+            "VolumeProfile_FTMO":  ["M15", "H4"],
+            "TJR":                 ["M15", "H4", "M5"],
+            "TRIPLE_RSI_MEAN_REVERSION": ["M15", "D1", "H4"],
+            "CHOON_SCALP":         ["M15", "H1", "H4", "M5"],
+            # ── Added 2026-05-08: were missing from _RUNTIME_SPECS ─────────
+            "JUAN_SWING_FIB":      ["M15", "H1", "D1", "H4"],
+            "PEPIJN_PYRAMID":      ["M15", "H4", "H1", "M5"],
+            "PAUL_COT_FUNDAMENTAL": ["M15", "H4", "H1"],
+            "MACRO_NEWS_SNIPER":   ["M15", "H1", "M5"],
+            "STATISTICAL_ARBITRAGE": ["M15", "H1"],
+            "MOMENTUM_CROSS_ASSET": ["M15", "D1"],
+            "ASIAN_RANGE_BREAKOUT": ["M15", "H4"],
+            "EMA_PULLBACK_TREND":  ["M15", "H4", "M5"],
+            "KILLZONE_ORDER_BLOCK": ["M15", "H4", "M5"],
+            "ICT_SILVER_BULLET":   ["M15", "H4", "D1", "M5"],
+            "ORB_LONDON_OPEN":    ["M5",  "H4", "M5"],
+            "LIQUIDITY_SWEEP_REVERSAL": ["M15", "H4", "M5"],
+            "VWAP_INSTITUTIONAL_REVERSAL": ["M15", "H4", "M5"],
+            "QNN_REGIME":          ["M15", "H4", "M5"],
+            "ICT_KILLZONE_JUDAS":  ["M15", "H4", "M5"],
+            "TREND_RSI_PULLBACK":  ["M15", "H4"],
+        }
+        return tf_map.get(strategy_name, ["M15"])
+
+    _RUNTIME_BAR_COUNTS: Dict[str, int] = {
+        "M5": 300,
+        "M15": 300,
+        "H1": 260,
+        "H4": 200,
+        "D1": 310,
+    }
+
+    _daily_state_dicts: Optional[List[dict]] = None
+    _daily_state_classes: Optional[List[type]] = None
+
+    @classmethod
+    def resolve_name(cls, strategy_name: str) -> str:
+        """Resolve UI/API aliases to the registered canonical name."""
+        return cls._ALIASES.get(strategy_name, strategy_name)
+
+    @classmethod
+    def get_runtime_spec(cls, strategy_name: str) -> Dict[str, Any]:
+        """Return the canonical runtime requirements for a strategy."""
+        resolved_name = cls.resolve_name(strategy_name)
+        raw = cls._RUNTIME_SPECS.get(resolved_name, {})
+
+        basket = raw.get("basket")
+        smt = raw.get("smt")
+
+        return {
+            "name": resolved_name,
+            "timeframes": dict(raw.get("timeframes", {})),
+            "basket": {
+                "timeframe": basket["timeframe"],
+                "kwarg": basket["kwarg"],
+                "symbols": list(basket.get("symbols", [])),
+            } if basket else None,
+            "smt": {
+                "kwarg": smt.get("kwarg", "df_smt"),
+                "timeframe": smt.get("timeframe", "H4"),
+                "pairs": dict(smt.get("pairs", {})),
+            } if smt else None,
+            "requires_news_events": bool(raw.get("requires_news_events", False)),
+            "requires_last_rebalance_date": bool(raw.get("requires_last_rebalance_date", False)),
+        }
+
+    @classmethod
+    def get_smt_pair(cls, strategy_name: str, symbol: str) -> Optional[str]:
+        """Return the correlated SMT pair for a strategy/symbol, if configured."""
+        smt = cls.get_runtime_spec(strategy_name).get("smt")
+        if not smt or not symbol:
+            return None
+        return smt["pairs"].get(symbol.upper())
+
+    @classmethod
+    def get_mt5_timeframe_constant(cls, timeframe_name: str) -> Optional[int]:
+        """Map logical timeframe names to MT5 timeframe constants."""
+        return cls._MT5_TIMEFRAME_CONSTANTS.get(timeframe_name)
+
+    @classmethod
+    def get_runtime_bar_count(cls, timeframe_name: str, default: int = 300) -> int:
+        """Return the default live/paper bar count for a logical timeframe."""
+        return cls._RUNTIME_BAR_COUNTS.get(timeframe_name, default)
+
+    @classmethod
+    def reset_strategy_daily_state(cls) -> None:
+        """
+        Reset module-level per-day state used by strategies during simulated runs.
+        """
+        if cls._daily_state_dicts is None or cls._daily_state_classes is None:
+            dicts: List[dict] = []
+            state_classes: List[type] = []
+            try:
+                import strategies.implementations as _impls
+                for info in pkgutil.iter_modules(_impls.__path__):
+                    try:
+                        mod = importlib.import_module(f"strategies.implementations.{info.name}")
+                        if hasattr(mod, "_daily_signals"):
+                            dicts.append(mod._daily_signals)
+                        if hasattr(mod, "_daily_traded"):
+                            dicts.append(mod._daily_traded)
+                        daily_state = getattr(mod, "_DailyState", None)
+                        if daily_state is not None and hasattr(daily_state, "_data"):
+                            state_classes.append(daily_state)
+                    except Exception as exc:
+                        logger.debug("Daily state scan skipped for %s: %s", info.name, exc)
+            except Exception as exc:
+                logger.debug("Daily state init error: %s", exc)
+            cls._daily_state_dicts = dicts
+            cls._daily_state_classes = state_classes
+
+        for state_dict in cls._daily_state_dicts or []:
+            state_dict.clear()
+        for state_cls in cls._daily_state_classes or []:
+            try:
+                state_cls._data.clear()
+            except Exception:
+                pass
+
     @classmethod
     def register(cls, name: str):
         """
         Decorator to register a strategy class.
-        
+
         Usage:
             @StrategyFactory.register("MovingAverage")
             class MovingAverageStrategy(BaseStrategy):
@@ -63,7 +341,7 @@ class StrategyFactory:
             logger.debug(f"Registered strategy: {name}")
             return strategy_class
         return decorator
-    
+
     @classmethod
     def create(
         cls,
@@ -74,19 +352,18 @@ class StrategyFactory:
     ) -> Optional[BaseStrategy]:
         """
         Create a strategy instance.
-        
+
         Args:
             strategy_name: Name of the strategy
             symbol: Trading symbol
             timeframe: MT5 timeframe
             parameters: Strategy parameters
-            
+
         Returns:
             Strategy instance or None if not found
         """
-        # Resolve alias first (e.g. "RSI_STRATEGY" → "RSI")
         original_name = strategy_name
-        strategy_name = cls._ALIASES.get(strategy_name, strategy_name)
+        strategy_name = cls.resolve_name(strategy_name)
         if original_name != strategy_name:
             logger.warning("Strategy %r resolved via alias to %r", original_name, strategy_name)
         resolved_name = strategy_name
@@ -96,7 +373,7 @@ class StrategyFactory:
             logger.error(f"Strategy not found: {strategy_name!r} (resolved: {resolved_name!r})")
             logger.info(f"Available strategies: {list(cls._strategy_registry.keys())}")
             return None
-        
+
         try:
             strategy = strategy_class(
                 symbol=symbol,
@@ -107,32 +384,299 @@ class StrategyFactory:
             strategy._registered_name = strategy_name
             logger.info(f"✅ Created strategy: {strategy_name} for {symbol}")
             return strategy
-            
+
         except Exception as e:
             logger.exception(f"Failed to create strategy {strategy_name}: {e}")
             return None
-    
+
     @classmethod
     def list_strategies(cls) -> list:
         """Get list of registered strategy names."""
         return list(cls._strategy_registry.keys())
-    
+
     @classmethod
     def get_strategy_info(cls, strategy_name: str) -> Optional[Dict[str, Any]]:
         """
         Get information about a strategy.
-        
+
         Returns:
             Dictionary with strategy metadata or None
         """
-        strategy_name = cls._ALIASES.get(strategy_name, strategy_name)
+        strategy_name = cls.resolve_name(strategy_name)
         strategy_class = cls._strategy_registry.get(strategy_name)
         if strategy_class is None:
             return None
-        
+
         return {
             "name": strategy_name,
             "class": strategy_class.__name__,
             "description": strategy_class.__doc__ or "No description",
             "module": strategy_class.__module__
         }
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Strategy → Indicator Defaults Mapping
+    # Used by telegram_bot chart screenshots (AI Analysis) so each strategy
+    # shows its own relevant overlays — not a generic SMC/ICT fallback.
+    #
+    # Keys match chart_generator.py flags: "MA Fast", "MA Slow", "BOS",
+    # "CHoCH", "FVG", "OB", "EQH", "EQL", "Sweep", "Sessions", "ATR",
+    # "Premium/Discount", "Judas Levels".
+    #
+    # Canonical registered names are used as keys.  Aliases are resolved via
+    # StrategyFactory.resolve_name() before lookup.
+    # ─────────────────────────────────────────────────────────────────────────
+    _STRATEGY_INDICATOR_MAP: Dict[str, Dict[str, bool]] = {
+        # ── SMC/ICT family ──────────────────────────────────────────────
+        "SMC_ICT": {
+            "MA Fast": True, "MA Slow": True, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": True,
+            "Premium/Discount": True, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        "SMC_ICT_BEST": {
+            "MA Fast": True, "MA Slow": True, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": True,
+            "Premium/Discount": True, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        "SMC_ICT_BOOST": {
+            "MA Fast": True, "MA Slow": True, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": True,
+            "Premium/Discount": True, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        "SMC_ICT_LIQUIDITY": {
+            "MA Fast": True, "MA Slow": True, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": True,
+            "Premium/Discount": True, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        # ── ICT concepts ───────────────────────────────────────────────
+        "ICT_SILVER_BULLET": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        "ICT_KILLZONE_JUDAS": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": True, "OB": False, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": True, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": True,
+            "Liquidity": True,
+        },
+        "KILLZONE_ORDER_BLOCK": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": True, "OB": True, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": True, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        "ORB_LONDON_OPEN": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "LIQUIDITY_SWEEP_REVERSAL": {
+            "MA Fast": False, "MA Slow": False, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        # ── MA / EMA based ────────────────────────────────────────────
+        "RSI": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+            "RSI": True,
+        },
+        "MovingAverage": {
+            "MA Fast": True, "MA Slow": True, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "EMA_PULLBACK_TREND": {
+            "MA Fast": True, "MA Slow": True, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "TREND_RSI_PULLBACK": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "RSI": True,
+        },
+        # ── VWAP ──────────────────────────────────────────────────────
+        "VWAP_INSTITUTIONAL_REVERSAL": {
+            "MA Fast": True, "MA Slow": True, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "VWAP": True,
+        },
+        # ── Range / session based ─────────────────────────────────────
+        "ASIAN_RANGE_BREAKOUT": {
+            "MA Fast": True, "MA Slow": True, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "CHOON_SCALP": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        # ── Fibonacci / swing based ────────────────────────────────────
+        "JUAN_SWING_FIB": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "PAUL_COT_FUNDAMENTAL": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "PEPIJN_PYRAMID": {
+            "MA Fast": False, "MA Slow": False, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        # ── RSI family ────────────────────────────────────────────────
+        "TRIPLE_RSI_MEAN_REVERSION": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "RSI": True,
+        },
+        # ── Volume ────────────────────────────────────────────────────
+        "VolumeProfile_FTMO": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "VolumeProfile": True,
+        },
+        # ── Momentum / macro ───────────────────────────────────────────
+        "MOMENTUM_CROSS_ASSET": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "MACRO_NEWS_SNIPER": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "QNN_REGIME": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        # ── Statistical ───────────────────────────────────────────────
+        "STATISTICAL_ARBITRAGE": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        # ── TJR ──────────────────────────────────────────────────────
+        "TJR": {
+            "MA Fast": False, "MA Slow": False, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": True, "Sessions": False, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        # ── Trading Sasha ─────────────────────────────────────────────
+        "TRADING_SASHA": {
+            "MA Fast": False, "MA Slow": False, "BOS": True, "CHoCH": True,
+            "FVG": True, "OB": True, "EQH": True, "EQL": True,
+            "Sweep": False, "Sessions": False, "ATR": False,
+            "Premium/Discount": True, "Judas Levels": False,
+            "Liquidity": True,
+        },
+        # ── BB Squeeze Scalping ────────────────────────────────────────
+        "BB_SQUEEZE_SCALPING": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+            "BB": True,
+        },
+        # ── Multi-timeframe scalping ─────────────────────────────────
+        "BB_SQUEEZE": {
+            "MA Fast": True, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+            "BB": True,
+        },
+    }
+
+    # ── Safe fallback when strategy not found in the map ──────────────
+    # Shows no optional overlays — clean candlestick chart + ATR only.
+    # Logs a warning so operators can extend the map.
+    _FALLBACK_INDICATOR_DEFAULTS: Dict[str, bool] = {
+        "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+        "FVG": False, "OB": False, "EQH": False, "EQL": False,
+        "Sweep": False, "Sessions": False, "ATR": True,
+        "Premium/Discount": False, "Judas Levels": False,
+        "Liquidity": False, "BB": False, "VWAP": False,
+        "VolumeProfile": False, "RSI": False,
+    }
+
+    @classmethod
+    def get_strategy_indicator_defaults(cls, strategy_name: str) -> Dict[str, bool]:
+        """
+        Return the chart-generator indicator flags for a given strategy.
+
+        The strategy name is resolved through aliases (e.g. "BB_SQUEEZE" →
+        "BB_SQUEEZE_SCALPING") before lookup.  If the resolved canonical name
+        is not in the mapping, a safe fallback is returned (clean chart + ATR
+        only) and a WARNING is logged so the map can be extended.
+
+        Args:
+            strategy_name: Any known name or alias for the strategy.
+
+        Returns:
+            Dict[str, bool] with chart_generator-compatible flags:
+            "MA Fast", "MA Slow", "BOS", "CHoCH", "FVG", "OB", "EQH",
+            "EQL", "Sweep", "Sessions", "ATR", "Premium/Discount",
+            "Judas Levels".
+        """
+        resolved = cls.resolve_name(strategy_name)
+        result = cls._STRATEGY_INDICATOR_MAP.get(resolved)
+
+        if result is None:
+            logger.warning(
+                f"[AI_ANALYSIS] Strategy '{strategy_name}' (resolved: '{resolved}') "
+                f"not found in indicator mapping — falling back to default "
+                f"(clean chart + ATR). Add it to _STRATEGY_INDICATOR_MAP."
+            )
+            result = cls._FALLBACK_INDICATOR_DEFAULTS
+
+        # Merge over the fallback so newer flags (BB, VWAP, VolumeProfile,
+        # RSI, Liquidity) are always present even for older map entries.
+        return {**cls._FALLBACK_INDICATOR_DEFAULTS, **result}

@@ -184,104 +184,42 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
         return;
       }
 
-      // Step 3: User confirmed on Telegram — capture screenshots and call NanoGPT
+      // Step 3: User confirmed on Telegram — the BACKEND generates the
+      // strategy-specific charts and calls NanoGPT itself (no API key in the
+      // browser). We simply poll nano-status until the report is ready.
       const timeframes = log.timeframes || [log.timeframe || 'M15'];
-      const chartImages = [];
-      const originalTimeframe = activeTimeframe;
-      const setTF = setActiveTimeframe || (() => {});
+      let report = null;
+      let reportTfs = timeframes;
+      let backendError = null;
+      let finalStatus = 'confirmed';
+      let analysisPolls = 0;
+      const maxAnalysisPolls = 90; // ~3 minutes at 2s interval
 
-      for (const tf of timeframes) {
-        setTF(tf);
-        await new Promise(r => setTimeout(r, 1200)); // Wait for chart to reload + render
-
-        if (chartRef.current) {
-          const canvas = chartRef.current.takeScreenshot();
-          if (canvas) {
-            const dataUrl = canvas.toDataURL('image/png');
-            chartImages.push({ timeframe: tf, dataUrl });
+      while (finalStatus === 'confirmed' && analysisPolls < maxAnalysisPolls) {
+        await new Promise(r => setTimeout(r, 2000));
+        try {
+          const statusResp = await axios.get(`${API}/live/nano-status/${pendingId}`);
+          finalStatus = statusResp.data.status;
+          if (finalStatus === 'done') {
+            report = statusResp.data.data?.report;
+            reportTfs = statusResp.data.data?.timeframes || timeframes;
+          } else if (finalStatus === 'error') {
+            backendError = statusResp.data.data?.error || "Erreur backend pendant l'analyse";
           }
+        } catch (pollErr) {
+          console.warn('Analysis polling error, retrying:', pollErr.message);
         }
+        analysisPolls++;
       }
 
-      // Restore original timeframe
-      setTF(originalTimeframe);
-      await new Promise(r => setTimeout(r, 800));
-
-      if (chartImages.length === 0) {
-        alert('⚠️ Could not capture chart screenshots. Please try again.');
-        setAnalyzingWithNano(false);
-        return;
+      if (backendError) {
+        throw new Error(backendError);
+      }
+      if (!report) {
+        throw new Error("Analyse non terminée dans le délai imparti. Le rapport reste disponible sur Telegram.");
       }
 
-      // Step 4: Build prompt with trade context + all chart images
-      const tradeContext = `
-TRADE CONTEXT:
-- Symbol: ${log.symbol}
-- Signal: ${log.signal}
-- Strategy: ${log.strategy_name || log.strategy}
-- Entry Price: ${formatFixed(log.entry_price || log.current_price, 5)}
-- Stop Loss: ${log.stop_loss || log.stop_loss_price ? formatFixed(log.stop_loss || log.stop_loss_price, 5) : 'N/A'}
-- Take Profit: ${log.take_profit || log.take_profit_price ? formatFixed(log.take_profit || log.take_profit_price, 5) : 'N/A'}
-- Risk/Reward Ratio: ${log.rr_ratio ? log.rr_ratio + ':1' : 'N/A'}
-- Confidence: ${log.confidence ? log.confidence + '%' : 'N/A'}
-- Timeframes Used: ${timeframes.join(' → ')}
-- Bot Decision: ${log.reason || 'N/A'}
-- Step-by-Step Reasons: ${Array.isArray(log.reasons) ? log.reasons.map((r, i) => `${i + 1}. ${r}`).join('\n') : 'N/A'}
-`;
-
-      const prompt = `${tradeContext}
-
-Please analyze ALL the charts above (${timeframes.join(', ')}) and evaluate our trading bot's analysis.
-For each timeframe, assess:
-1. Is the H4/H1/D1 trend aligned with the signal direction?
-2. Are key levels (support/resistance, order blocks, FVGs, liquidity zones) correctly identified?
-3. Is the entry timing good based on the M15/M5 chart?
-4. Are SL and TP levels placed at logical structural points?
-5. Overall verdict: Is this a good trade setup or a poor one?
-
-Be specific and critical. Identify any mistakes or oversights in our bot's analysis.`;
-
-      // Step 5: Call NanoGPT API
-      const nanoGptMessages = [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            ...chartImages.map(({ timeframe, dataUrl }) => ({
-              type: 'image_url',
-              image_url: { url: dataUrl, detail: 'low' },
-            })),
-          ],
-        },
-      ];
-
-      const response = await fetch('https://nano-gpt.com/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer sk-nano-8dacdf64-3366-42f6-a52c-ffdb126742dd`,
-        },
-        body: JSON.stringify({
-          model: 'google/gemini-pro-latest',
-          messages: nanoGptMessages,
-          max_tokens: 2048,
-          temperature: 0.3,
-        }),
-      });
-
-      if (!response.ok) {
-        const err = await response.text();
-        throw new Error(`NanoGPT API error ${response.status}: ${err}`);
-      }
-
-      const data = await response.json();
-      const analysis = data.choices?.[0]?.message?.content;
-
-      if (!analysis) {
-        throw new Error('No response from NanoGPT');
-      }
-
-      setNanoGptResult({ analysis, timeframes: chartImages.map(c => c.timeframe) });
+      setNanoGptResult({ analysis: report, timeframes: reportTfs });
     } catch (error) {
       console.error('NanoGPT analysis failed:', error);
       alert(`NanoGPT analysis failed: ${error.message}`);
@@ -302,25 +240,26 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
   const [volumeProfile, setVolumeProfile] = useState(null);
 
   // Indicator visibility toggles (auto-saved to database)
+  // Neutral defaults: nothing SMC until a strategy is displayed.
   const [indicatorSettings, setIndicatorSettings] = useState({
-    showMAFast: true,
-    showMASlow: true,
-    showBOS: true,
-    showCHoCH: true,
-    showFVG: true,
-    showOB: true,
-    showEQH: true,
-    showEQL: true,
-    showSweep: true,
-    showSessions: true,
+    showMAFast: false,
+    showMASlow: false,
+    showBOS: false,
+    showCHoCH: false,
+    showFVG: false,
+    showOB: false,
+    showEQH: false,
+    showEQL: false,
+    showSweep: false,
+    showSessions: false,
     showATR: false,
     showPremiumDiscount: false,
-    showJudasLevels: true,
+    showJudasLevels: false,
     // New per-strategy indicators:
     showVWAP: false,
     showBB: false,
     showVolumeProfile: false,
-    showFibLevels: true,
+    showFibLevels: false,
     showKillzones: false,
     showQWI: false,
     showRegimeVol: false,
@@ -354,42 +293,93 @@ Be specific and critical. Identify any mistakes or oversights in our bot's analy
     MOMENTUM_CROSS_ASSET:  { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
     QNN_REGIME:            { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
     TRIPLE_RSI_MEAN_REVERSION: { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
-    STATISTICAL_ARBITRATION: { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
+    STATISTICAL_ARBITRAGE: { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
     ICT_KILLZONE_JUDAS:    { showMAFast: true,  showMASlow: false, showBOS: false, showCHoCH: false, showFVG: true,  showOB: false, showEQH: true,  showEQL: true,  showSweep: true,  showSessions: true,  showATR: false, showPremiumDiscount: false, showJudasLevels: true,  showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: true,  showKillzones: true  },
     TREND_RSI_PULLBACK:    { showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false, showFVG: false, showOB: false, showEQH: false, showEQL: false, showSweep: false, showSessions: false, showATR: false, showPremiumDiscount: false, showJudasLevels: false, showVWAP: false, showBB: false, showVolumeProfile: false, showFibLevels: false, showKillzones: false },
   };
 
+  // Aliases (mirror of backend StrategyFactory._ALIASES) so that any persisted
+  // strategy name resolves to its canonical STRATEGY_VISIBILITY key.
+  const STRATEGY_ALIASES = {
+    RSI_STRATEGY: 'RSI',
+    RSI_MEAN_REVERSION: 'RSI',
+    MOVING_AVERAGE: 'MovingAverage',
+    VOLUME_PROFILE: 'VolumeProfile_FTMO',
+    VOLUME_PROFILE_FTMO: 'VolumeProfile_FTMO',
+    GAMMA_SCALPING: 'BB_SQUEEZE_SCALPING',
+    BB_SQUEEZE: 'BB_SQUEEZE_SCALPING',
+    SILVER_BULLET: 'ICT_SILVER_BULLET',
+    TJR_STRATEGY: 'TJR',
+    ASIAN_RANGE: 'ASIAN_RANGE_BREAKOUT',
+    EMA_PULLBACK: 'EMA_PULLBACK_TREND',
+    EMA_TREND_PULLBACK_EDGE: 'EMA_PULLBACK_TREND',
+    RSI2_MEAN_REVERSION_EDGE: 'TREND_RSI_PULLBACK',
+    BOLLINGER_REVERSION_EDGE: 'SMC_ICT_BEST',
+    LIQUIDITY_SWEEP: 'LIQUIDITY_SWEEP_REVERSAL',
+    VWAP_REVERSAL: 'VWAP_INSTITUTIONAL_REVERSAL',
+    KILLZONE_OB: 'KILLZONE_ORDER_BLOCK',
+    STAT_ARB: 'STATISTICAL_ARBITRAGE',
+    STATISTICAL_ARBITRATION: 'STATISTICAL_ARBITRAGE',
+    TRIPLE_RSI: 'TRIPLE_RSI_MEAN_REVERSION',
+    ORB: 'ORB_LONDON_OPEN',
+    Swing: 'TRADING_SASHA',
+    MACD: 'TREND_RSI_PULLBACK',
+    SupportResistance: 'SMC_ICT',
+    PriceAction: 'TRADING_SASHA',
+    SupplyDemand: 'SMC_ICT_LIQUIDITY',
+  };
+
+  // Unknown strategy → explicit clean chart (never keep stale SMC overlays).
+  const CLEAN_VISIBILITY = {
+    showMAFast: false, showMASlow: false, showBOS: false, showCHoCH: false,
+    showFVG: false, showOB: false, showEQH: false, showEQL: false,
+    showSweep: false, showSessions: false, showATR: false,
+    showPremiumDiscount: false, showJudasLevels: false,
+    showVWAP: false, showBB: false, showVolumeProfile: false,
+    showFibLevels: false, showKillzones: false,
+  };
+
+  const resolveStrategyKey = (name) => {
+    if (!name || name === 'default') return null;
+    if (STRATEGY_VISIBILITY[name]) return name;
+    const aliased = STRATEGY_ALIASES[name];
+    if (aliased && STRATEGY_VISIBILITY[aliased]) return aliased;
+    return null; // unknown → clean fallback
+  };
+
   // Apply strategy defaults when log changes (but preserve user toggles they've changed)
-  const strategyKey = log?.strategy_name || 'default';
+  const strategyKey = log?.strategy_name || log?.strategy || 'default';
   useEffect(() => {
-    const strategyDefaults = STRATEGY_VISIBILITY[strategyKey] || {};
-    setIndicatorSettings(prev => {
-      const next = { ...prev };
-      // Apply strategy defaults for all keys in the map
-      Object.entries(strategyDefaults).forEach(([key, value]) => {
-        // Only apply the strategy default if the user hasn't explicitly changed this key
-        // We detect this by checking if the current value equals what the "default" would be
-        // For simplicity: always apply strategy defaults for known strategy, only on first switch
-        next[key] = value;
-      });
-      return next;
-    });
+    const canonical = resolveStrategyKey(strategyKey);
+    const strategyDefaults = (canonical && STRATEGY_VISIBILITY[canonical]) || CLEAN_VISIBILITY;
+    if (!canonical && strategyKey !== 'default') {
+      console.warn(`[TradingChart] Unknown strategy '${strategyKey}' — clean chart fallback`);
+    }
+    setIndicatorSettings(prev => ({ ...prev, ...strategyDefaults }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [strategyKey]);
 
-  // Load indicator settings from database on mount
+  // Load indicator settings from database on mount, then re-apply the current
+  // strategy defaults on top so stale persisted SMC overlays never win.
   useEffect(() => {
     const loadSettings = async () => {
       try {
         const response = await axios.get(`${API}/user/indicator-settings`);
         if (response.data.success && response.data.settings) {
-          setIndicatorSettings((prev) => ({ ...prev, ...response.data.settings }));
+          const canonical = resolveStrategyKey(log?.strategy_name || log?.strategy);
+          const strategyDefaults = (canonical && STRATEGY_VISIBILITY[canonical]) || {};
+          setIndicatorSettings((prev) => ({
+            ...prev,
+            ...response.data.settings,
+            ...strategyDefaults,
+          }));
         }
       } catch (error) {
         console.log("Using default indicator settings");
       }
     };
     loadSettings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Auto-save indicator settings to database when they change

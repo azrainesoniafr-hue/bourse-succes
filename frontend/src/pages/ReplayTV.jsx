@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
-import { Play, Funnel, TrendingUp, TrendingDown, Eye, ChevronDown, ChevronUp } from "lucide-react";
+import { Play, Funnel, TrendingUp, TrendingDown, Eye, ChevronDown, ChevronUp, Send } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -48,9 +48,22 @@ const ReplayTV = () => {
   const [executedExpanded, setExecutedExpanded] = useState(true);
   const [almostExecutedExpanded, setAlmostExecutedExpanded] = useState(true);
   const [notExecutedExpanded, setNotExecutedExpanded] = useState(true);
+  const [sendingTelegram, setSendingTelegram] = useState(false);
 
   // Paper/Live mode filter (global state — persists across re-renders, NOT in localStorage)
   const [modeFilter, setModeFilter] = useState('ALL');
+
+  // Active timeframe for chart display (MTF buttons)
+  const [activeTimeframe, setActiveTimeframe] = useState('M15');
+
+  // Reset activeTimeframe when selected log changes
+  useEffect(() => {
+    if (selectedLog) {
+      // Default to the strategy's main timeframe or M15
+      const tfs = selectedLog.timeframes || [];
+      setActiveTimeframe(tfs[0] || selectedLog.timeframe || 'M15');
+    }
+  }, [selectedLog]);
 
   // Subscribe to global replayMode changes
   useEffect(() => {
@@ -134,23 +147,34 @@ const ReplayTV = () => {
 
       if (modeFilter === 'ALL' || modeFilter === 'PAPER') {
         try {
-          // Paper signals: account_id required, no executed filter
-          // Get first paper account_id from localStorage or use default
-          const paperAccounts = JSON.parse(localStorage.getItem('paper_accounts') || '[]');
-          const accountId = paperAccounts[0]?.id || 'default_paper_account';
+          // Fetch ALL paper account IDs (not just the first one)
+          const acctRes = await axios.get(`${API}/paper/accounts`);
+          const accounts = acctRes.data.accounts || [];
+          const runningAccounts = accounts.filter(a => a.is_running);
 
-          const paperParams = new URLSearchParams();
-          if (filters.symbol && filters.symbol !== "all") paperParams.append("symbol_filter", filters.symbol);
-          if (filters.strategy && filters.strategy !== "all") paperParams.append("strategy", filters.strategy);
-          if (filters.signal_type && filters.signal_type !== "all") paperParams.append("signal_filter", filters.signal_type);
-          paperParams.append("account_id", accountId);
-          paperParams.append("hours", filters.hours > 0 ? filters.hours : "0");
-          paperParams.append("limit", "500");
+          // Fetch signals from ALL running accounts in parallel
+          const symbolFilter = filters.symbol && filters.symbol !== "all" ? filters.symbol : "";
+          const strategyFilter = filters.strategy && filters.strategy !== "all" ? filters.strategy : "";
+          const signalFilter = filters.signal_type && filters.signal_type !== "all" ? filters.signal_type : "";
 
-          const res = await axios.get(`${API}/paper/signals?${paperParams.toString()}`);
-          paperLogs = res.data.logs || [];
-        } catch {
-          // paper endpoint may not be available
+          const paperRequests = runningAccounts.map(account => {
+            const params = new URLSearchParams();
+            if (symbolFilter) params.append("symbol_filter", symbolFilter);
+            if (strategyFilter) params.append("strategy", strategyFilter);
+            if (signalFilter) params.append("signal_filter", signalFilter);
+            params.append("hours", filters.hours > 0 ? filters.hours : "0");
+            params.append("limit", "500");
+            return axios.get(`${API}/paper/accounts/${account.account_id}/signals?${params.toString()}`);
+          });
+
+          const paperResponses = await Promise.allSettled(paperRequests);
+          for (const result of paperResponses) {
+            if (result.status === "fulfilled") {
+              paperLogs.push(...(result.value.data.logs || []));
+            }
+          }
+        } catch (err) {
+          console.warn("Paper signals fetch failed:", err?.response?.data || err?.message);
         }
       }
 
@@ -192,15 +216,76 @@ const ReplayTV = () => {
     }
   };
 
+  const sendToTelegram = async (log) => {
+    if (sendingTelegram) return;
+    setSendingTelegram(true);
+    try {
+      const payload = {
+        symbol: log.symbol,
+        signal: log.signal,
+        strategy_name: log.strategy_name || log.strategy,
+        current_price: log.current_price,
+        stop_loss_price: log.stop_loss_price || log.stop_loss,
+        take_profit_price: log.take_profit_price || log.take_profit,
+        rr_ratio: log.rr_ratio || log.rr || log.risk_reward,
+        timeframe: log.timeframe || 'M15',
+        timestamp: log.timestamp,
+        timeframes: log.timeframes || [log.timeframe || 'M15'],
+        reason: log.reason || log.signal_reason || '',
+        reasons: log.reasons || [],
+      };
+      const res = await axios.post(`${API}/live/signal-logs/send-telegram`, payload);
+      if (res.data.success) {
+        toast.success(res.data.message || "📱 Sent to Telegram!");
+      } else {
+        toast.error(res.data.error || "Telegram failed");
+      }
+    } catch (err) {
+      toast.error("Failed to send to Telegram");
+    } finally {
+      setSendingTelegram(false);
+    }
+  };
+
   const selectSignal = (log) => {
     setSelectedLog(log);
   };
 
+  // Normalize execution check: live uses "signal_executed", paper uses "executed"
+  const isExecuted = (log) => log.signal_executed || (log.is_paper && log.executed);
+
+  // Unique key factory — stable across re-renders, prevents duplicate-card bugs
+  const logKey = (log) =>
+    log._id || log.id || `${log.symbol}_${log.strategy_name}_${log.timestamp}_${log.signal}`;
+
+  // Timestamp comparison helper — handles string vs Date
+  const sameTimestamp = (a, b) => {
+    if (!a || !b) return false;
+    const ta = typeof a === "string" ? a : String(a);
+    const tb = typeof b === "string" ? b : String(b);
+    return ta === tb || new Date(ta).getTime() === new Date(tb).getTime();
+  };
+
+  // Recompute almost_executed client-side as fallback (server may not set it)
+  const _isAlmostExecuted = (log) => {
+    if (log.almost_executed === true) return true;
+    // Fallback: real signal with SL+TP set but not executed = almost_executed
+    if (!isExecuted(log)) {
+      const sig = (log.signal || "").toUpperCase();
+      if (sig === "BUY" || sig === "SELL") {
+        const hasSL = log.stop_loss_price != null || log.stop_loss != null;
+        const hasTP = log.take_profit_price != null || log.take_profit != null;
+        if (hasSL && hasTP) return true;
+      }
+    }
+    return false;
+  };
+
   // Group logs by execution status
   const groupedLogs = {
-    executed: signalLogs.filter(log => log.signal_executed),
-    almost_executed: signalLogs.filter(log => !log.signal_executed && log.almost_executed),
-    not_executed: signalLogs.filter(log => !log.signal_executed && !log.almost_executed)
+    executed: signalLogs.filter(log => isExecuted(log)),
+    almost_executed: signalLogs.filter(log => !isExecuted(log) && _isAlmostExecuted(log)),
+    not_executed: signalLogs.filter(log => !isExecuted(log) && !_isAlmostExecuted(log))
   };
 
   // Mode filter buttons (PAPER / LIVE / ALL) using global replayMode
@@ -395,9 +480,9 @@ const ReplayTV = () => {
                         ) : (
                           groupedLogs.executed.map((log) => (
                             <CompactSignalCard
-                              key={log.id || log.timestamp}
+                              key={logKey(log)}
                               log={log}
-                              isSelected={selectedLog?.timestamp === log.timestamp}
+                              isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) : false}
                               onClick={() => selectSignal(log)}
                             />
                           ))
@@ -435,14 +520,14 @@ const ReplayTV = () => {
                             <div className="text-xs text-amber-400/80 px-2 py-1 mb-1">
                               ⚠️ Trades blocked at final execution stage (RR, SL distance, etc.)
                             </div>
-                            {groupedLogs.almost_executed.map((log) => (
-                              <CompactSignalCard
-                                key={log.id || log.timestamp}
-                                log={log}
-                                isSelected={selectedLog?.timestamp === log.timestamp}
-                                onClick={() => selectSignal(log)}
-                              />
-                            ))}
+{groupedLogs.almost_executed.map((log) => (
+                                <CompactSignalCard
+                                  key={logKey(log)}
+                                  log={log}
+                                  isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) : false}
+                                  onClick={() => selectSignal(log)}
+                                />
+                              ))}
                           </>
                         )}
                       </div>
@@ -474,9 +559,9 @@ const ReplayTV = () => {
                         ) : (
                           groupedLogs.not_executed.map((log) => (
                             <CompactSignalCard
-                              key={log.id || log.timestamp}
+                              key={logKey(log)}
                               log={log}
-                              isSelected={selectedLog?.timestamp === log.timestamp}
+                              isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) : false}
                               onClick={() => selectSignal(log)}
                             />
                           ))
@@ -493,7 +578,11 @@ const ReplayTV = () => {
         {/* RIGHT PANEL - 70% */}
         <div className="w-[70%] overflow-y-auto bg-gradient-to-br from-[#0a0e27] to-[#1a1f3a]">
           {selectedLog ? (
-            <DetailedSignalView log={selectedLog} />
+            <DetailedSignalView
+              log={selectedLog}
+              activeTimeframe={activeTimeframe}
+              setActiveTimeframe={setActiveTimeframe}
+            />
           ) : (
             <div className="flex items-center justify-center h-full">
               <div className="text-center">
@@ -555,7 +644,7 @@ const CompactSignalCard = ({ log, isSelected, onClick }) => {
 };
 
 // Detailed Signal View Component
-const DetailedSignalView = ({ log }) => {
+const DetailedSignalView = ({ log, activeTimeframe, setActiveTimeframe }) => {
   if (!log) return null;
 
   const formatIndicatorValue = (value) => {
@@ -581,13 +670,25 @@ const DetailedSignalView = ({ log }) => {
   return (
     <div className="p-6 space-y-6">
       {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold text-white mb-1">
-          {log.symbol} - {log.signal} Signal
-        </h2>
-        <p className="text-gray-400 text-sm">
-          {log.strategy_name} • {new Date(log.timestamp).toLocaleString()}
-        </p>
+      <div className="flex items-start justify-between">
+        <div>
+          <h2 className="text-2xl font-bold text-white mb-1">
+            {log.symbol} - {log.signal} Signal
+          </h2>
+          <p className="text-gray-400 text-sm">
+            {log.strategy_name} • {new Date(log.timestamp).toLocaleString()}
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => sendToTelegram(log)}
+          disabled={sendingTelegram}
+          className="mt-1 border-blue-500/40 text-blue-400 hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-50"
+        >
+          <Send className="w-3 h-3 mr-1" />
+          {sendingTelegram ? "Sending…" : "Send to Telegram"}
+        </Button>
       </div>
 
       {/* Signal Analysis */}
@@ -627,12 +728,12 @@ const DetailedSignalView = ({ log }) => {
               <p className="text-[10px] text-gray-400 mb-1">Status</p>
               <Badge
                 className={`text-xs ${
-                  log.signal_executed
+                  log.signal_executed || (log.is_paper && log.executed)
                     ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
                     : "bg-red-500/20 text-red-400 border-red-500/30"
                 }`}
               >
-                {log.signal_executed ? "Executed" : "Not Executed"}
+                {log.signal_executed || (log.is_paper && log.executed) ? "Executed" : "Not Executed"}
               </Badge>
             </div>
             <div>
@@ -673,9 +774,48 @@ const DetailedSignalView = ({ log }) => {
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-0">
-          <TradingChart log={log} />
+          <TradingChart log={log} activeTimeframe={activeTimeframe} setActiveTimeframe={setActiveTimeframe} />
         </CardContent>
       </Card>
+
+      {/* MTF Timeframe Buttons */}
+      {Array.isArray(log.timeframes) && log.timeframes.length > 1 && (
+        <Card className="bg-white/5 border-white/10">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-white text-sm">Timeframes Used</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              {log.timeframes.map((tf) => (
+                <button
+                  key={tf}
+                  onClick={() => setActiveTimeframe(tf)}
+                  className={`px-3 py-1.5 rounded text-xs font-bold border transition-all ${
+                    activeTimeframe === tf
+                      ? tf === 'M15'
+                        ? 'bg-emerald-600 text-white border-emerald-500'
+                        : tf === 'M5'
+                        ? 'bg-blue-600 text-white border-blue-500'
+                        : tf === 'H4'
+                        ? 'bg-purple-600 text-white border-purple-500'
+                        : tf === 'H1'
+                        ? 'bg-amber-600 text-white border-amber-500'
+                        : tf === 'D1'
+                        ? 'bg-red-600 text-white border-red-500'
+                        : 'bg-emerald-600 text-white border-emerald-500'
+                      : 'bg-white/5 text-gray-400 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  {tf}
+                </button>
+              ))}
+              <span className="text-[10px] text-gray-500 ml-2">
+                Currently showing: <span className="text-white font-semibold">{activeTimeframe}</span>
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Bot Logic */}
       <Card className="bg-white/5 border-white/10">
@@ -683,30 +823,107 @@ const DetailedSignalView = ({ log }) => {
           <CardTitle className="text-white text-lg">Bot Logic</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="space-y-2">
-            <p className="text-xs text-gray-400">
-              • <span className="text-white">Entry Signal:</span> {log.signal} based on {log.strategy_name}
-            </p>
-            <p className="text-xs text-gray-400">
-              • <span className="text-white">Price Level:</span> {formatFixed(log.current_price, 5)}
-            </p>
-            <p className="text-xs text-gray-400">
-              • <span className="text-white">Decision:</span> {log.reason}
-            </p>
+          <div className="space-y-3">
+            {/* Entry Signal */}
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-gray-400 w-24">Entry Signal</span>
+              <span className={`text-xs font-bold px-2 py-0.5 rounded ${
+                log.signal === "BUY" ? "bg-emerald-500/20 text-emerald-400" :
+                log.signal === "SELL" ? "bg-red-500/20 text-red-400" :
+                "bg-blue-500/20 text-blue-400"
+              }`}>{log.signal}</span>
+              <span className="text-xs text-white">based on <span className="text-emerald-400">{log.strategy_name}</span></span>
+              <span className="text-xs text-gray-500 ml-auto">{log.confidence}% confidence</span>
+            </div>
+
+            {/* Price Levels */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="bg-white/5 rounded border border-white/10 p-2">
+                <p className="text-[10px] text-gray-400 mb-0.5">Entry Price</p>
+                <p className="text-white text-sm font-semibold">{formatFixed(log.entry_price || log.current_price, 5)}</p>
+              </div>
+              <div className="bg-white/5 rounded border border-white/10 p-2">
+                <p className="text-[10px] text-gray-400 mb-0.5">Stop Loss</p>
+                <p className="text-red-400 text-sm font-semibold">{log.stop_loss ? formatFixed(log.stop_loss, 5) : "N/A"}</p>
+              </div>
+              <div className="bg-white/5 rounded border border-white/10 p-2">
+                <p className="text-[10px] text-gray-400 mb-0.5">Take Profit</p>
+                <p className="text-emerald-400 text-sm font-semibold">{log.take_profit ? formatFixed(log.take_profit, 5) : "N/A"}</p>
+              </div>
+            </div>
+
+            {/* RR & Volume */}
+            {(log.rr_ratio > 0 || log.volume > 0) && (
+              <div className="flex items-center gap-4">
+                {log.rr_ratio > 0 && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] text-gray-400">Risk/Reward</span>
+                    <span className="text-xs text-white font-semibold">{log.rr_ratio}:1</span>
+                  </div>
+                )}
+                {log.volume > 0 && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] text-gray-400">Volume</span>
+                    <span className="text-xs text-white font-semibold">{log.volume.toFixed(2)}</span>
+                  </div>
+                )}
+                {log.timeframe && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] text-gray-400">Timeframe</span>
+                    <span className="text-xs text-white font-semibold">{log.timeframe}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Decision */}
+            <div className="border-t border-white/10 pt-2">
+              <p className="text-[10px] text-gray-400 mb-1">Decision</p>
+              <p className="text-xs text-white/80 leading-relaxed">{log.reason}</p>
+            </div>
+
+            {/* Step-by-step reasoning */}
+            {Array.isArray(log.reasons) && log.reasons.length > 0 && (
+              <div className="border-t border-white/10 pt-2">
+                <p className="text-[10px] text-gray-400 mb-1">Step-by-Step Analysis</p>
+                <div className="space-y-1">
+                  {log.reasons.map((step, i) => {
+                    const isOK = step.toUpperCase().includes(" OK ") || step.toUpperCase().includes(" PASS ");
+                    const isFAIL = step.toUpperCase().includes(" FAIL") || step.toUpperCase().includes(" SKIP") || step.toUpperCase().includes(" REJECT");
+                    return (
+                      <div key={i} className="flex items-start gap-2">
+                        <span className={`mt-0.5 flex-shrink-0 w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold ${
+                          isOK ? "bg-emerald-500/20 text-emerald-400" :
+                          isFAIL ? "bg-red-500/20 text-red-400" :
+                          "bg-white/10 text-gray-400"
+                        }`}>
+                          {isOK ? "✓" : isFAIL ? "✗" : i + 1}
+                        </span>
+                        <p className={`text-[11px] leading-tight ${
+                          isOK ? "text-emerald-300/80" :
+                          isFAIL ? "text-red-400/80" :
+                          "text-gray-300"
+                        }`}>{step}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Signal Metadata (strategy-specific data) */}
             {displayIndicators && Object.keys(displayIndicators).length > 0 && (
-              <>
-                <p className="text-xs text-gray-400 mt-3 font-semibold">Indicators Used:</p>
-                <div className="grid grid-cols-2 gap-2 mt-2">
+              <div className="border-t border-white/10 pt-2">
+                <p className="text-[10px] text-gray-400 mb-2">Strategy Indicators</p>
+                <div className="grid grid-cols-2 gap-1">
                   {Object.entries(displayIndicators).map(([key, value]) => (
-                    <div key={key} className="p-2 bg-white/5 rounded border border-white/10">
-                      <p className="text-xs text-gray-400">{key}</p>
-                      <p className="text-white text-sm font-semibold">
-                        {formatIndicatorValue(value)}
-                      </p>
+                    <div key={key} className="p-1.5 bg-white/5 rounded border border-white/10">
+                      <p className="text-[10px] text-gray-500">{key}</p>
+                      <p className="text-white text-xs font-semibold">{formatIndicatorValue(value)}</p>
                     </div>
                   ))}
                 </div>
-              </>
+              </div>
             )}
           </div>
         </CardContent>

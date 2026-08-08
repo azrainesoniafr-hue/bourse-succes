@@ -82,13 +82,6 @@ except Exception as _ec_err:
 
 logger = get_logger("live_trading_engine")
 
-# ── Telegram notification config ──────────────────────────────────────────
-_TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-_TG_CHAT  = os.environ.get("TELEGRAM_CHAT_ID",   "")
-_TG_URL   = f"https://api.telegram.org/bot{_TG_TOKEN}/sendMessage"
-_TG_PHOTO_URL = f"https://api.telegram.org/bot{_TG_TOKEN}/sendPhoto"
-
-
 class LiveTradingEngine:
     """
     Orchestrates live trading operations.
@@ -155,6 +148,7 @@ class LiveTradingEngine:
         self._trading_task: Optional[asyncio.Task] = None
         self._last_signal_time: Dict[str, datetime] = {}  # {symbol: last_time}
         self._processed_signals: Set[str] = set()  # Signal deduplication
+        self._last_status_message: Optional[str] = None
         
         # ── Track open positions for closed-trade detection ──────────────
         # {ticket: {symbol, action, entry_price, sl, tp, volume, strategy,
@@ -164,7 +158,12 @@ class LiveTradingEngine:
         # Configuration
         self.check_interval = 60  # Check for signals every 60 seconds
         self.signal_cooldown = 300  # 5 minutes cooldown between signals per symbol
-    
+        self._momentum_last_rebalance_month: Optional[str] = None
+
+    @property
+    def is_running(self) -> bool:
+        return self._is_running
+
     async def start(
         self,
         strategies: List[str],
@@ -185,16 +184,25 @@ class LiveTradingEngine:
         if self._is_running:
             logger.warning("Live trading is already running")
             return False
-        
+
+        self._last_status_message = None
+
         # Check MT5 connection — try to reconnect once in case bridge
         # started after the backend (e.g. app boot order on Docker Compose)
         if not self.mt5_conn.is_connected:
             logger.info("MT5 not connected at start — attempting reconnect…")
-            await self.mt5_conn.initialize()
+            try:
+                await self.mt5_conn.initialize()
+            except Exception as e:
+                self._last_status_message = f"MT5 reconnect failed: {e}"
+                logger.error(self._last_status_message)
+                raise RuntimeError(self._last_status_message) from e
+
             if not self.mt5_conn.is_connected:
-                logger.error("Cannot start live trading: MT5 not connected")
-                return False
-        
+                self._last_status_message = "MT5 reconnect failed: not connected after initialize()"
+                logger.error(self._last_status_message)
+                raise RuntimeError(self._last_status_message)
+
         try:
             # Guard: if registry is empty, try to re-import (handles rare
             # import-order races where strategies/__init__.py ran before
@@ -258,11 +266,14 @@ class LiveTradingEngine:
             )
             
             return True
-            
+
+        except RuntimeError:
+            self._is_running = False
+            raise
         except Exception as e:
             logger.error(f"Failed to start live trading: {e}")
             self._is_running = False
-            return False
+            raise RuntimeError(f"Failed to start live trading: {e}") from e
     
     async def stop(self, close_positions: bool = False) -> None:
         """
@@ -295,9 +306,150 @@ class LiveTradingEngine:
         self._active_strategies.clear()
         self._last_signal_time.clear()
         self._processed_signals.clear()
-        
+        self._momentum_last_rebalance_month = None
+
+        self._last_status_message = "Live trading stopped"
+
         logger.info("✅ Live trading stopped")
-    
+
+    def _normalize_news_events_for_strategies(
+        self,
+        events: Optional[List[Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        normalized: List[Dict[str, Any]] = []
+        for event in events or []:
+            impact = str(event.get("impact") or "").capitalize()
+            if impact != "High":
+                continue
+
+            raw_time = event.get("date") or event.get("time")
+            event_iso = ""
+            if isinstance(raw_time, datetime):
+                dt = raw_time if raw_time.tzinfo else raw_time.replace(tzinfo=timezone.utc)
+                event_iso = dt.astimezone(timezone.utc).isoformat()
+            elif isinstance(raw_time, str) and raw_time:
+                try:
+                    dt = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    event_iso = dt.astimezone(timezone.utc).isoformat()
+                except Exception:
+                    event_iso = raw_time
+
+            if not event_iso:
+                continue
+
+            normalized.append({
+                "title": event.get("title", ""),
+                "country": str(event.get("country") or event.get("currency") or "").upper(),
+                "impact": impact,
+                "date": event_iso,
+            })
+        return normalized
+
+    async def _get_last_momentum_rebalance_month(self) -> Optional[str]:
+        if self._momentum_last_rebalance_month:
+            return self._momentum_last_rebalance_month
+
+        if self.trade_repo is None or not hasattr(self.trade_repo, "collection"):
+            return None
+
+        try:
+            doc = await self.trade_repo.collection.find_one(
+                {"strategy": "MOMENTUM_CROSS_ASSET"},
+                sort=[("timestamp", -1)],
+            )
+            if not doc or not doc.get("timestamp"):
+                return None
+
+            dt = datetime.fromisoformat(str(doc["timestamp"]).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+
+            self._momentum_last_rebalance_month = f"{dt.year}-{dt.month:02d}"
+            return self._momentum_last_rebalance_month
+        except Exception as e:
+            logger.debug(f"Could not load MOMENTUM_CROSS_ASSET rebalance month: {e}")
+            return None
+
+    async def _get_cached_market_data(
+        self,
+        symbol: str,
+        timeframe: int,
+        market_data_cache: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        cache_key = f"{symbol}_{timeframe}"
+        if cache_key not in market_data_cache:
+            market_data_cache[cache_key] = await self._get_market_data(symbol, timeframe)
+        return market_data_cache.get(cache_key)
+
+    async def _build_strategy_runtime_kwargs(
+        self,
+        symbol: str,
+        strategy_name: str,
+        market_data_cache: Dict[str, Any],
+        momentum_last_rebalance_month: Optional[str] = None,
+        candle_time: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
+        extra_kwargs: Dict[str, Any] = {
+            "current_time": candle_time or datetime.now(timezone.utc)
+        }
+
+        for kwarg_name, tf_name in runtime_spec.get("timeframes", {}).items():
+            tf_const = StrategyFactory.get_mt5_timeframe_constant(tf_name)
+            if tf_const is None:
+                continue
+            tf_market = await self._get_cached_market_data(symbol, tf_const, market_data_cache)
+            if tf_market is not None and isinstance(tf_market.get("df"), pd.DataFrame):
+                extra_kwargs[kwarg_name] = tf_market["df"]
+
+        basket_cfg = runtime_spec.get("basket")
+        if basket_cfg:
+            basket_tf_name = basket_cfg.get("timeframe")
+            basket_tf_const = StrategyFactory.get_mt5_timeframe_constant(basket_tf_name)
+            if basket_tf_const is not None:
+                df_basket: Dict[str, pd.DataFrame] = {}
+                for basket_symbol in basket_cfg.get("symbols", []):
+                    if basket_symbol == symbol:
+                        continue
+                    basket_market = await self._get_cached_market_data(
+                        basket_symbol,
+                        basket_tf_const,
+                        market_data_cache,
+                    )
+                    if basket_market is not None and isinstance(basket_market.get("df"), pd.DataFrame):
+                        basket_df = basket_market["df"]
+                        if not basket_df.empty:
+                            df_basket[basket_symbol] = basket_df
+                if df_basket:
+                    extra_kwargs[basket_cfg.get("kwarg", "df_basket")] = df_basket
+
+        smt_cfg = runtime_spec.get("smt")
+        if smt_cfg:
+            smt_pair = StrategyFactory.get_smt_pair(strategy_name, symbol)
+            smt_tf_const = StrategyFactory.get_mt5_timeframe_constant(smt_cfg.get("timeframe", "H4"))
+            if smt_pair and smt_tf_const is not None:
+                smt_market = await self._get_cached_market_data(smt_pair, smt_tf_const, market_data_cache)
+                if smt_market is not None and isinstance(smt_market.get("df"), pd.DataFrame):
+                    smt_df = smt_market["df"]
+                    if not smt_df.empty:
+                        extra_kwargs[smt_cfg.get("kwarg", "df_smt")] = smt_df
+
+        if runtime_spec.get("requires_news_events"):
+            events = []
+            if self.economic_calendar is not None:
+                try:
+                    events = self.economic_calendar.get_upcoming_events(hours=48, min_impact="High")
+                except Exception as e:
+                    logger.debug(f"Could not normalize economic-calendar events for {strategy_name}: {e}")
+            extra_kwargs["news_events"] = self._normalize_news_events_for_strategies(events)
+
+        if runtime_spec.get("requires_last_rebalance_date"):
+            extra_kwargs["last_rebalance_date"] = momentum_last_rebalance_month
+
+        return extra_kwargs
+
     async def _trading_loop(self) -> None:
         """
         Main trading loop.
@@ -345,117 +497,87 @@ class LiveTradingEngine:
         """
         Check all active strategies for signals.
         """
-        # Cache market data per (symbol, timeframe) to avoid duplicate fetches
-        _market_data_cache: Dict[str, Any] = {}
-        
-        # Strategies that need H4 + M5 multi-timeframe data.
-        # Must use the REGISTERED name (what strategy.get_name() returns),
-        # NOT the class name — get_name() returns _registered_name if set by StrategyFactory.
-        _SMC_STRATEGY_NAMES = {
-            # SMC/ICT variants
-            "SMC_ICT_BEST", "SMC_ICT_LIQUIDITY", "SMC_ICT", "SMC_ICT_BOOST",
-            "ICT_KILLZONE_JUDAS",
-            # Custom SMC
-            "TRADING_SASHA",
-            # TJR (H4 sweep + M5 micro)
-            "TJR",
-            # BB Squeeze (H4 regime + M5 squeeze)
-            "BB_SQUEEZE_SCALPING",
-            # Volume Profile — needs H4 for trend filter (Step 4)
-            "VolumeProfile_FTMO", "VOLUME_PROFILE",
-            # Legacy class-name fallbacks (in case _registered_name not set)
-            "SMCICTLiquidityStrategy", "SMCICTStrategy",
-            "SMCICTBoostStrategy", "SMCICTBestStrategy",
-            "ICTKillzoneJudasStrategy",
-            "TradingSashaStrategy",
-        }
-        
+        market_data_cache: Dict[str, Any] = {}
+        momentum_last_rebalance_month = await self._get_last_momentum_rebalance_month()
+
         for symbol, strategies in self._active_strategies.items():
-            # Check cooldown
             if not self._check_cooldown(symbol):
                 continue
-            
+
             try:
-                # Check each strategy
                 for strategy in strategies:
                     try:
-                        # Use strategy's own timeframe
-                        tf = getattr(strategy, 'timeframe', 15)
-                        cache_key = f"{symbol}_{tf}"
-                        
-                        if cache_key not in _market_data_cache:
-                            _market_data_cache[cache_key] = await self._get_market_data(symbol, tf)
-                        
-                        market_data = _market_data_cache[cache_key]
+                        tf = getattr(strategy, "timeframe", 15)
+                        market_data = await self._get_cached_market_data(symbol, tf, market_data_cache)
                         if market_data is None:
                             continue
-                        
-                        # For SMC/ICT strategies, also fetch H4 and M5 data
-                        extra_kwargs = {}
-                        if strategy.get_name() in _SMC_STRATEGY_NAMES:
-                            # Fetch H4 data (for trend bias - current candle OK)
-                            h4_key = f"{symbol}_16388"
-                            if h4_key not in _market_data_cache:
-                                _market_data_cache[h4_key] = await self._get_market_data(symbol, 16388)
-                            h4_data = _market_data_cache.get(h4_key)
-                            if h4_data is not None:
-                                extra_kwargs['df_h4'] = h4_data['df']
-                            else:
-                                # Fallback to H1 timeframe constant
-                                h4_key_alt = f"{symbol}_16385"
-                                if h4_key_alt not in _market_data_cache:
-                                    _market_data_cache[h4_key_alt] = await self._get_market_data(symbol, 16385)
-                                h4_data_alt = _market_data_cache.get(h4_key_alt)
-                                if h4_data_alt is not None:
-                                    extra_kwargs['df_h4'] = h4_data_alt['df']
-                            
-                            # Fetch M5 data (for confirmation - CLOSED candle analysis)
-                            m5_key = f"{symbol}_5"
-                            if m5_key not in _market_data_cache:
-                                _market_data_cache[m5_key] = await self._get_market_data(symbol, 5)
-                            m5_data = _market_data_cache.get(m5_key)
-                            if m5_data is not None:
-                                extra_kwargs['df_m5'] = m5_data['df']
-                            
-                            # Pass current UTC time for alignment
-                            extra_kwargs['current_time'] = datetime.now(timezone.utc)
-                        
-                        signal = strategy.analyze(**market_data, **extra_kwargs)
-                        
-                        # Process all signals (BUY, SELL, HOLD)
-                        if signal.signal != Signal.HOLD:
-                            # FIX 3: Pass df_h4 for volatility regime sizing
-                            df_h4_for_process = extra_kwargs.get('df_h4')
-                            await self._process_signal(symbol, strategy, signal, market_data=market_data, df_h4=df_h4_for_process)
+
+                        # ── Candle timestamp (anti look-ahead) ────────────────────
+                        # Use the SECOND-TO-LAST bar so we never analyze the
+                        # current forming candle. This mirrors the server-side
+                        # look-ahead guard (len(df) - 2) exactly.
+                        df_main = market_data.get("df")
+                        if df_main is None or len(df_main) < 2:
+                            continue
+                        candle_time = df_main.index[-2]   # last closed bar
+                        if hasattr(candle_time, 'timestamp'):
+                            candle_time_for_kwargs = candle_time
                         else:
-                            # Log HOLD signals for transparency
-                            # Ensure current price is set for logging (even if strategy didn't provide it)
+                            candle_time_for_kwargs = datetime.fromtimestamp(
+                                candle_time, tz=timezone.utc
+                            )
+
+                        extra_kwargs = await self._build_strategy_runtime_kwargs(
+                            symbol=symbol,
+                            strategy_name=strategy.get_name(),
+                            market_data_cache=market_data_cache,
+                            momentum_last_rebalance_month=momentum_last_rebalance_month,
+                            candle_time=candle_time_for_kwargs,
+                        )
+
+                        signal = strategy.analyze(
+                            df=df_main,
+                            index=len(df_main) - 2,    # last closed bar (anti look-ahead)
+                            indicators=market_data.get("indicators", {}),
+                            **extra_kwargs
+                        )
+
+                        if signal.signal != Signal.HOLD:
+                            df_h4_for_process = extra_kwargs.get("df_h4")
+                            executed = await self._process_signal(
+                                symbol,
+                                strategy,
+                                signal,
+                                market_data=market_data,
+                                df_h4=df_h4_for_process,
+                            )
+                            if executed and strategy.get_name() == "MOMENTUM_CROSS_ASSET":
+                                now_utc = datetime.now(timezone.utc)
+                                self._momentum_last_rebalance_month = f"{now_utc.year}-{now_utc.month:02d}"
+                        else:
                             if signal.entry_price is None and market_data is not None:
                                 try:
-                                    signal.entry_price = float(market_data['df'].iloc[-1]['close'])
+                                    signal.entry_price = float(market_data["df"].iloc[-1]["close"])
                                 except Exception:
                                     pass
-                            # Log detailed HOLD reasons for debugging
-                            hold_reasons = getattr(signal, 'reasons', []) or []
+                            hold_reasons = getattr(signal, "reasons", []) or []
                             if hold_reasons:
-                                reasons_str = ' | '.join(hold_reasons[:4])
+                                reasons_str = " | ".join(hold_reasons[:4])
                                 logger.info(f"📊 {symbol} [{strategy.get_name()}] HOLD: {reasons_str}")
-                                # Log all reasons at debug level for full visibility
                                 for i, reason in enumerate(hold_reasons):
                                     logger.debug(f"   {symbol} HOLD reason {i+1}: {reason}")
-                            # Pass real strategy reasons to signal log (not generic text)
-                            hold_reason_text = ' | '.join(hold_reasons[:4]) if hold_reasons else "No trading opportunity detected (HOLD)"
+                            hold_reason_text = " | ".join(hold_reasons[:4]) if hold_reasons else "No trading opportunity detected (HOLD)"
                             await self._log_signal(
                                 symbol=symbol,
                                 strategy=strategy,
                                 signal=signal,
                                 executed=False,
-                                reason=hold_reason_text
+                                reason=hold_reason_text,
                             )
-                    
+
                     except Exception as e:
                         logger.error(f"Error analyzing {strategy.get_name()} on {symbol}: {e}")
-            
+
             except Exception as e:
                 logger.error(f"Error checking signals for {symbol}: {e}")
     
@@ -466,7 +588,7 @@ class LiveTradingEngine:
         signal,
         market_data: Optional[Dict[str, Any]] = None,
         df_h4: Optional[pd.DataFrame] = None,
-    ) -> None:
+    ) -> bool:
         """
         Process a trading signal.
         
@@ -477,11 +599,28 @@ class LiveTradingEngine:
             market_data: Market data dictionary
             df_h4: H4 DataFrame for volatility regime sizing (FIX 3)
         """
-        # Create signal ID for deduplication
-        signal_id = f"{symbol}_{strategy.get_name()}_{signal.signal.value}_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}"
+        # ── Candle timestamp for deduplication (not wall-clock time) ──────
+        # Use the last closed bar's timestamp so a signal is deduplicated
+        # regardless of when the bot processes it (prevents past-signals
+        # from leaking through after a restart).
+        try:
+            _df_main = market_data.get("df")
+            _candle_ts = (
+                _df_main.index[-2].timestamp()
+                if _df_main is not None and len(_df_main) >= 2
+                else datetime.now(timezone.utc).timestamp()
+            )
+        except Exception:
+            _candle_ts = datetime.now(timezone.utc).timestamp()
+
+        signal_id = (
+            f"{symbol}_{strategy.get_name()}_{signal.signal.value}_"
+            f"{int(_candle_ts)}"       # last closed bar timestamp (seconds)
+        )
+
         
         if signal_id in self._processed_signals:
-            return  # Already processed
+            return False  # Already processed
         
         logger.info(
             f"📊 Signal detected: {symbol} {signal.signal.value} "
@@ -496,7 +635,7 @@ class LiveTradingEngine:
                 reason = f"Position already open on {symbol} (ticket: {symbol_positions[0].get('ticket')})"
                 logger.info(f"⏭️ Skipping: {reason}")
                 await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
-                return
+                return False
         except Exception as e:
             logger.warning(f"Could not check existing positions: {e}")
 
@@ -507,7 +646,7 @@ class LiveTradingEngine:
                 if not can_trade:
                     logger.warning(f"🚨 TRADE BLOQUÉ PAR NEWS: {symbol} — {news_reason}")
                     await self._log_signal(symbol, strategy, signal, executed=False, reason=news_reason)
-                    return
+                    return False
                 else:
                     logger.debug(f"📅 News check OK for {symbol}: {news_reason}")
             except Exception as e:
@@ -524,9 +663,12 @@ class LiveTradingEngine:
                     logger.warning(f"⛔ {reason}")
                     await self._log_signal(symbol, strategy, signal,
                                            executed=False, reason=reason)
-                    return
+                    return False
             except Exception as _ve:
-                logger.warning(f"Validation gate check failed ({_ve}) — allowing trade")
+                reason = f"Validation gate check failed for {strategy.get_name()} on {symbol}: {_ve}"
+                logger.warning(f"⛔ {reason}")
+                await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+                return False
 
         # Validate signal (SL/TP, confidence, etc.)
         if not strategy.validate_signal(signal):
@@ -539,7 +681,7 @@ class LiveTradingEngine:
                 reason += f" (low confidence: {signal.confidence:.1f}%)"
             logger.warning(f"Signal validation failed: {symbol} {signal.signal.value} - {reason}")
             await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
-            return
+            return False
         
         # Check with signal validator
         validation_result = await self.signal_validator.validate(
@@ -551,7 +693,7 @@ class LiveTradingEngine:
         if not validation_result['valid']:
             logger.warning(f"Signal rejected: {validation_result['reason']}")
             await self._log_signal(symbol, strategy, signal, executed=False, reason=validation_result['reason'])
-            return
+            return False
         
         # Check risk management
         risk_check = await self.risk_manager.check_new_position(
@@ -562,7 +704,7 @@ class LiveTradingEngine:
         if not risk_check['allowed']:
             logger.warning(f"Risk check failed: {risk_check['reason']}")
             await self._log_signal(symbol, strategy, signal, executed=False, reason=risk_check['reason'])
-            return
+            return False
         
         # Execute trade
         # FIX 3: Pass df_h4 for volatility regime sizing
@@ -612,13 +754,16 @@ class LiveTradingEngine:
                     result=result,
                     market_data=market_data,
                 )
+                return True
             else:
                 logger.error(f"❌ Trade execution failed: {result.get('error')}")
                 await self._log_signal(symbol, strategy, signal, executed=False, reason=result.get('error'))
-        
+                return False
+
         except Exception as e:
             logger.error(f"Error executing trade: {e}")
             await self._log_signal(symbol, strategy, signal, executed=False, reason=str(e))
+            return False
     
     # ── Telegram trade notification + chart ──────────────────────────────
     async def _send_telegram_trade(
@@ -630,6 +775,10 @@ class LiveTradingEngine:
         market_data: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Send a chart image + caption to Telegram when a trade is executed."""
+        if not self.settings.telegram_notifications_enabled:
+            logger.debug("Telegram trade notification skipped — notifications disabled by configuration")
+            return
+
         try:
             sig = signal.signal.value  # "BUY" / "SELL"
             emoji = "\U0001f7e2" if sig == "BUY" else "\U0001f534"
@@ -738,7 +887,7 @@ class LiveTradingEngine:
                 if chart_bytes:
                     # Send as photo with caption
                     form = aiohttp.FormData()
-                    form.add_field("chat_id", _TG_CHAT)
+                    form.add_field("chat_id", self.settings.telegram_chat_id)
                     form.add_field("caption", caption)
                     form.add_field("parse_mode", "HTML")
                     form.add_field(
@@ -747,7 +896,7 @@ class LiveTradingEngine:
                         filename=f"trade_{symbol}_{sig}.png",
                         content_type="image/png",
                     )
-                    async with session.post(_TG_PHOTO_URL, data=form) as resp:
+                    async with session.post(f"{self.settings.telegram_api_base}/sendPhoto", data=form) as resp:
                         if resp.status == 200:
                             logger.info(f"\U0001f4e8 Telegram chart+caption sent for {symbol} {sig}")
                         else:
@@ -766,12 +915,12 @@ class LiveTradingEngine:
         """Fallback: send a text-only Telegram message."""
         try:
             payload = {
-                "chat_id": _TG_CHAT,
+                "chat_id": self.settings.telegram_chat_id,
                 "text": text,
                 "parse_mode": "HTML",
                 "disable_web_page_preview": True,
             }
-            async with session.post(_TG_URL, json=payload) as resp:
+            async with session.post(f"{self.settings.telegram_api_base}/sendMessage", json=payload) as resp:
                 if resp.status == 200:
                     logger.info("\U0001f4e8 Telegram text fallback sent")
                 else:
@@ -960,6 +1109,10 @@ class LiveTradingEngine:
 
     async def _send_telegram_closed_trade(self, trade_data: Dict[str, Any]) -> None:
         """Send a Telegram notification when a trade is closed."""
+        if not self.settings.telegram_notifications_enabled:
+            logger.debug("Telegram closed-trade notification skipped — notifications disabled by configuration")
+            return
+
         try:
             symbol = trade_data.get("symbol", "?")
             action = trade_data.get("action", "?")
@@ -1010,12 +1163,12 @@ class LiveTradingEngine:
             timeout = aiohttp.ClientTimeout(total=10)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 payload = {
-                    "chat_id": _TG_CHAT,
+                    "chat_id": self.settings.telegram_chat_id,
                     "text": text,
                     "parse_mode": "HTML",
                     "disable_web_page_preview": True,
                 }
-                async with session.post(_TG_URL, json=payload) as resp:
+                async with session.post(f"{self.settings.telegram_api_base}/sendMessage", json=payload) as resp:
                     if resp.status == 200:
                         logger.info(f"\U0001f4e8 Telegram closed trade notification sent for {symbol}")
                     else:
@@ -1460,29 +1613,27 @@ class LiveTradingEngine:
     async def get_status(self) -> Dict[str, Any]:
         """
         Get current trading engine status.
-        
+
         Returns:
             Status dictionary
         """
-        # Get account info
-        account_balance = 0.0
-        if self.mt5_conn.is_connected:
-            try:
-                if self.mt5_conn.is_bridge_mode:
-                    account_info = await self.mt5_conn.mt5.account_info()
-                else:
-                    account_info = self.mt5_conn.mt5.account_info()
-                
-                if account_info:
-                    account_balance = getattr(account_info, 'balance', 0.0)
-            except Exception:
-                pass
-        
-        # Get positions
+        mt5_message: Optional[str] = self._last_status_message
+        stored_credentials = getattr(self.mt5_conn, "_credentials", None) or {}
+        health = await self.mt5_conn.health_check()
+
+        account_balance = health.get("balance")
+        server = health.get("server") or stored_credentials.get("server")
+        connection_type = health.get("type") or self.mt5_conn.connection_type
+        mt5_connected = bool(health.get("connected"))
+
+        if not mt5_connected:
+            mt5_message = health.get("error") or mt5_message or "Not connected"
+        elif health.get("error") and not mt5_message:
+            mt5_message = health.get("error")
+
         positions = await self.position_manager.get_open_positions()
         total_pnl = sum(p.get('profit', 0.0) for p in positions)
-        
-        # Get active strategy/symbol list
+
         active_strategies = []
         active_symbols = []
         for symbol, strategies in self._active_strategies.items():
@@ -1491,14 +1642,17 @@ class LiveTradingEngine:
                 strategy_name = strategy.get_name()
                 if strategy_name not in active_strategies:
                     active_strategies.append(strategy_name)
-        
+
         return {
             "is_running": self._is_running,
             "active_strategies": active_strategies,
             "active_symbols": active_symbols,
             "open_positions": len(positions),
             "total_pnl": round(total_pnl, 2),
-            "mt5_connected": self.mt5_conn.is_connected,
+            "mt5_connected": mt5_connected,
+            "connection_type": connection_type,
+            "server": server,
+            "mt5_message": mt5_message,
             "account_balance": account_balance
         }
     
