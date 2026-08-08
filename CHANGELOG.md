@@ -276,6 +276,35 @@ l'état du compte avant redémarrage).
 
 ---
 
+## Étape 5 — Audit complet des 26 stratégies (2026-08-08)
+
+Tâche 2 de la mission « filtre sentiment FinDPO + audit ». **Aucun code de
+stratégie modifié** — rapport en lecture seule : `AUDIT_STRATEGIES.md`.
+
+Constats majeurs (détails et file:line dans le rapport) :
+
+- **Critiques** : `_pip_size` de MACRO_NEWS_SNIPER (`"US" in "EURUSD"` → SL/TP
+  absurdes) ; géométrie SL/TP inversable en backtest (PAUL_COT, PEPIJN_PYRAMID) ;
+  caps journaliers morts (CHOON_SCALP, `record_trade` jamais appelé) ; caps
+  journaliers sur horloge murale `date.today()` faussant les backtests
+  (TREND_RSI_PULLBACK notamment) ; paper trading non tronqué (bougie en
+  formation → divergence paper/live, toutes stratégies) ; live SMC_ICT qui
+  bypass la factory (`mitnick-server.py`, `server.py`) ;
+  `FTMO_SMC_ICT_BEST.py` non tracké par git (4 stratégies mortes sur clone
+  frais) ; doublon mort `strategies/trading_sasha_strategy.py` (optimiseur
+  orphelin) ; TP émis ≠ logique documentée (TRIPLE_RSI) ; STATISTICAL_ARBITRAGE
+  n'est pas un arbitrage (pas de hedge ratio, un seul leg).
+- **Aucun look-ahead réel** dans les 26 fichiers — l'étape 2 est respectée
+  partout (seuls des look-*behind* défensifs : TJR H4, TRADING_SASHA M5).
+- **Robustesse** : seuls SMC_ICT* (Sharpe 0.41-0.47, PF 1.05-1.06) et
+  TRADING_SASHA (Sharpe 1.77, PF 1.31) tradent au harness 1 an ; 23/28
+  stratégies à 0 trade → métriques insuffisantes ; 9 stratégies jamais
+  validées (liste en dur `validation_engine.py`).
+- **Implications Tâche 1** documentées (point d'insertion unique, stratégies
+  contrarian à exempter, whitelist MACRO_NEWS_SNIPER, etc.).
+
+---
+
 ## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |
