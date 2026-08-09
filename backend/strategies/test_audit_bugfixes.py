@@ -8,6 +8,7 @@ Exécution (dans le conteneur) :
     docker exec -w //app trading-bot-backend python -m unittest strategies.test_audit_bugfixes -v
 """
 import sys
+import asyncio
 import unittest
 
 # Permet l'exécution depuis /app (racine du conteneur)
@@ -123,6 +124,56 @@ class TestPipSizeP0(unittest.TestCase):
     def test_case_insensitive(self):
         self.assertAlmostEqual(_pip_size("eurusd"), 0.0001, places=10)
         self.assertAlmostEqual(_pip_size("us30.cash"), 1.0, places=10)
+
+
+class TestFormingBarP6(unittest.TestCase):
+    """paper_monitor._get_candles doit exclure la bougie en formation (B3)."""
+
+    @staticmethod
+    def _make_monitor():
+        from paper_trading.paper_monitor import PaperPositionMonitor
+
+        class _FakeMT5:
+            @staticmethod
+            def copy_rates_from_pos(symbol, timeframe, start_pos, count):
+                base = 1_700_000_000
+                return [
+                    {
+                        "time": base + i * 900,
+                        "open": 1.100 + i * 0.001,
+                        "high": 1.110 + i * 0.001,
+                        "low": 1.090 + i * 0.001,
+                        "close": 1.105 + i * 0.001,
+                        "tick_volume": 100 + i,
+                    }
+                    for i in range(count)
+                ]
+
+        class _FakeConn:
+            mt5 = _FakeMT5()
+            is_bridge_mode = False
+
+        mon = object.__new__(PaperPositionMonitor)  # pas de __init__ (DB/MT5 réels)
+        mon._mt5_conn = _FakeConn()
+        return mon
+
+    def test_forming_bar_truncated(self):
+        # Avant le fix : la dernière ligne était la bougie MT5 en formation
+        # (close=1.109 pour count=5) → les stratégies lisaient .iloc[-1]
+        # sur une bougie incomplète, divergeant du live et du backtest.
+        mon = self._make_monitor()
+        df = asyncio.run(mon._get_candles("EURUSD", 15, 5))
+        self.assertIsNotNone(df)
+        self.assertEqual(len(df), 4)  # 5 reçues − 1 en formation
+        # Dernière ligne = dernière bougie CLÔTURÉE (avant-dernière reçue)
+        self.assertAlmostEqual(float(df["close"].iloc[-1]), 1.105 + 3 * 0.001)
+
+    def test_too_few_bars_returns_untruncated(self):
+        # 1 seule bougie reçue → pas de troncature possible (len < 2)
+        mon = self._make_monitor()
+        df = asyncio.run(mon._get_candles("EURUSD", 15, 1))
+        self.assertIsNotNone(df)
+        self.assertEqual(len(df), 1)
 
 
 if __name__ == "__main__":

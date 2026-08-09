@@ -1076,7 +1076,22 @@ class PaperPositionMonitor:
             return None
 
         # ── Build DataFrame with same structure as live_trading_engine ────────
-        return self._build_df(rates)
+        df = self._build_df(rates)
+
+        # Audit P6 (anti look-ahead B3) : MT5 copy_rates_from_pos retourne la
+        # bougie EN FORMATION en dernière ligne. Les stratégies lisent
+        # .iloc[-1] en interne → le paper analysait une bougie incomplète,
+        # divergeant du live (qui tronque via df_main.iloc[:-1]) et du
+        # backtest. Les colonnes rolling étant causales, tronquer après
+        # _build_df n'altère pas les valeurs des bougies clôturées.
+        # Effets de bord acceptés : le taux USDJPY (:462) et le tick
+        # synthétique de secours (:1509) utilisent désormais la clôture de la
+        # dernière M5 clôturée (≤5 min de retard, chemins de repli uniquement)
+        # et le RSI D1 (:1245) n'est plus pollué par la bougie du jour en
+        # formation.
+        if df is not None and len(df) >= 2:
+            df = df.iloc[:-1]
+        return df
 
     @staticmethod
     def _build_df(rates) -> Optional["pd.DataFrame"]:

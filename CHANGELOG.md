@@ -488,6 +488,23 @@ Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
 - **Tests** : `TestDailyCapsP2` — 4 tests (cap effectif, reset au jour
   suivant, purge des anciennes clés) — 18/18 au total, 18/18 sentiment.
 
+### P6 — Bougie en formation analysée en paper trading
+
+- `paper_monitor._get_candles` retournait la bougie MT5 **en formation**
+  en dernière ligne (contrairement à la description initiale de l'audit —
+  « positions/historique accumulent » — le bug réel, vérifié dans le code,
+  est la troncature absente des bougies). Les stratégies lisent `.iloc[-1]`
+  en interne → le paper analysait une bougie incomplète, divergeant du
+  live (`df_main.iloc[:-1]`, B3) et du backtest.
+- Fix (point unique) : `df.iloc[:-1]` au retour de `_get_candles`, après
+  `_build_df` (colonnes rolling causales → valeurs des bougies clôturées
+  inchangées). Couvre les 3 chemins de génération de signaux (`:360`,
+  `:462`, `:550`). Effets de bord acceptés et documentés dans le code :
+  taux USDJPY et tick synthétique de repli sur dernière M5 clôturée
+  (≤5 min), RSI D1 non pollué par la bougie du jour.
+- **Tests** : `TestFormingBarP6` — 2 tests (troncature de la 5ᵉ bougie,
+  pas de troncature si <2 bougies) — 20/20 au total, 18/18 sentiment.
+
 ---
 
 ## Biais et bugs identifiés (inventaire)
