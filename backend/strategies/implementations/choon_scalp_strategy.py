@@ -37,22 +37,25 @@ class _DailyState:
     _data: Dict[str, Dict] = {}
 
     @classmethod
-    def get(cls, symbol: str) -> Dict:
-        today = date.today().isoformat()
+    def get(cls, symbol: str, day: Optional[str] = None) -> Dict:
+        # Audit P2 : la clé de jour vient des DONNÉES (passée par analyze via
+        # `day`) — pas de l'horloge murale, qui figeait le cap en backtest
+        # (tout l'historique compté sous un seul jour calendaire).
+        today = day or date.today().isoformat()
         key   = f"{symbol}_{today}"
         if key not in cls._data:
             cls._data[key] = {"date": today, "trades": 0, "pips": 0.0}
         return cls._data[key]
 
     @classmethod
-    def record_trade(cls, symbol: str, pips: float = 0.0) -> None:
-        state = cls.get(symbol)
+    def record_trade(cls, symbol: str, pips: float = 0.0, day: Optional[str] = None) -> None:
+        state = cls.get(symbol, day)
         state["trades"] += 1
         state["pips"]   += pips
 
     @classmethod
-    def cleanup_old(cls) -> None:
-        today = date.today().isoformat()
+    def cleanup_old(cls, day: Optional[str] = None) -> None:
+        today = day or date.today().isoformat()
         cls._data = {k: v for k, v in cls._data.items() if v["date"] == today}
 
 
@@ -189,8 +192,19 @@ class ChoonScalpStrategy(BaseStrategy):
             return StrategySignal(signal=Signal.HOLD, confidence=conf,
                                   reasons=reasons, metadata={})
 
-        _DailyState.cleanup_old()
-        state = _DailyState.get(symbol)
+        # Jour de référence = date des données (audit P2), pas l'horloge murale
+        try:
+            _ts = df.index[-1]
+            day_iso = (
+                _ts.date().isoformat()
+                if hasattr(_ts, "date")
+                else pd.Timestamp(_ts).date().isoformat()
+            )
+        except Exception:
+            day_iso = date.today().isoformat()
+
+        _DailyState.cleanup_old(day_iso)
+        state = _DailyState.get(symbol, day_iso)
         pip   = _pip_size(symbol)
 
         # ── Daily limits ──────────────────────────────────────────────────
@@ -320,6 +334,11 @@ class ChoonScalpStrategy(BaseStrategy):
             f"CHOON {direction} entry={entry:.4g} SL={sl:.4g} TP={tp:.4g} "
             f"conf={confidence:.0f}% daily_trades={state['trades']}"
         )
+
+        # Audit P2 : le cap journalier était mort — record_trade n'était jamais
+        # appelé (state["trades"] restait 0 → MAX_DAILY_TRADES jamais atteint).
+        # Compté à l'émission du signal (même sémantique que TREND_RSI).
+        _DailyState.record_trade(symbol, day=day_iso)
 
         return StrategySignal(
             signal=sig,

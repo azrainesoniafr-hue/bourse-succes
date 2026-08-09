@@ -469,6 +469,25 @@ Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
 - **Tests** : `TestGeometryP1` — 8 tests (BUY/SELL valides, 4 inversions,
   égalités dégénérées, direction inconnue) — 14/14 au total, 18/18 sentiment.
 
+### P2 — Caps journaliers morts / horloge murale (CHOON, TREND_RSI)
+
+- **CHOON_SCALP** : `_DailyState.record_trade` était défini mais **jamais
+  appelé** → `trades` restait à 0 → `MAX_DAILY_TRADES=3` jamais atteint
+  (cap mort). Fix : appel à l'émission du signal (sémantique identique à
+  TREND_RSI). Les caps en pips (±200/−100) restent informatifs : ils
+  exigent un retour d'exécution que la stratégie ne reçoit pas (documenté
+  dans l'audit comme évolution séparée).
+- **TREND_RSI_PULLBACK + CHOON** : clés journalières sur `date.today()`
+  (horloge murale) → en backtest, tout l'historique s'accumulait sous un
+  seul jour calendaire → cap atteint après 3 signaux puis plus aucun
+  signal sur tout le reste du backtest → **stats structurellement fausses**.
+  Fix : `day` dérivé de `df.index[-1]` (date des données) passé à
+  `_daily_count/_daily_increment` et `_DailyState.get/record_trade/
+  cleanup_old` ; fallback horloge murale si l'index n'est pas temporel.
+  En live, comportement identique (df.index[-1] = jour UTC courant).
+- **Tests** : `TestDailyCapsP2` — 4 tests (cap effectif, reset au jour
+  suivant, purge des anciennes clés) — 18/18 au total, 18/18 sentiment.
+
 ---
 
 ## Biais et bugs identifiés (inventaire)

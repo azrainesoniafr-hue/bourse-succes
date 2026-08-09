@@ -71,13 +71,16 @@ MAX_DAILY = 3
 BREAKOUT_BARS = 16   # 16 × 15min = 4 hours = one full session half
 
 
-def _daily_count(symbol: str) -> int:
-    today = date.today().isoformat()
+def _daily_count(symbol: str, day: Optional[str] = None) -> int:
+    # Audit P2 : clé de jour = date des DONNÉES (passée par analyze), pas
+    # l'horloge murale — en backtest, tout l'historique s'accumulait sous un
+    # seul jour calendaire → cap atteint puis plus aucun signal → stats fausses.
+    today = day or date.today().isoformat()
     return _daily_signals.get(f"{today}_{symbol}", 0)
 
 
-def _daily_increment(symbol: str) -> None:
-    today = date.today().isoformat()
+def _daily_increment(symbol: str, day: Optional[str] = None) -> None:
+    today = day or date.today().isoformat()
     key = f"{today}_{symbol}"
     _daily_signals[key] = _daily_signals.get(key, 0) + 1
     for k in list(_daily_signals.keys()):
@@ -166,8 +169,18 @@ class TrendRSIPullbackStrategy(BaseStrategy):
         if not (7 <= hour < 20):
             return _hold([f"TRP: outside session ({hour:02d}h)"])
 
+        # Jour de référence = date des données (audit P2), pas l'horloge murale
+        try:
+            day_iso = (
+                ts.date().isoformat()
+                if hasattr(ts, "date")
+                else pd.Timestamp(ts).date().isoformat()
+            )
+        except Exception:
+            day_iso = date.today().isoformat()
+
         # ── Daily cap ──────────────────────────────────────────────────────────
-        if _daily_count(sym) >= MAX_DAILY:
+        if _daily_count(sym, day_iso) >= MAX_DAILY:
             return _hold([f"TRP: daily cap {MAX_DAILY}"])
 
         # ── Core indicators ────────────────────────────────────────────────────
@@ -311,7 +324,7 @@ class TrendRSIPullbackStrategy(BaseStrategy):
         )
         meta.update({"rr": round(rr, 2), "entry": round(entry, 6)})
 
-        _daily_increment(sym)
+        _daily_increment(sym, day_iso)
 
         return StrategySignal(
             signal=Signal.BUY if direction == "BUY" else Signal.SELL,

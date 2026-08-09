@@ -51,6 +51,50 @@ class TestGeometryP1(unittest.TestCase):
         self.assertFalse(BaseStrategy.is_geometry_valid("HOLD", 1.1, 1.0, 1.2))
 
 
+class TestDailyCapsP2(unittest.TestCase):
+    """Caps journaliers câblés sur la date des données, pas l'horloge murale."""
+
+    def setUp(self):
+        from strategies.implementations import choon_scalp_strategy as choon
+        from strategies.implementations import trend_rsi_pullback_strategy as trp
+        self.choon = choon
+        self.trp = trp
+        choon._DailyState._data.clear()
+        trp._daily_signals.clear()
+
+    def test_choon_record_trade_makes_cap_effective(self):
+        # Avant le fix : record_trade jamais appelé → trades restait à 0
+        st = self.choon._DailyState
+        for _ in range(3):
+            st.record_trade("EURUSD", day="2026-01-05")
+        self.assertEqual(st.get("EURUSD", "2026-01-05")["trades"], 3)
+        # Cap atteint ce jour-là…
+        self.assertGreaterEqual(
+            st.get("EURUSD", "2026-01-05")["trades"],
+            self.choon.ChoonScalpStrategy.MAX_DAILY_TRADES,
+        )
+
+    def test_choon_reset_on_new_data_day(self):
+        st = self.choon._DailyState
+        for _ in range(3):
+            st.record_trade("EURUSD", day="2026-01-05")
+        # Jour suivant (date des données) → compteur reparti à zéro
+        self.assertEqual(st.get("EURUSD", "2026-01-06")["trades"], 0)
+
+    def test_trend_rsi_cap_per_data_day(self):
+        for _ in range(self.trp.MAX_DAILY):
+            self.trp._daily_increment("EURUSD", "2026-01-05")
+        self.assertEqual(self.trp._daily_count("EURUSD", "2026-01-05"), self.trp.MAX_DAILY)
+        self.assertEqual(self.trp._daily_count("EURUSD", "2026-01-06"), 0)
+
+    def test_trend_rsi_increment_purges_old_days(self):
+        self.trp._daily_increment("EURUSD", "2026-01-05")
+        self.trp._daily_increment("GBPUSD", "2026-01-06")
+        # La purge supprime les clés des jours précédents
+        self.assertNotIn("2026-01-05_EURUSD", self.trp._daily_signals)
+        self.assertIn("2026-01-06_GBPUSD", self.trp._daily_signals)
+
+
 class TestPipSizeP0(unittest.TestCase):
     """Valeurs attendues pour les symboles supportés par MACRO_NEWS_SNIPER."""
 
