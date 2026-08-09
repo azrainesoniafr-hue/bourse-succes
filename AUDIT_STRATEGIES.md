@@ -52,7 +52,10 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
 ### 2.2 `choon_scalp_strategy.py` — CHOON_SCALP
 - **Bugs** : (C) **caps journaliers morts** — `_DailyState.record_trade()`
   jamais appelé nulle part → MAX_DAILY_TRADES/±pips ne se déclenchent jamais,
-  sur-trading possible (:48, :197-202) ; (C backtest) fallback
+  sur-trading possible (:48, :197-202) —
+  **✅ CORRIGÉ (commit 2c1d3c0, 2026-08-09)** : `record_trade` appelé à
+  l'émission du signal, clé de jour = date des données (les caps en pips
+  ±200/−100 restent informatifs — pas de retour d'exécution) ; (C backtest) fallback
   `datetime.now(timezone.utc)` si index non datetime → non-déterminisme (:205) ;
   (M) entrée au close **M15** alors que BB/RSI/bounce calculés en **M5** (:226,
   :295) ; (M) Step 4 « bounce confirmation » non bloquant malgré la doc (:283-292) ;
@@ -168,7 +171,10 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
 ### 2.9 `macro_news_sniper_strategy.py` — MACRO_NEWS_SNIPER
 - **Bugs** : (C) **`_pip_size` : `"US" in "EURUSD"` est vrai** → EURUSD,
   GBPUSD, AUDUSD, NZDUSD reçoivent `pip_size = 1.0` au lieu de 0.0001 → SL =
-  entry − 15 (**prix négatif**), TP = entry + 150 (:181-187, :336) ;
+  entry − 15 (**prix négatif**), TP = entry + 150 (:181-187, :336) —
+  **✅ CORRIGÉ (commit 8f8170e, 2026-08-09)** : classification structurelle
+  (préfixes d'indices US30/US100/US500/USTEC/US2000, suffixe broker retiré) +
+  tests `TestPipSizeP0` ;
   (C backtest) **non-backtestable** : événements lus dans
   `ff_calendar_thisweek.json` = semaine réelle courante → HOLD permanent sur
   historique (:34, :227) ; (M) race de threads de refresh news (fetch 8 s →
@@ -237,7 +243,9 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
 ### 2.13 `paul_cot_strategy.py` — PAUL_COT_FUNDAMENTAL
 - **Bugs** : (C) **géométrie SL inversable** : `sl = swing_lo − 0.3×ATR` — après
   une chute rapide, la clôture peut être sous le swing low → SL au-dessus de
-  l'entrée BUY ; la garde :237 ne couvre que `sl_dist < 1e-9` (:231-239) ;
+  l'entrée BUY ; la garde :237 ne couvre que `sl_dist < 1e-9` (:231-239) —
+  **✅ CORRIGÉ (commit 3cf2c90, 2026-08-09)** : garde
+  `BaseStrategy.is_geometry_valid` avant émission + tests `TestGeometryP1` ;
   (M) proxy « hebdo » par stride `iloc[::6]` : phase dépendante de l'origine du
   df, ignore jusqu'à 5 barres H4 récentes, commentaire contradictoire (30
   barres vs 6) (:156-157) ; (M) SL quasi-nul possible → sizing explosif (:237) ;
@@ -257,7 +265,10 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
 - **Bugs** : (C) **TP/SL inversables car `entry = zone_mid` ≠ prix de marché** :
   TP = `bos.level + 2×ATR` peut être sous l'entrée si le prix a couru ;
   SL = swing low M5 peut être au-dessus de `zone_mid` en mode limit ;
-  la garde `rr < 1.5` ne corrige pas l'inversion (:244-264) ; (C backtest)
+  la garde `rr < 1.5` ne corrige pas l'inversion (:244-264) —
+  **✅ CORRIGÉ (commit 3cf2c90, 2026-08-09)** : garde
+  `BaseStrategy.is_geometry_valid` avant émission + même garde ajoutée au
+  validateur (`strategy_validation/validator.py`) ; (C backtest)
   fallback `datetime.now(timezone.utc)` si index non datetime (:178) ;
   (M) code mort `(5 if sess == "london" else 5)` (:275) ; (M) fallbacks TF
   silencieux chaînés (:185, :196, :235).
@@ -331,9 +342,15 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
   SMC_ICT, SMC_ICT_BOOST, SMC_ICT_BEST.
 - **Bugs** : (C déploiement) **`FTMO_SMC_ICT_BEST.py` non tracké par git** →
   sur clone frais, les 4 stratégies tombent en HOLD silencieux
-  (`smc_ict_strategy.py:122-128`) ; (C divergence d'appel) **le live bypass la
+  (`smc_ict_strategy.py:122-128`) — **✅ CORRIGÉ (commit a65d1b0,
+  2026-08-09)** : fichier ajouté au dépôt (aucun secret détecté) ;
+  (C divergence d'appel) **le live bypass la
   factory** : `mitnick-server.py:22` et `server.py:71` appellent le singleton
-  directement → jamais le fallback SL/TP du wrapper (:74-109) ;
+  directement → jamais le fallback SL/TP du wrapper (:74-109) —
+  **➖ NON REPRODUIT dans le système actif (2026-08-09)** : le conteneur
+  n'exécute que `server.py`, dont la ligne incriminée est un simple
+  pré-chargement via la factory ; le bypass ne concerne que
+  `mitnick-server.py`, script dormant — aucun correctif code ;
   (M) **`min_confidence` mort** : défini et surchargé (35/50) mais jamais
   comparé → les 3 variantes BOOST/BEST sont fonctionnellement identiques
   (:28, :148, :157) ; (M) wrapper : `entry_price` = `df.iloc[index]['close']`
@@ -406,6 +423,9 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
   metadata riche (`h4_direction`, `h4_pd_pct`, `last_bos_direction`).
 
 ### 2.22 `strategies/trading_sasha_strategy.py` (racine du package, 168 l.) — DOUBLON
+
+**✅ CORRIGÉ (commit 11f6408, 2026-08-09)** : fichier supprimé.
+
 - **Verdict : fichier MORT.** Auto-généré par
   `optimization/optimize_all_symbols.py:282-285` ; jamais importé (grep
   exhaustif) ; la classe n'hérite pas de `BaseStrategy` et n'a pas
@@ -422,7 +442,9 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
   `date.today()` réel** → en backtest toutes les barres partagent la même clé →
   cap de 3 signaux appliqué à TOUT le run (au lieu de 3/jour simulé) → stats
   IS/WF structurellement fausses ; état global partagé entre runs (:67-85,
-  :314) ; (M) RR < 2.0 possible sans gate quand `min_sl` domine (:297-308) ;
+  :314) — **✅ CORRIGÉ (commit 2c1d3c0, 2026-08-09)** : `_daily_count/
+  _daily_increment` reçoivent `day` dérivé de `df.index[-1]` + tests
+  `TestDailyCapsP2` ; (M) RR < 2.0 possible sans gate quand `min_sl` domine (:297-308) ;
   (M) session 07:00-20:00 UTC brut vs convention UTC+1 (:33, :166) ; (M perf)
   RSI fallback recalculé O(n) par barre → O(n²) en validation (:183-188).
 - **Look-ahead** : aucun.
@@ -524,20 +546,38 @@ Légende gravité : **C** = critique, **M** = mineur, **—** = aucun.
    principal et les kwargs MTF (`paper_monitor.py`) — divergence
    paper vs live/backtest pour TOUTES les stratégies. Correctif unique côté
    `paper_monitor` (équivalent de `_closed_bars_only`).
+   **✅ CORRIGÉ (commit 077ca55, 2026-08-09)** : `df.iloc[:-1]` au retour de
+   `_get_candles` (point unique, après `_build_df` — rolling causal) + tests
+   `TestFormingBarP6`.
 2. **(C) `_pip_size` de MACRO_NEWS_SNIPER** : `"US" in "EURUSD"` → SL/TP
    absurdes sur 4 symboles majeurs.
+   **✅ CORRIGÉ (commit 8f8170e, 2026-08-09)** — voir §2.9.
 3. **(C) Géométrie SL/TP inversable en backtest** : PAUL_COT et PEPIJN_PYRAMID
    émettent des signaux avec SL du mauvais côté ; `validate_signal()` n'est pas
    appelé en backtest → trades simulés invalides. EMA_PULLBACK et
    KILLZONE_ORDER_BLOCK ont des cas limites proches.
+   **✅ CORRIGÉ (commit 3cf2c90, 2026-08-09)** : garde partagée
+   `BaseStrategy.is_geometry_valid` + appels dans les 2 stratégies et dans
+   `strategy_validation/validator.py` (le trou résiduel était le validateur,
+   pas `engine.py` qui avait déjà `_is_signal_geometry_valid`). Les cas
+   limites EMA_PULLBACK / KILLZONE_ORDER_BLOCK restent ouverts (hors périmètre).
 4. **(C) Caps journaliers sur horloge murale** (`date.today()`) : ASIAN_RANGE,
    CHOON, MA, ORB, KILLZONE_OB, LIQUIDITY_SWEEP, RSI, SILVER_BULLET,
    TREND_RSI_PULLBACK, QNN, VP, VWAP — fonctionnent en backtest uniquement
    grâce au reset externe (`StrategyFactory.reset_strategy_daily_state`) ;
    en live, reset à minuit heure machine ≠ minuit serveur FTMO.
+   **🔶 PARTIELLEMENT CORRIGÉ (commit 2c1d3c0, 2026-08-09)** : CHOON (cap mort
+   réparé + clé = date des données) et TREND_RSI_PULLBACK (clé = date des
+   données). Les 10 autres stratégies restent sur horloge murale avec reset
+   externe — évolution séparée.
 5. **(C) Live bypass de la factory pour SMC_ICT** (`mitnick-server.py`,
    `server.py`) → tout filtre appliqué via la factory (ex. sentiment) ne sera
    PAS effectif sur ce chemin sans unification.
+   **➖ NON REPRODUIT dans le système actif (2026-08-09)** : le conteneur
+   n'exécute que `server.py` (pré-chargement via factory, aucun appel direct
+   au singleton dans le chemin live) ; le bypass est confiné à
+   `mitnick-server.py`, dormant. Le filtre sentiment est donc bien effectif
+   sur tous les chemins live actifs.
 6. **(M) Fallbacks temporels silencieux** (`datetime.now()` ou heure supposée)
    dans 8 stratégies — la classe de bug B8 n'a été corrigée qu'en un point.
 7. **(M) `signal.symbol` renseigné par 2 stratégies seulement** (ICT_KILLZONE_JUDAS,

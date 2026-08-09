@@ -505,6 +505,30 @@ Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
 - **Tests** : `TestFormingBarP6` — 2 tests (troncature de la 5ᵉ bougie,
   pas de troncature si <2 bougies) — 20/20 au total, 18/18 sentiment.
 
+### P3 — « Bypass factory SMC_ICT en live » : non reproduit (doc uniquement)
+
+- Vérification du code actif : `server.py` ne fait que pré-charger les
+  stratégies via la factory ; `smc_ict_strategy.py` est enregistré via
+  `@StrategyFactory.register` ; **aucune** référence SMC en dur dans
+  `live_trading_engine.py`. Le contournement décrit par l'audit n'existe
+  que dans `mitnick-server.py`, script **dormant** (le conteneur exécute
+  uniquement `server.py`). Aucun correctif code — entrée documentaire.
+
+### P4 — Doublon mort `strategies/trading_sasha_strategy.py` supprimé
+
+- 168 lignes à la racine du package, doublon de la v3 active
+  (`implementations/trading_sasha_strategy.py`, importée par
+  `implementations/__init__.py`). Aucun import actif. Note :
+  `optimization/optimize_all_symbols.py` y **écrit** un stub généré (pas
+  un import) — recréerait le fichier si relancé, sans impact.
+
+### P5 — `backend/FTMO_SMC_ICT_BEST.py` désormais suivi par git
+
+- Requis par l'import paresseux de `mitnick_backtest_walk_forward`
+  (`backtest_routes._get_walk_forward_runner`) mais jamais commité →
+  tout clone frais cassait le walk-forward. Aucun secret détecté ;
+  ajout validé par l'utilisateur.
+
 ---
 
 ## Biais et bugs identifiés (inventaire)
