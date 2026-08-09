@@ -591,6 +591,41 @@ Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
 - Nettoyage : les 5 lignes « Timeout after 600s » obsolètes supprimées de
   `strategy_validations`.
 
+### Étape 8 bis — Timeouts EMA_PULLBACK / VWAP_REVERSAL (16 erreurs)
+
+- **Symptôme** : run relancé après l'étape 8 → 16 nouvelles erreurs
+  « timeout after 600s » : `EMA_PULLBACK` × 8 symboles et
+  `VWAP_REVERSAL` × 8 symboles. CPU conteneur stable à 113 % pendant le
+  run → l'abort coopératif fonctionne (aucun thread zombie).
+- **Cause racine** : recalculs O(n²) dans les deux stratégies — le
+  validateur passe des tranches croissantes (`df.iloc[:i+1]`) et chaque
+  appel recalculait des ewm/masques sur TOUTE la tranche :
+  - `ema_pullback_strategy._adx` : 4 chaînes ewm sur la tranche H4
+    complète à chaque barre ; `_h4_ema_trend` : 3 ewm (span 20/50/200)
+    + `_adx` à chaque barre.
+  - `vwap_reversal_strategy._h4_bias` : ewm(span=50) H4 à chaque barre ;
+    `_compute_vwap_bands` : masque booléen `idx >= today` scannant tout
+    l'index (O(n) par barre).
+- **Fixes** (sémantique strictement identique — ewm `adjust=False` est
+  causal : la valeur à la position i ne dépend que des barres ≤ i) :
+  1. `validator._ensure_indicator_columns` pré-calcule désormais aussi
+     `ema_20` / `ema_50` / `ema_200` / `adx` (réplique exacte de la
+     formule Wilder de `_adx`, n=14) en une seule passe par timeframe.
+  2. `ema_pullback_strategy` : `_adx` lit la colonne `adx` si présente
+     (fast path façon `_atr`) ; `_h4_ema_trend` lit `ema_20/50/200` si
+     présentes. Comportement live inchangé (recalcul si colonnes
+     absentes — MT5 ne les fournit pas).
+  3. `vwap_reversal_strategy` : `_h4_bias` lit `ema_50` si présente ;
+     `_compute_vwap_bands` borne l'entrée à `df.iloc[-300:]` avant le
+     masque (300 barres M5 = 25 h ≥ « today » → résultat identique,
+     scan borné).
+- **Mesures** (avant : timeout 600 s systématique sur les 16 combos) :
+  - `EMA_PULLBACK × EURUSD` : **161,6 s** (60 trades IS, verdict métier
+    rendu : non approuvé).
+  - `VWAP_REVERSAL × EURUSD` : **267,1 s** (1 160 trades IS, non
+    approuvé).
+- Suites de tests : 38/38. Run complet 190 tests relancé via l'API.
+
 ---
 
 ## Biais et bugs identifiés (inventaire)

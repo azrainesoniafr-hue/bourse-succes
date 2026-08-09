@@ -98,6 +98,12 @@ def _compute_vwap_bands(df: pd.DataFrame) -> Optional[Dict[str, float]]:
     try:
         # Filter today's bars only
         if hasattr(df.index[0], "hour"):
+            # Borne anti-O(n²) : le masque `idx >= today` scanne tout l'index.
+            # En validation, la tranche grandit d'une barre par appel → O(n²).
+            # Seules les barres du jour courant sont utilisées : 300 barres M5
+            # = 25 h couvrent toujours « today » → sémantique IDENTIQUE.
+            if len(df) > 300:
+                df = df.iloc[-300:]
             idx   = df.index
             today = pd.Timestamp(idx[-1]).normalize()
             mask  = idx >= today
@@ -191,7 +197,12 @@ def _h4_bias(df_h4: pd.DataFrame) -> str:
     if df_h4 is None or len(df_h4) < 55:
         return "NEUTRAL"
     close = df_h4["close"]
-    ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-1])
+    # Fast path : colonne pré-calculée (validator / backtest engine) —
+    # ewm causal → valeur identique au recalcul sur tranche.
+    if "ema_50" in df_h4.columns and pd.notna(df_h4["ema_50"].iloc[-1]):
+        ema50 = float(df_h4["ema_50"].iloc[-1])
+    else:
+        ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-1])
     price = float(close.iloc[-1])
     if price > ema50 * 1.0005:
         return "BULL"

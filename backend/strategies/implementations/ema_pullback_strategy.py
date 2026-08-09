@@ -84,6 +84,10 @@ def _atr(df: pd.DataFrame, n: int = 14) -> float:
 
 def _adx(df: pd.DataFrame, n: int = 14) -> float:
     """Compute ADX(n). Returns 0.0 if insufficient data."""
+    # Fast path : colonne pré-calculée par le validator / backtest engine.
+    # ewm(adjust=False) est causal → valeur identique au recalcul sur tranche.
+    if "adx" in df.columns and pd.notna(df["adx"].iloc[-1]):
+        return float(df["adx"].iloc[-1])
     if len(df) < n * 2 + 5:
         return 0.0
     try:
@@ -111,9 +115,16 @@ def _h4_ema_trend(df_h4: pd.DataFrame) -> Dict[str, Any]:
         return {"trend": "NEUTRAL", "ema20": 0, "ema50": 0, "ema200": 0, "adx": 0}
 
     close  = df_h4["close"]
-    ema20  = float(_ema(close, 20).iloc[-1])
-    ema50  = float(_ema(close, 50).iloc[-1])
-    ema200 = float(_ema(close, 200).iloc[-1])
+    # Fast path : colonnes EMA pré-calculées (validator / backtest engine).
+    # Sinon recalcul ewm complet (comportement live inchangé).
+    if all(c in df_h4.columns for c in ("ema_20", "ema_50", "ema_200")):
+        ema20  = float(df_h4["ema_20"].iloc[-1])
+        ema50  = float(df_h4["ema_50"].iloc[-1])
+        ema200 = float(df_h4["ema_200"].iloc[-1])
+    else:
+        ema20  = float(_ema(close, 20).iloc[-1])
+        ema50  = float(_ema(close, 50).iloc[-1])
+        ema200 = float(_ema(close, 200).iloc[-1])
     price  = float(close.iloc[-1])
     adx_v  = _adx(df_h4)
 

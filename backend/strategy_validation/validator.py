@@ -238,6 +238,36 @@ class StrategyValidator:
         if "sma_50" not in df.columns:
             df = df.copy()
             df["sma_50"] = df["close"].rolling(50).mean()
+        # EMA pullback / VWAP reversal : idem que rsi — sans ces colonnes,
+        # _h4_ema_trend() / _h4_bias() recalculent les ewm sur le préfixe
+        # complet à CHAQUE barre → O(n²) → timeout 600s (EMA_PULLBACK ×8 et
+        # VWAP_REVERSAL ×8, run du 2026-08-09). ewm(adjust=False) est causal :
+        # la valeur à la position i ne dépend que des barres ≤ i, donc la
+        # colonne pré-calculée sur le DF complet donne EXACTEMENT la même
+        # valeur qu'un recalcul sur la tranche iloc[:i+1].
+        if "ema_20" not in df.columns:
+            df = df.copy()
+            df["ema_20"] = df["close"].ewm(span=20, adjust=False).mean()
+        if "ema_50" not in df.columns:
+            df = df.copy()
+            df["ema_50"] = df["close"].ewm(span=50, adjust=False).mean()
+        if "ema_200" not in df.columns:
+            df = df.copy()
+            df["ema_200"] = df["close"].ewm(span=200, adjust=False).mean()
+        if "adx" not in df.columns:
+            # Réplique exacte de ema_pullback_strategy._adx (n=14, Wilder ewm).
+            df = df.copy()
+            n = 14
+            hi, lo, cl = df["high"], df["low"], df["close"]
+            tr = pd.concat([hi - lo, (hi - cl.shift()).abs(),
+                            (lo - cl.shift()).abs()], axis=1).max(axis=1)
+            dm_p = (hi.diff()).clip(lower=0).where((hi.diff()) > (lo.shift() - lo), 0)
+            dm_m = (lo.shift() - lo).clip(lower=0).where((lo.shift() - lo) > (hi.diff()), 0)
+            atr_n = tr.ewm(alpha=1 / n, adjust=False).mean()
+            di_p = 100 * dm_p.ewm(alpha=1 / n, adjust=False).mean() / atr_n.replace(0, np.nan)
+            di_m = 100 * dm_m.ewm(alpha=1 / n, adjust=False).mean() / atr_n.replace(0, np.nan)
+            dx = (100 * (di_p - di_m).abs() / (di_p + di_m).replace(0, np.nan)).fillna(0)
+            df["adx"] = dx.ewm(alpha=1 / n, adjust=False).mean()
         return df
 
     def _load_runtime_context(self, strategy_name: str, symbol: str) -> Dict[str, Any]:
