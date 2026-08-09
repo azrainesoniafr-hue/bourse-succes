@@ -14,6 +14,41 @@ import unittest
 sys.path.insert(0, __file__.rsplit("strategies", 1)[0].rstrip("\\/"))
 
 from strategies.implementations.macro_news_sniper_strategy import _pip_size
+from strategies.base_strategy import BaseStrategy
+
+
+class TestGeometryP1(unittest.TestCase):
+    """Garde-fou SL/TP partagé (audit P1) — BUY: sl<entry<tp / SELL: tp<entry<sl."""
+
+    def test_buy_valid(self):
+        self.assertTrue(BaseStrategy.is_geometry_valid("BUY", 1.1000, 1.0950, 1.1100))
+        self.assertTrue(BaseStrategy.is_geometry_valid("long", 100.0, 95.0, 110.0))
+
+    def test_sell_valid(self):
+        self.assertTrue(BaseStrategy.is_geometry_valid("SELL", 1.1000, 1.1050, 1.0900))
+        self.assertTrue(BaseStrategy.is_geometry_valid("short", 100.0, 105.0, 90.0))
+
+    def test_buy_inverted_sl_rejected(self):
+        # Cas PAUL_COT : swing fractal âgé au-dessus de l'entrée en chute rapide
+        self.assertFalse(BaseStrategy.is_geometry_valid("BUY", 1.0900, 1.0950, 1.1100))
+
+    def test_buy_inverted_tp_rejected(self):
+        self.assertFalse(BaseStrategy.is_geometry_valid("BUY", 1.1000, 1.0950, 1.0900))
+
+    def test_sell_inverted_sl_rejected(self):
+        # Cas PEPIJN : zone_mid au-dessus du swing M5 pour un SHORT
+        self.assertFalse(BaseStrategy.is_geometry_valid("SELL", 1.1000, 1.0950, 1.0900))
+
+    def test_sell_inverted_tp_rejected(self):
+        self.assertFalse(BaseStrategy.is_geometry_valid("SELL", 1.1000, 1.1050, 1.1100))
+
+    def test_equality_rejected(self):
+        # SL ou TP exactement au prix d'entrée = géométrie dégénérée → rejet
+        self.assertFalse(BaseStrategy.is_geometry_valid("BUY", 1.1000, 1.1000, 1.1100))
+        self.assertFalse(BaseStrategy.is_geometry_valid("SELL", 1.1000, 1.1050, 1.1000))
+
+    def test_unknown_direction_rejected(self):
+        self.assertFalse(BaseStrategy.is_geometry_valid("HOLD", 1.1, 1.0, 1.2))
 
 
 class TestPipSizeP0(unittest.TestCase):

@@ -8,19 +8,18 @@ Tests:
   4. Walk-Forward Permutation   — permutation on each OOS period
 
 Calls strategy.analyze(df, index, indicators, **kwargs) exactly as
-BacktestEngine._simulate_trading() does.  No MT5 required.
+BacktestEngine._simulate_trading() does. No MT5 required.
 """
 from typing import Dict, List, Optional, Any, Tuple
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from dateutil.relativedelta import relativedelta
 import logging
-import random
-import math
 
 import pandas as pd
 import numpy as np
 
 from strategies.strategy_factory import StrategyFactory
+from strategies.base_strategy import BaseStrategy
 
 from .data_loader import CSVDataLoader
 from .performance_calculator import (
@@ -44,49 +43,32 @@ _SYMBOL_SPECS: Dict[str, Dict[str, float]] = {
     "XAUUSD":    {"spread": 3.0,  "pip": 0.1,    "pip_val": 10.0},
     "XAGUSD":    {"spread": 3.0,  "pip": 0.01,   "pip_val": 50.0},
     "US30.cash": {"spread": 2.0,  "pip": 1.0,    "pip_val": 1.0},
-    "US100.cash":{"spread": 2.0,  "pip": 1.0,    "pip_val": 1.0},
+    "US100.cash": {"spread": 2.0, "pip": 1.0,    "pip_val": 1.0},
     "BTCUSD":    {"spread": 5.0,  "pip": 0.01,   "pip_val": 1.0},
 }
 _DEFAULT_SPEC = {"spread": 1.5, "pip": 0.0001, "pip_val": 10.0}
 
 # Approval thresholds
-THRESHOLD_IS_SHARPE      = 0.5    # In-sample Sharpe must exceed this
-THRESHOLD_IS_PVALUE      = 0.05   # IS bootstrap p-value (full period → high power)
-THRESHOLD_WF_PVALUE      = 0.15   # WF bootstrap p-value (per-window → fewer trades → more noise)
-THRESHOLD_WF_PASS_RATE   = 0.50   # ≥50% of OOS windows must be profitable
+THRESHOLD_IS_SHARPE = 0.5     # In-sample Sharpe must exceed this
+THRESHOLD_IS_PVALUE = 0.05    # IS bootstrap p-value (full period → high power)
+THRESHOLD_WF_PVALUE = 0.15    # WF bootstrap p-value (per-window → fewer trades → more noise)
+THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Legacy alias kept for reference
-THRESHOLD_PVALUE         = THRESHOLD_IS_PVALUE
+THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
 
 # Walk-forward window sizes (calendar months)
 WF_TRAIN_MONTHS = 3
-WF_TEST_MONTHS  = 1
+WF_TEST_MONTHS = 1
 
 # Simulation parameters
-INITIAL_CAPITAL   = 10_000.0
-RISK_PCT          = 0.5   # 0.5% per trade
-WARMUP_BARS       = 50    # Skip first N bars for indicator warm-up
-COOLDOWN_BARS     = 16    # Bars between trades (≈4 h for M15)
-SMC_STRATEGIES = {
-    "SMC_ICT_BEST", "SMC_ICT_LIQUIDITY", "SMC_ICT", "ICT_KILLZONE_JUDAS",
-    "TRADING_SASHA", "TJR", "TJR_STRATEGY", "SILVER_BULLET",
-    "BB_SQUEEZE_SCALPING", "LIQUIDITY_SWEEP",
-    # ORB needs M5 bars to build 07:00-07:15 opening range (requires ≥2 bars)
-    # and H4 for trend alignment — same MTF pattern as SMC strategies
-    "ORB_LONDON_OPEN",
-    # VolumeProfile uses df_h4 for Step4 trend filter (BULL/BEAR/NEUTRAL) in live trading.
-    # Without H4, _h4_trend() returns "NEUTRAL" always → no blocking → more trades →
-    # validation results NOT representative of live behavior.
-    "VOLUME_PROFILE", "VolumeProfile_FTMO",
-    # TREND_RSI_PULLBACK uses H4 trend (BULL/BEAR/NEUTRAL) as primary regime filter.
-    # Without H4, all regimes fall through to NEUTRAL mean-reversion mode.
-    "TREND_RSI_PULLBACK",
-}
+INITIAL_CAPITAL = 10_000.0
+RISK_PCT = 0.5      # 0.5% per trade
+WARMUP_BARS = 50    # Skip first N bars for indicator warm-up
+COOLDOWN_BARS = 16  # Bars between trades (≈4 h for M15)
 
 
 class StrategyValidator:
     """Run the 4 anti-overfit validation tests for one strategy × symbol pair."""
-
-    _daily_cap_dicts: Optional[List] = None  # cached refs to module _daily_signals dicts
 
     def __init__(self, data_loader: Optional[CSVDataLoader] = None):
         self.loader = data_loader or CSVDataLoader()
@@ -104,87 +86,90 @@ class StrategyValidator:
         Returns None tests on error (no data, strategy not found).
         progress_callback(pct: int): optional callable, receives 0-100 progress.
         """
-        self._progress_cb = progress_callback  # store for _simulate to use
+        self._progress_cb = progress_callback
         logger.info(f"[Validator] Starting validation: {strategy_name} × {symbol}")
 
-        # Load data
         df_m15 = self.loader.load(symbol, "M15")
-        df_h4  = self.loader.load(symbol, "H4")
-        df_m5  = self.loader.load(symbol, "M5")
-
         if df_m15 is None or len(df_m15) < WARMUP_BARS + 20:
             return self._error_result(strategy_name, symbol, "Insufficient M15 data")
 
-        # Create strategy instance
+        runtime_context = self._load_runtime_context(strategy_name, symbol)
+
         strategy = StrategyFactory.create(
             strategy_name=strategy_name,
             symbol=symbol,
             timeframe=15,
-            parameters={"risk_per_trade": RISK_PCT}
+            parameters={"risk_per_trade": RISK_PCT},
         )
         if strategy is None:
             return self._error_result(strategy_name, symbol, f"Strategy {strategy_name} not found")
-
-        use_mtf = strategy_name in SMC_STRATEGIES
 
         def _cb(pct: int) -> None:
             if self._progress_cb:
                 self._progress_cb(pct)
 
-        # ── Test 1: In-Sample (0-50%) ─────────────────────────────────────
         logger.info(f"[Validator] Test 1 — In-Sample: {strategy_name} {symbol}")
         _cb(0)
-        is_trades = self._simulate(strategy, df_m15, df_h4, df_m5, symbol, use_mtf,
-                                   bar_progress_start=0, bar_progress_end=50,
-                                   bar_progress_cb=_cb)
+        is_trades = self._simulate(
+            strategy=strategy,
+            df_m15=df_m15,
+            strategy_name=strategy_name,
+            runtime_context=runtime_context,
+            symbol=symbol,
+            bar_progress_start=0,
+            bar_progress_end=50,
+            bar_progress_cb=_cb,
+        )
         is_metrics = compute_metrics(is_trades, INITIAL_CAPITAL)
         _cb(50)
 
-        # ── Test 2: In-Sample Permutation (50-55%) ────────────────────────
         logger.info(f"[Validator] Test 2 — Permutation: {strategy_name} {symbol}")
         is_perm = run_permutation_test(is_metrics["trade_returns"], N_PERMUTATIONS_DEFAULT)
         _cb(55)
 
-        # ── Test 3: Walk-Forward (55-95%) ──────────────────────────────────
         logger.info(f"[Validator] Test 3 — Walk-Forward: {strategy_name} {symbol}")
-        wf_result = self._walk_forward(strategy, strategy_name, df_m15, df_h4, df_m5,
-                                        symbol, use_mtf, progress_cb=_cb,
-                                        prog_start=55, prog_end=95)
+        wf_result = self._walk_forward(
+            strategy_name=strategy_name,
+            df_m15=df_m15,
+            runtime_context=runtime_context,
+            symbol=symbol,
+            progress_cb=_cb,
+            prog_start=55,
+            prog_end=95,
+        )
 
-        # ── Test 4: Walk-Forward Permutation ─────────────────────────────
         logger.info(f"[Validator] Test 4 — WF Permutation: {strategy_name} {symbol}")
         wf_perm_pvalue = self._wf_permutation(wf_result["oos_returns_list"])
 
-        # ── Approval decision ─────────────────────────────────────────────
         approved = (
-            is_metrics["sharpe"]           >= THRESHOLD_IS_SHARPE
-            and is_perm["p_value"]         <  THRESHOLD_IS_PVALUE
-            and wf_result["pass_rate"]     >= THRESHOLD_WF_PASS_RATE
-            and wf_perm_pvalue             <  THRESHOLD_WF_PVALUE
+            is_metrics["sharpe"] >= THRESHOLD_IS_SHARPE
+            and is_perm["p_value"] < THRESHOLD_IS_PVALUE
+            and wf_result["pass_rate"] >= THRESHOLD_WF_PASS_RATE
+            and wf_perm_pvalue < THRESHOLD_WF_PVALUE
         )
 
         result = {
-            "strategy_name":  strategy_name,
-            "symbol":         symbol,
-            "validated_at":   datetime.now(timezone.utc).isoformat(),
+            "strategy_name": strategy_name,
+            "symbol": symbol,
+            "validated_at": datetime.now(timezone.utc).isoformat(),
             "data_rows_used": len(df_m15),
             "walk_forward_windows": wf_result["n_windows"],
             "tests": {
-                "in_sample_sharpe":      is_metrics["sharpe"],
-                "in_sample_p_value":     is_perm["p_value"],
-                "in_sample_max_dd":      is_metrics["max_drawdown"],
-                "in_sample_win_rate":    is_metrics["win_rate"],
-                "in_sample_trades":      is_metrics["total_trades"],
-                "walk_forward_sharpe":   wf_result["wf_sharpe"],
+                "in_sample_sharpe": is_metrics["sharpe"],
+                "in_sample_p_value": is_perm["p_value"],
+                "in_sample_max_dd": is_metrics["max_drawdown"],
+                "in_sample_win_rate": is_metrics["win_rate"],
+                "in_sample_trades": is_metrics["total_trades"],
+                "walk_forward_sharpe": wf_result["wf_sharpe"],
                 "walk_forward_pass_rate": wf_result["pass_rate"],
-                "walk_forward_p_value":  wf_perm_pvalue,
-                "max_drawdown":          is_metrics["max_drawdown"],
-                "approved":              approved,
-                "leaderboard_rank":      None,
+                "walk_forward_p_value": wf_perm_pvalue,
+                "max_drawdown": is_metrics["max_drawdown"],
+                "approved": approved,
+                "leaderboard_rank": None,
             },
             "wf_window_sharpes": wf_result["window_sharpes"],
-            "equity_curve":      is_metrics["equity_curve"][:500],  # cap for DB
-            "error":             None,
+            "equity_curve": is_metrics["equity_curve"][:500],
+            "error": None,
         }
         logger.info(
             f"[Validator] Done: {strategy_name}×{symbol} — "
@@ -194,31 +179,167 @@ class StrategyValidator:
         )
         return result
 
-    # ── Simulation loop ──────────────────────────────────────────────────────
+    # ── Runtime context ──────────────────────────────────────────────────────
 
     @staticmethod
-    def _ensure_atr_column(df: pd.DataFrame, n: int = 14) -> pd.DataFrame:
+    def _ensure_atr_column(df: Optional[pd.DataFrame], n: int = 14) -> Optional[pd.DataFrame]:
         """
         Pre-compute ATR and add it as a column if not already present.
-        Strategies call _atr(df_slice) which checks `"atr" in df.columns` first.
+        Strategies call _atr(df_slice) which checks "atr" in df.columns first.
         Pre-computing avoids O(n²) recomputation from a growing slice each bar.
         """
+        if df is None:
+            return None
         if "atr" not in df.columns:
             hl = df["high"] - df["low"]
             hc = (df["high"] - df["close"].shift()).abs()
-            lc = (df["low"]  - df["close"].shift()).abs()
+            lc = (df["low"] - df["close"].shift()).abs()
             df = df.copy()
             df["atr"] = pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(n).mean()
         return df
+
+    def _load_runtime_context(self, strategy_name: str, symbol: str) -> Dict[str, Any]:
+        runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
+
+        timeframes: Dict[str, pd.DataFrame] = {}
+        for tf_name in sorted(set(runtime_spec.get("timeframes", {}).values())):
+            tf_df = self.loader.load(symbol, tf_name)
+            if isinstance(tf_df, pd.DataFrame) and not tf_df.empty:
+                timeframes[tf_name] = self._ensure_atr_column(tf_df)
+
+        basket_data: Dict[str, pd.DataFrame] = {}
+        basket_cfg = runtime_spec.get("basket")
+        if basket_cfg:
+            basket_tf = basket_cfg["timeframe"]
+            for basket_symbol in basket_cfg.get("symbols", []):
+                if basket_symbol == symbol:
+                    continue
+                basket_df = self.loader.load(basket_symbol, basket_tf)
+                if isinstance(basket_df, pd.DataFrame) and not basket_df.empty:
+                    basket_data[basket_symbol] = self._ensure_atr_column(basket_df)
+
+        smt_data = None
+        smt_cfg = runtime_spec.get("smt")
+        if smt_cfg:
+            smt_pair = StrategyFactory.get_smt_pair(strategy_name, symbol)
+            if smt_pair:
+                smt_df = self.loader.load(smt_pair, smt_cfg.get("timeframe", "H4"))
+                if isinstance(smt_df, pd.DataFrame) and not smt_df.empty:
+                    smt_data = self._ensure_atr_column(smt_df)
+
+        context: Dict[str, Any] = {
+            "runtime_spec": runtime_spec,
+            "timeframes": timeframes,
+            "basket": basket_data,
+            "smt": smt_data,
+        }
+
+        if runtime_spec.get("requires_news_events"):
+            context["news_events"] = []
+
+        if runtime_spec.get("requires_last_rebalance_date"):
+            context["last_rebalance_date"] = None
+
+        return context
+
+    @staticmethod
+    def _slice_named_dataframe_until(
+        df: Optional[pd.DataFrame],
+        key: str,
+        current_time,
+        positions: Dict[str, int],
+        indexes: Dict[str, Any],
+        lengths: Dict[str, int],
+    ) -> Optional[pd.DataFrame]:
+        if not isinstance(df, pd.DataFrame) or key not in indexes:
+            return df
+
+        pos = positions.get(key, 0)
+        idx = indexes[key]
+        length = lengths[key]
+
+        while pos < length and idx[pos] <= current_time:
+            pos += 1
+
+        positions[key] = pos
+        return df.iloc[:pos]
+
+    def _build_runtime_kwargs(
+        self,
+        runtime_context: Dict[str, Any],
+        current_time,
+        tf_positions: Dict[str, int],
+        tf_indexes: Dict[str, Any],
+        tf_lengths: Dict[str, int],
+        basket_positions: Dict[str, int],
+        basket_indexes: Dict[str, Any],
+        basket_lengths: Dict[str, int],
+        smt_state: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        runtime_spec = runtime_context["runtime_spec"]
+        kwargs: Dict[str, Any] = {"current_time": current_time}
+
+        for kwarg_name, tf_name in runtime_spec.get("timeframes", {}).items():
+            tf_df = runtime_context["timeframes"].get(tf_name)
+            tf_slice = self._slice_named_dataframe_until(
+                tf_df,
+                tf_name,
+                current_time,
+                tf_positions,
+                tf_indexes,
+                tf_lengths,
+            )
+            if isinstance(tf_slice, pd.DataFrame) and not tf_slice.empty:
+                kwargs[kwarg_name] = tf_slice
+
+        basket_cfg = runtime_spec.get("basket")
+        if basket_cfg and runtime_context.get("basket"):
+            sliced_basket: Dict[str, pd.DataFrame] = {}
+            for basket_symbol, basket_df in runtime_context["basket"].items():
+                basket_slice = self._slice_named_dataframe_until(
+                    basket_df,
+                    basket_symbol,
+                    current_time,
+                    basket_positions,
+                    basket_indexes,
+                    basket_lengths,
+                )
+                if isinstance(basket_slice, pd.DataFrame) and not basket_slice.empty:
+                    sliced_basket[basket_symbol] = basket_slice
+            if sliced_basket:
+                kwargs[basket_cfg["kwarg"]] = sliced_basket
+
+        smt_cfg = runtime_spec.get("smt")
+        smt_df = runtime_context.get("smt")
+        if smt_cfg and isinstance(smt_df, pd.DataFrame) and not smt_df.empty:
+            smt_slice = self._slice_named_dataframe_until(
+                smt_df,
+                smt_state["key"],
+                current_time,
+                smt_state["positions"],
+                smt_state["indexes"],
+                smt_state["lengths"],
+            )
+            if isinstance(smt_slice, pd.DataFrame) and not smt_slice.empty:
+                kwargs[smt_cfg.get("kwarg", "df_smt")] = smt_slice
+
+        if "news_events" in runtime_context:
+            kwargs["news_events"] = runtime_context["news_events"]
+
+        if "last_rebalance_date" in runtime_context:
+            kwargs["last_rebalance_date"] = runtime_context["last_rebalance_date"]
+
+        return kwargs
+
+    # ── Simulation loop ──────────────────────────────────────────────────────
 
     def _simulate(
         self,
         strategy,
         df_m15: pd.DataFrame,
-        df_h4: Optional[pd.DataFrame],
-        df_m5: Optional[pd.DataFrame],
+        strategy_name: str,
+        runtime_context: Dict[str, Any],
         symbol: str,
-        use_mtf: bool,
         start_idx: int = 0,
         end_idx: Optional[int] = None,
         bar_progress_cb: Optional[Any] = None,
@@ -228,72 +349,83 @@ class StrategyValidator:
         """
         Lightweight simulation loop — mirrors BacktestEngine._simulate_trading().
         Returns list of trade dicts.
-        bar_progress_cb: optional callable(pct) called every ~20k bars.
+        bar_progress_cb: optional callable(pct) called every ~10k bars.
         bar_progress_start/end: maps bar progress to a pct sub-range.
         """
-        # Pre-compute ATR on the full m15 frame so strategy _atr() calls are O(1)
-        # (avoids the O(n²) growing-slice recomputation for 145k-bar datasets)
         df_m15 = self._ensure_atr_column(df_m15)
 
         if end_idx is None:
             end_idx = len(df_m15)
 
         spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
-        pip  = spec["pip"]
-        pv   = spec["pip_val"]   # $/pip/lot
+        pip = spec["pip"]
+        pv = spec["pip_val"]
         half_spread = spec["spread"] * pip / 2.0
 
         trades: List[Dict[str, Any]] = []
-        capital   = INITIAL_CAPITAL
-        position  = None
+        capital = INITIAL_CAPITAL
+        position = None
         last_exit = start_idx - COOLDOWN_BARS
 
         actual_start = max(start_idx, WARMUP_BARS)
-        _last_sim_date = None
+        last_sim_date = None
 
-        # Pre-compute monotonic MTF index pointers for O(n) total slicing.
-        # Avoids O(n) boolean filter per bar (which would be O(n²) total).
-        _h4_idx = df_h4.index if df_h4 is not None else None
-        _m5_idx = df_m5.index if df_m5 is not None else None
-        _h4_pos = 0
-        _m5_pos = 0
-        _h4_len = len(df_h4) if df_h4 is not None else 0
-        _m5_len = len(df_m5) if df_m5 is not None else 0
+        tf_positions: Dict[str, int] = {}
+        tf_indexes: Dict[str, Any] = {}
+        tf_lengths: Dict[str, int] = {}
+        for tf_name, tf_df in runtime_context.get("timeframes", {}).items():
+            if isinstance(tf_df, pd.DataFrame) and not tf_df.empty:
+                tf_positions[tf_name] = 0
+                tf_indexes[tf_name] = tf_df.index
+                tf_lengths[tf_name] = len(tf_df)
 
-        _total_bars = max(end_idx - actual_start, 1)
-        _prog_range = bar_progress_end - bar_progress_start
-        _last_pct   = bar_progress_start
+        basket_positions: Dict[str, int] = {}
+        basket_indexes: Dict[str, Any] = {}
+        basket_lengths: Dict[str, int] = {}
+        for basket_symbol, basket_df in runtime_context.get("basket", {}).items():
+            if isinstance(basket_df, pd.DataFrame) and not basket_df.empty:
+                basket_positions[basket_symbol] = 0
+                basket_indexes[basket_symbol] = basket_df.index
+                basket_lengths[basket_symbol] = len(basket_df)
+
+        smt_state = {
+            "key": "__smt__",
+            "positions": {},
+            "indexes": {},
+            "lengths": {},
+        }
+        smt_df = runtime_context.get("smt")
+        if isinstance(smt_df, pd.DataFrame) and not smt_df.empty:
+            smt_state["positions"]["__smt__"] = 0
+            smt_state["indexes"]["__smt__"] = smt_df.index
+            smt_state["lengths"]["__smt__"] = len(smt_df)
+
+        total_bars = max(end_idx - actual_start, 1)
+        prog_range = bar_progress_end - bar_progress_start
+        last_pct = bar_progress_start
 
         for i in range(actual_start, end_idx):
-            # Report bar-level progress every 10k bars
             if bar_progress_cb and (i - actual_start) % 10000 == 0:
-                _pct = bar_progress_start + int(
-                    (i - actual_start) / _total_bars * _prog_range
-                )
-                if _pct != _last_pct:
-                    bar_progress_cb(_pct)
-                    _last_pct = _pct
+                pct = bar_progress_start + int((i - actual_start) / total_bars * prog_range)
+                if pct != last_pct:
+                    bar_progress_cb(pct)
+                    last_pct = pct
 
             bar = df_m15.iloc[i]
             price = float(bar["close"])
-            t = df_m15.index[i]
+            current_time = df_m15.index[i]
 
-            # Skip Sunday
-            if hasattr(t, "weekday") and t.weekday() == 6:
+            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
                 continue
 
-            # Reset strategy daily signal caps at each new simulated day.
-            # Strategies use date.today() (wall-clock) for caps; we reset their
-            # module-level counters so each simulated day gets a fresh cap.
             try:
-                _sim_date = t.date()
+                sim_date = current_time.date()
             except Exception:
-                _sim_date = t.to_pydatetime().date()
-            if _sim_date != _last_sim_date:
-                self._reset_strategy_daily_caps()
-                _last_sim_date = _sim_date
+                sim_date = current_time.to_pydatetime().date()
+            if sim_date != last_sim_date:
+                StrategyFactory.reset_strategy_daily_state()
+                last_sim_date = sim_date
 
-            # ── Check exit ───────────────────────────────────────────────
             if position is not None:
                 exit_reason = self._check_exit(position, bar)
                 if exit_reason:
@@ -305,25 +437,23 @@ class StrategyValidator:
                         exit_price = price
                     pnl, ret = self._calc_pnl(position, exit_price, pv)
                     trades.append({
-                        "entry_time":  position["entry_time"],
-                        "exit_time":   t,
+                        "entry_time": position["entry_time"],
+                        "exit_time": current_time,
                         "entry_price": position["entry_price"],
-                        "exit_price":  exit_price,
-                        "pnl":         pnl,
-                        "return_pct":  ret,
+                        "exit_price": exit_price,
+                        "pnl": pnl,
+                        "return_pct": ret,
                         "exit_reason": exit_reason,
-                        "lot_size":    position["lots"],
+                        "lot_size": position["lots"],
                     })
                     capital += pnl
                     position = None
                     last_exit = i
                     continue
 
-            # ── Cooldown ─────────────────────────────────────────────────
             if position is not None or (i - last_exit) < COOLDOWN_BARS:
                 continue
 
-            # ── Build indicators dict ────────────────────────────────────
             bar_indicators = {}
             for col in ("atr", "rsi", "sma_20", "sma_50"):
                 if col in df_m15.columns:
@@ -331,84 +461,93 @@ class StrategyValidator:
                     if pd.notna(val):
                         bar_indicators[col] = float(val)
 
-            # Slice df to current bar so strategy.analyze() sees .iloc[-1] = bar i
             df_slice = df_m15.iloc[:i + 1]
+            kwargs = self._build_runtime_kwargs(
+                runtime_context=runtime_context,
+                current_time=current_time,
+                tf_positions=tf_positions,
+                tf_indexes=tf_indexes,
+                tf_lengths=tf_lengths,
+                basket_positions=basket_positions,
+                basket_indexes=basket_indexes,
+                basket_lengths=basket_lengths,
+                smt_state=smt_state,
+            )
 
-            kwargs: Dict[str, Any] = {"current_time": t}
-            if use_mtf:
-                if df_h4 is not None:
-                    # Advance pointer monotonically — O(1) amortized per bar
-                    while _h4_pos < _h4_len and _h4_idx[_h4_pos] <= t:
-                        _h4_pos += 1
-                    kwargs["df_h4"] = df_h4.iloc[:_h4_pos]
-                if df_m5 is not None:
-                    while _m5_pos < _m5_len and _m5_idx[_m5_pos] <= t:
-                        _m5_pos += 1
-                    kwargs["df_m5"] = df_m5.iloc[:_m5_pos]
-
-            # ── Signal ───────────────────────────────────────────────────
             try:
-                sig = strategy.analyze(df=df_slice, index=i,
-                                       indicators=bar_indicators, **kwargs)
-            except Exception as e:
-                logger.debug(f"analyze() error at bar {i}: {e}")
+                sig = strategy.analyze(
+                    df=df_slice,
+                    index=i,
+                    indicators=bar_indicators,
+                    **kwargs,
+                )
+            except Exception as exc:
+                logger.debug(f"analyze() error at bar {i} for {strategy_name}: {exc}")
                 continue
 
-            # Normalize signal to string (handles both enum and string signals)
-            _sig_str = getattr(sig.signal, "value", str(sig.signal)).upper()
-            if _sig_str == "HOLD":
+            sig_str = getattr(sig.signal, "value", str(sig.signal)).upper()
+            if sig_str == "HOLD":
                 continue
-            # validate_signal() is intentionally skipped here — it enforces
-            # live-trading geometry checks (entry_price != None, SL/TP bounds)
-            # that don't apply in backtest simulation mode.
+
             if sig.stop_loss is None or sig.take_profit is None:
                 continue
 
-            # ── Open position ────────────────────────────────────────────
-            direction = "buy" if _sig_str == "BUY" else "sell"
+            direction = "buy" if sig_str == "BUY" else "sell"
             if direction == "buy":
                 entry = price + half_spread
             else:
                 entry = price - half_spread
 
+            # Garde-fou géométrie (audit P1) — miroir du funnel
+            # backtesting/engine.py:_is_signal_geometry_valid. Sans ce check,
+            # un SL/TP du mauvais côté de l'entrée (ex. swing fractal âgé)
+            # simulait un trade inversé → métriques de validation faussées.
+            if not BaseStrategy.is_geometry_valid(
+                direction, entry, sig.stop_loss, sig.take_profit
+            ):
+                logger.debug(
+                    f"{strategy_name}: invalid SL/TP geometry at bar {i} "
+                    f"({direction} entry={entry:.5g} SL={sig.stop_loss:.5g} "
+                    f"TP={sig.take_profit:.5g}) — skipped"
+                )
+                continue
+
             sl_dist = abs(entry - sig.stop_loss)
             if sl_dist < pip * 2:
                 continue
 
-            # Lot sizing: risk_amount / (sl_pips × pip_value)
             risk_amount = capital * (RISK_PCT / 100.0)
             sl_pips = sl_dist / pip
             lots = risk_amount / max(sl_pips * pv, 1e-10)
             lots = max(0.01, min(lots, 2.0))
 
             position = {
-                "direction":   direction,
+                "direction": direction,
                 "entry_price": entry,
-                "sl":          sig.stop_loss,
-                "tp":          sig.take_profit,
-                "lots":        lots,
-                "entry_time":  t,
-                "pip":         pip,   # symbol-specific pip size for P&L calculation
+                "sl": sig.stop_loss,
+                "tp": sig.take_profit,
+                "lots": lots,
+                "entry_time": current_time,
+                "pip": pip,
             }
 
-        # Force-close remaining position at last bar
         if position is not None and end_idx > 0:
             final_price = float(df_m15["close"].iloc[end_idx - 1])
             pnl, ret = self._calc_pnl(position, final_price, pv)
             trades.append({
-                "entry_time":  position["entry_time"],
-                "exit_time":   df_m15.index[end_idx - 1],
+                "entry_time": position["entry_time"],
+                "exit_time": df_m15.index[end_idx - 1],
                 "entry_price": position["entry_price"],
-                "exit_price":  final_price,
-                "pnl":         pnl,
-                "return_pct":  ret,
+                "exit_price": final_price,
+                "pnl": pnl,
+                "return_pct": ret,
                 "exit_reason": "end_of_period",
-                "lot_size":    position["lots"],
+                "lot_size": position["lots"],
             })
 
         return trades
 
-    def _check_exit(self, position: Dict, bar: pd.Series) -> Optional[str]:
+    def _check_exit(self, position: Dict[str, Any], bar: pd.Series) -> Optional[str]:
         """Return 'stop_loss', 'take_profit', or None."""
         hi = float(bar["high"])
         lo = float(bar["low"])
@@ -421,7 +560,7 @@ class StrategyValidator:
             sl_hit = hi >= sl
             tp_hit = lo <= tp
         if sl_hit and tp_hit:
-            return "stop_loss"  # worst case
+            return "stop_loss"
         if sl_hit:
             return "stop_loss"
         if tp_hit:
@@ -429,11 +568,14 @@ class StrategyValidator:
         return None
 
     def _calc_pnl(
-        self, position: Dict, exit_price: float, pip_value: float
+        self,
+        position: Dict[str, Any],
+        exit_price: float,
+        pip_value: float,
     ) -> Tuple[float, float]:
         entry = position["entry_price"]
-        lots  = position["lots"]
-        pip   = position.get("pip", _DEFAULT_SPEC["pip"])  # symbol-specific pip size
+        lots = position["lots"]
+        pip = position.get("pip", _DEFAULT_SPEC["pip"])
 
         if position["direction"] == "buy":
             pips = (exit_price - entry) / max(pip, 1e-12)
@@ -448,13 +590,10 @@ class StrategyValidator:
 
     def _walk_forward(
         self,
-        strategy,
         strategy_name: str,
         df_m15: pd.DataFrame,
-        df_h4: Optional[pd.DataFrame],
-        df_m5: Optional[pd.DataFrame],
+        runtime_context: Dict[str, Any],
         symbol: str,
-        use_mtf: bool,
         progress_cb: Optional[Any] = None,
         prog_start: int = 55,
         prog_end: int = 95,
@@ -466,17 +605,26 @@ class StrategyValidator:
           - Step: 1 month
         """
         if df_m15.empty:
-            return {"wf_sharpe": 0.0, "pass_rate": 0.0, "n_windows": 0,
-                    "window_sharpes": [], "oos_returns_list": []}
+            return {
+                "wf_sharpe": 0.0,
+                "pass_rate": 0.0,
+                "n_windows": 0,
+                "window_sharpes": [],
+                "oos_returns_list": [],
+            }
 
         start_dt = df_m15.index[0]
-        end_dt   = df_m15.index[-1]
+        end_dt = df_m15.index[-1]
 
-        # Derive number of OOS months available
         total_months = (end_dt.year - start_dt.year) * 12 + (end_dt.month - start_dt.month)
         if total_months < WF_TRAIN_MONTHS + WF_TEST_MONTHS:
-            return {"wf_sharpe": 0.0, "pass_rate": 0.0, "n_windows": 0,
-                    "window_sharpes": [], "oos_returns_list": []}
+            return {
+                "wf_sharpe": 0.0,
+                "pass_rate": 0.0,
+                "n_windows": 0,
+                "window_sharpes": [],
+                "oos_returns_list": [],
+            }
 
         expected_windows = max(total_months - WF_TRAIN_MONTHS, 1)
         window_sharpes: List[float] = []
@@ -486,15 +634,13 @@ class StrategyValidator:
         n_windows = 0
 
         while True:
-            # Train window: [cursor, cursor + 3 months)  — create strategy fresh
             train_end = cursor + relativedelta(months=WF_TRAIN_MONTHS)
             oos_start = train_end
-            oos_end   = oos_start + relativedelta(months=WF_TEST_MONTHS)
+            oos_end = oos_start + relativedelta(months=WF_TEST_MONTHS)
 
             if oos_end > end_dt:
                 break
 
-            # Slice OOS data
             oos_mask = (df_m15.index >= oos_start) & (df_m15.index < oos_end)
             df_oos = df_m15[oos_mask]
 
@@ -502,23 +648,25 @@ class StrategyValidator:
                 cursor += relativedelta(months=1)
                 continue
 
-            # Re-create strategy for this window (fresh parameters)
             strat_window = StrategyFactory.create(
                 strategy_name=strategy_name,
                 symbol=symbol,
                 timeframe=15,
-                parameters={"risk_per_trade": RISK_PCT}
+                parameters={"risk_per_trade": RISK_PCT},
             )
             if strat_window is None:
                 cursor += relativedelta(months=1)
                 continue
 
-            # Get OOS row indices in full df
             oos_start_idx = df_m15.index.get_loc(df_oos.index[0])
-            oos_end_idx   = oos_start_idx + len(df_oos)
+            oos_end_idx = oos_start_idx + len(df_oos)
 
             oos_trades = self._simulate(
-                strat_window, df_m15, df_h4, df_m5, symbol, use_mtf,
+                strategy=strat_window,
+                df_m15=df_m15,
+                strategy_name=strategy_name,
+                runtime_context=runtime_context,
+                symbol=symbol,
                 start_idx=oos_start_idx,
                 end_idx=oos_end_idx,
             )
@@ -529,24 +677,29 @@ class StrategyValidator:
             n_windows += 1
 
             if progress_cb:
-                _pct = prog_start + int(n_windows / expected_windows * (prog_end - prog_start))
-                progress_cb(min(_pct, prog_end))
+                pct = prog_start + int(n_windows / expected_windows * (prog_end - prog_start))
+                progress_cb(min(pct, prog_end))
 
             cursor += relativedelta(months=1)
 
         if n_windows == 0:
-            return {"wf_sharpe": 0.0, "pass_rate": 0.0, "n_windows": 0,
-                    "window_sharpes": [], "oos_returns_list": []}
+            return {
+                "wf_sharpe": 0.0,
+                "pass_rate": 0.0,
+                "n_windows": 0,
+                "window_sharpes": [],
+                "oos_returns_list": [],
+            }
 
         arr = np.array(window_sharpes)
-        wf_sharpe  = float(arr.mean())
-        pass_rate  = float((arr > 0).mean())
+        wf_sharpe = float(arr.mean())
+        pass_rate = float((arr > 0).mean())
 
         return {
-            "wf_sharpe":       round(wf_sharpe, 4),
-            "pass_rate":       round(pass_rate, 4),
-            "n_windows":       n_windows,
-            "window_sharpes":  [round(s, 4) for s in window_sharpes],
+            "wf_sharpe": round(wf_sharpe, 4),
+            "pass_rate": round(pass_rate, 4),
+            "n_windows": n_windows,
+            "window_sharpes": [round(s, 4) for s in window_sharpes],
             "oos_returns_list": oos_returns_list,
         }
 
@@ -586,65 +739,28 @@ class StrategyValidator:
 
     # ── Helpers ──────────────────────────────────────────────────────────────
 
-    # Cache of module-level daily-cap dicts (populated lazily once)
-    _daily_cap_dicts: Optional[List] = None
-
-    def _reset_strategy_daily_caps(self) -> None:
-        """
-        Reset per-day signal counters in all strategy implementation modules.
-        Strategies use date.today() (wall-clock) for daily caps; in simulation
-        we clear their module-level counters at each new simulated day.
-        Handles both _daily_signals (most strategies) and _daily_traded (ORB).
-        Module scan is cached after first call for O(1) subsequent resets.
-        """
-        if StrategyValidator._daily_cap_dicts is None:
-            dicts = []
-            try:
-                import pkgutil
-                import importlib
-                import strategies.implementations as _impls
-                for _info in pkgutil.iter_modules(_impls.__path__):
-                    try:
-                        _mod = importlib.import_module(
-                            f"strategies.implementations.{_info.name}"
-                        )
-                        # _daily_signals: most strategies (VP, ICT, etc.)
-                        if hasattr(_mod, "_daily_signals"):
-                            dicts.append(_mod._daily_signals)
-                        # _daily_traded: ORB_LONDON_OPEN uses a bool dict
-                        if hasattr(_mod, "_daily_traded"):
-                            dicts.append(_mod._daily_traded)
-                    except Exception:
-                        pass
-            except Exception as e:
-                logger.debug(f"[Validator] daily cap init error: {e}")
-            StrategyValidator._daily_cap_dicts = dicts
-
-        for d in StrategyValidator._daily_cap_dicts:
-            d.clear()
-
     def _error_result(self, strategy_name: str, symbol: str, msg: str) -> Dict[str, Any]:
         logger.warning(f"[Validator] Error {strategy_name}×{symbol}: {msg}")
         return {
             "strategy_name": strategy_name,
-            "symbol":        symbol,
-            "validated_at":  datetime.now(timezone.utc).isoformat(),
+            "symbol": symbol,
+            "validated_at": datetime.now(timezone.utc).isoformat(),
             "data_rows_used": 0,
             "walk_forward_windows": 0,
             "tests": {
-                "in_sample_sharpe":      0.0,
-                "in_sample_p_value":     1.0,
-                "in_sample_max_dd":      0.0,
-                "in_sample_win_rate":    0.0,
-                "in_sample_trades":      0,
-                "walk_forward_sharpe":   0.0,
+                "in_sample_sharpe": 0.0,
+                "in_sample_p_value": 1.0,
+                "in_sample_max_dd": 0.0,
+                "in_sample_win_rate": 0.0,
+                "in_sample_trades": 0,
+                "walk_forward_sharpe": 0.0,
                 "walk_forward_pass_rate": 0.0,
-                "walk_forward_p_value":  1.0,
-                "max_drawdown":          0.0,
-                "approved":              False,
-                "leaderboard_rank":      None,
+                "walk_forward_p_value": 1.0,
+                "max_drawdown": 0.0,
+                "approved": False,
+                "leaderboard_rank": None,
             },
             "wf_window_sharpes": [],
-            "equity_curve":      [],
-            "error":             msg,
+            "equity_curve": [],
+            "error": msg,
         }

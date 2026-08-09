@@ -449,6 +449,26 @@ Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
   indices, suffixes broker `.a`/`m`/`.pro`, casse) — 6/6 OK.
 - Régression filtre sentiment : 18/18 OK.
 
+### P1 — Géométrie SL/TP inversable (PAUL_COT, PEPIJN_PYRAMID)
+
+- **Nuance par rapport à l'audit** (vérifié avant correction) : le live était
+  déjà protégé (`validate_signal` appelé dans `_process_signal`) et le moteur
+  de backtest aussi (`_is_signal_geometry_valid`, `engine.py:587`, ajouté à
+  l'étape 2). **Le vrai trou résiduel était `strategy_validation/validator.py`**
+  (aucun check → trades simulés avec géométrie inversée → métriques faussées).
+- **Fix (périmètre validé : funnel + stratégies)** :
+  - `base_strategy.py` : nouveau garde-fou partagé
+    `BaseStrategy.is_geometry_valid(direction, entry, sl, tp)` — fail-safe,
+    n'inverse jamais silencieusement (BUY : sl<entry<tp ; SELL : tp<entry<sl).
+  - `paul_cot_strategy.py` : rejet explicite (HOLD + reason) si le swing
+    fractal H4 (âgé ≥5 barres) place le SL du mauvais côté de l'entrée.
+  - `pepijn_pyramid_strategy.py` : idem quand `entry=zone_mid` sort du mauvais
+    côté du swing M5.
+  - `strategy_validation/validator.py` : même garde dans la boucle de
+    simulation (miroir du funnel `engine.py`), signal skippé + log debug.
+- **Tests** : `TestGeometryP1` — 8 tests (BUY/SELL valides, 4 inversions,
+  égalités dégénérées, direction inconnue) — 14/14 au total, 18/18 sentiment.
+
 ---
 
 ## Biais et bugs identifiés (inventaire)

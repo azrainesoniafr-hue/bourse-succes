@@ -175,6 +175,25 @@ class BaseStrategy(ABC):
         
         return stop_loss, take_profit
     
+    @staticmethod
+    def is_geometry_valid(direction: str, entry: float, sl: float, tp: float) -> bool:
+        """
+        Garde-fou géométrie SL/TP (audit P1) — fail-safe partagé.
+
+        Retourne True uniquement si les niveaux sont du bon côté de l'entrée :
+            BUY/LONG  : sl < entry < tp
+            SELL/SHORT: tp < entry < sl
+        Ne « corrige » jamais silencieusement : l'appelant doit REJETER le
+        signal quand le résultat est False. `direction` est insensible à la
+        casse et accepte BUY/LONG, SELL/SHORT.
+        """
+        d = str(direction).strip().upper()
+        if d in ("BUY", "LONG"):
+            return sl < entry < tp
+        if d in ("SELL", "SHORT"):
+            return tp < entry < sl
+        return False
+
     def validate_signal(self, signal: StrategySignal) -> bool:
         """
         Validate signal before execution.

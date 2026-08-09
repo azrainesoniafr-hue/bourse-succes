@@ -276,6 +276,18 @@ class PepijnPyramidStrategy(BaseStrategy):
         )
         confidence = round(min(confidence, 95.0), 1)
 
+        # Garde-fou géométrie (audit P1) : entry = zone_mid (prix « limit »)
+        # peut se retrouver sous le swing M5 → SL au-dessus de l'entrée pour
+        # un LONG (ou l'inverse). Rejet explicite, jamais d'inversion.
+        if not BaseStrategy.is_geometry_valid(direction, entry, sl, tp):
+            return _hold(
+                reasons + [
+                    f"PEPIJN: invalid geometry ({direction}) "
+                    f"entry={entry:.5g} SL={sl:.5g} TP={tp:.5g} — rejected"
+                ],
+                conf=confidence,
+            )
+
         if confidence < self.MIN_CONFIDENCE:
             return _hold(
                 reasons + [f"PEPIJN: confidence {confidence:.0f}% < {self.MIN_CONFIDENCE}%"],

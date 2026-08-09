@@ -256,6 +256,19 @@ class PaulCOTStrategy(BaseStrategy):
         )
         confidence = round(min(confidence, 95.0), 1)
 
+        # Garde-fou géométrie (audit P1) : le swing fractal H4 est âgé de ≥5
+        # barres — en mouvement rapide, l'entrée (dernier close) peut avoir
+        # dépassé swing_lo/swing_hi → SL du mauvais côté. Rejet explicite,
+        # jamais d'inversion silencieuse des niveaux.
+        if not BaseStrategy.is_geometry_valid(direction, entry, sl, tp1):
+            return _hold(
+                reasons + [
+                    f"PAUL_COT: invalid geometry ({direction}) "
+                    f"entry={entry:.5g} SL={sl:.5g} TP1={tp1:.5g} — rejected"
+                ],
+                conf=confidence,
+            )
+
         if confidence < self.MIN_CONFIDENCE:
             return _hold(
                 reasons + [f"PAUL_COT: confidence {confidence:.0f}% too low"],
