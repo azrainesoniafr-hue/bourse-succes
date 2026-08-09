@@ -130,6 +130,15 @@ class TestFormingBarP6(unittest.TestCase):
     """paper_monitor._get_candles doit exclure la bougie en formation (B3)."""
 
     @staticmethod
+    def _run(coro):
+        # asyncio.run() ferme sa boucle ET met la boucle courante à None, ce
+        # qui casse asyncio.get_event_loop() dans test_sentiment_filter quand
+        # les deux suites tournent ensemble → on en recrée une après coup.
+        result = asyncio.run(coro)
+        asyncio.set_event_loop(asyncio.new_event_loop())
+        return result
+
+    @staticmethod
     def _make_monitor():
         from paper_trading.paper_monitor import PaperPositionMonitor
 
@@ -162,7 +171,7 @@ class TestFormingBarP6(unittest.TestCase):
         # (close=1.109 pour count=5) → les stratégies lisaient .iloc[-1]
         # sur une bougie incomplète, divergeant du live et du backtest.
         mon = self._make_monitor()
-        df = asyncio.run(mon._get_candles("EURUSD", 15, 5))
+        df = self._run(mon._get_candles("EURUSD", 15, 5))
         self.assertIsNotNone(df)
         self.assertEqual(len(df), 4)  # 5 reçues − 1 en formation
         # Dernière ligne = dernière bougie CLÔTURÉE (avant-dernière reçue)
@@ -171,7 +180,7 @@ class TestFormingBarP6(unittest.TestCase):
     def test_too_few_bars_returns_untruncated(self):
         # 1 seule bougie reçue → pas de troncature possible (len < 2)
         mon = self._make_monitor()
-        df = asyncio.run(mon._get_candles("EURUSD", 15, 1))
+        df = self._run(mon._get_candles("EURUSD", 15, 1))
         self.assertIsNotNone(df)
         self.assertEqual(len(df), 1)
 
