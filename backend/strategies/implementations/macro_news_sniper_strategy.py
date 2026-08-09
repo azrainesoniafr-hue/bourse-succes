@@ -178,12 +178,28 @@ def _detect_spike(df_m5: pd.DataFrame, lookback: int = 5) -> Optional[str]:
     return None
 
 
+# Préfixes d'indices cash tradés par la stratégie (1 pip = 1 point d'indice)
+_INDEX_PREFIXES = ("US30", "US100", "US500", "USTEC", "US2000")
+
+
 def _pip_size(symbol: str) -> float:
-    s = symbol.upper()
+    """
+    Taille d'un pip pour le symbole.
+
+    Correctif audit P0 : l'ancienne détection `"US" in s` classait toute paire
+    contenant la sous-chaîne « US » (EURUSD, GBPUSD, AUDUSD, NZDUSD…) comme un
+    indice → pip = 1.0 au lieu de 0.0001 → SL_PIPS × 1.0 = SL à 15 unités de
+    prix (~10 000× trop large) sur la majorité des majors Forex.
+    La classification est désormais structurelle : préfixe d'indice explicite,
+    puis métaux/JPY, défaut Forex 0.0001. Les suffixes broker (`.cash`, `.a`,
+    `m`…) sont neutres pour cette détection.
+    """
+    s = symbol.upper().split(".")[0]  # retire suffixe broker type ".cash"/".a"
+    if s.startswith(_INDEX_PREFIXES):
+        return 1.0
     if "JPY" in s:  return 0.01
     if "XAU" in s:  return 0.1
     if "XAG" in s:  return 0.01
-    if "US" in s:   return 1.0
     return 0.0001
 
 

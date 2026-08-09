@@ -429,6 +429,28 @@ torch/transformers, ou basculer `"model": "lexicon"` dans
 
 ---
 
+## Étape 7 — Corrections des bugs de l'audit (2026-08-09)
+
+Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
+(un commit par fix, tests de non-régression dans
+`backend/strategies/test_audit_bugfixes.py`).
+
+### P0 — `_pip_size` de MACRO_NEWS_SNIPER (critique)
+
+- **Bug** : `macro_news_sniper_strategy.py:186` — `"US" in symbol` classait
+  toute paire contenant « US » (EURUSD, GBPUSD, AUDUSD, NZDUSD) comme un
+  indice → pip = **1.0** au lieu de 0.0001 → `sl_dist = 15 pips × 1.0 = 15.0`
+  unités de prix (~10 000× trop large, SL à 15 dollars sur EURUSD).
+- **Fix** : classification structurelle — suffixe broker retiré
+  (`split(".")[0]`), préfixes d'indices explicites (`US30/US100/US500/
+  USTEC/US2000`) → 1.0, puis JPY → 0.01, XAU → 0.1, XAG → 0.01, défaut
+  Forex 0.0001.
+- **Test** : `TestPipSizeP0` — 6 tests (majors USD, paires JPY, métaux,
+  indices, suffixes broker `.a`/`m`/`.pro`, casse) — 6/6 OK.
+- Régression filtre sentiment : 18/18 OK.
+
+---
+
 ## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |
