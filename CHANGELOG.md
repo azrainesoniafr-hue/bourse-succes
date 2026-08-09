@@ -531,6 +531,68 @@ Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
 
 ---
 
+## Étape 8 — Réparation rubriques Validation & Backtesting (2026-08-09)
+
+### Symptômes
+
+- Rubrique **Validation** : leaderboard vide, seuls 5 résultats en base —
+  tous `TREND_RSI_PULLBACK` en « Timeout after 600s » (run nocturne 02:30
+  et run manuel 10:49). Run complet de 190 tests figé à 0 %.
+- Rubrique **Backtesting** : historique vide (aucun document
+  `backtest_results` en base — le moteur lui-même fonctionne, vérifié par
+  `run-sync` : 8 trades en 0,32 s sur RSI×EURUSD 1 semaine).
+- Effet système : conteneur à **209 % CPU** → timeouts MongoDB
+  (`get_paper_signals error: mongodb:27017: timed out`) → API dégradée.
+
+### Cause racine 1 — le loader parsait les archives TICK (des heures)
+
+- **Diagnostic mesuré** : `_load_from_zips` ouvrait **tous** les `.zip` du
+  répertoire symbole — y compris les **74 archives TICK**
+  (`HISTDATA_..._T202001.zip` …, ajoutées pour ReplayTV) dont le datetime
+  millisecondes échouait au format rapide `%Y%m%d %H%M%S` → repli
+  **dateutil élément par élément** (~3-4 min par fichier, des millions de
+  lignes) → chargement de **plusieurs heures par symbole** → chaque
+  premier test d'un symbole dépassait le timeout 600 s (le chargement est
+  DANS l'appel chronométré). Profil constaté : 4 warnings `Could not
+  infer format` puis blocage. (L'hypothèse initiale — fallback RSI O(n²)
+  de TREND_RSI_PULLBACK — était erronée : le loader fournit déjà les
+  colonnes `rsi`/`sma_20`/`sma_50`/`atr` ; le pré-calcul ajouté au
+  validateur est conservé comme filet de sécurité O(1).)
+- Fixes (`data_loader.py`) :
+  1. `_load_from_zips` ne retient que les archives **`_M1`** (8 retenues
+     pour EURUSD, 74 archives tick ignorées) — supprime aussi la
+     pollution potentielle des bougies M1 par des lignes tick.
+  2. `_normalise_df` : chaîne de formats explicites vectorisés
+     (`%Y%m%d %H%M%S`, variantes ticks/points/tirets) avant tout repli
+     dateutil ; suppression de `infer_datetime_format` (déprécié).
+- Mesure : chargement EURUSD M15 (150 184 barres, 2020→2026) =
+  **15,9 s** (avant : plusieurs heures — jamais terminé).
+
+### Cause racine 2 — timeout sans effet sur le thread (threads zombies)
+
+- `asyncio.wait_for` autour de `run_in_executor` **ne tue pas le thread** :
+  après chaque timeout, la simulation O(n²) continuait en arrière-plan,
+  occupant un slot du pool → au bout de quelques timeouts, plus aucun slot
+  libre → run figé à 0 % et CPU saturé jusqu'au restart.
+- Fix : abort coopératif — `threading.Event` par appel `validate()`,
+  vérifié à chaque barre de `_simulate` (lève `_ValidationAborted`) ;
+  l'engine appelle `request_abort()` au timeout et avale l'exception du
+  futur abandonné via `add_done_callback`.
+
+### Vérifications
+
+- Suites de tests : 38/38 (20 audit + 18 sentiment).
+- Conteneur redémarré (zombies tués) : API 200, mémoire 3,1 Gio → 102 Mio.
+- **Validation TRP×EURUSD complète : 190,2 s** (avant : timeout 600 s
+  systématique) — 1 100 trades IS, verdict métier normal (non approuvé,
+  Sharpe −0,73 — la stratégie est jugée, ce n'est plus une panne).
+- Backtest `run-sync` RSI×EURUSD 1 semaine : 8 trades en 0,32 s, persisté
+  en base ; import walk-forward OK (P5).
+- Nettoyage : les 5 lignes « Timeout after 600s » obsolètes supprimées de
+  `strategy_validations`.
+
+---
+
 ## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |

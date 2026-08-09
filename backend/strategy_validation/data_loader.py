@@ -162,10 +162,18 @@ class CSVDataLoader:
             return None
 
     def _load_from_zips(self, directory: str, file_symbol: str) -> Optional[pd.DataFrame]:
-        """Load and concatenate all ZIP archives in a directory."""
+        """Load and concatenate all M1 ZIP archives in a directory.
+
+        Filtre `_M1` obligatoire : les archives TICK (`..._T202001.zip`,
+        format datetime millisecondes + colonnes bid/ask) partageaient le
+        même répertoire — elles tombaient en parsing dateutil élément par
+        élément (plusieurs minutes CHACUNE, des dizaines de fichiers →
+        chargement de plusieurs HEURES → timeouts de validation 2026-08-09)
+        et polluaient les bougies M1 avant le dropna final.
+        """
         zip_files = sorted([
             f for f in os.listdir(directory)
-            if f.lower().endswith(".zip")
+            if f.lower().endswith(".zip") and "_m1" in f.lower()
         ])
         if not zip_files:
             return None
@@ -260,17 +268,25 @@ class CSVDataLoader:
             # Use first column
             dt_col = df.columns[0]
 
-        # Parse datetime
-        try:
-            df["_dt"] = pd.to_datetime(
-                df[dt_col].astype(str),
-                format="%Y%m%d %H%M%S",
-                errors="coerce"
-            )
-            if df["_dt"].isna().all():
-                df["_dt"] = pd.to_datetime(df[dt_col], errors="coerce")
-        except Exception:
-            df["_dt"] = pd.to_datetime(df[dt_col], errors="coerce", infer_datetime_format=True)
+        # Parse datetime — formats explicites (vectorisés, rapides) ; le repli
+        # dateutil élément par élément (~minutes sur des millions de lignes)
+        # n'est utilisé qu'en dernier recours.
+        s = df[dt_col].astype(str).str.strip()
+        dt = pd.to_datetime(s, format="%Y%m%d %H%M%S", errors="coerce")
+        if dt.isna().all():
+            for fmt in (
+                "%Y%m%d %H%M%S%f",      # ticks HistData (millisecondes)
+                "%Y.%m.%d %H:%M:%S",
+                "%Y.%m.%d %H:%M",
+                "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%d %H:%M",
+            ):
+                dt = pd.to_datetime(s, format=fmt, errors="coerce")
+                if not dt.isna().all():
+                    break
+        if dt.isna().all():
+            dt = pd.to_datetime(s, errors="coerce")
+        df["_dt"] = dt
 
         df = df.dropna(subset=["_dt"])
         df.set_index("_dt", inplace=True)

@@ -1,7 +1,6 @@
 """
-Validation Engine — orchestrates all strategy × symbol validation runs.
+Validation Engine — orchestrates configured strategy × symbol validation runs.
 
-Runs 16 strategies × 10 symbols = up to 160 tests.
 Executes each test in a thread pool (CPU-bound work, no asyncio blocking).
 Progress is tracked in a class-level dict accessible from the API.
 """
@@ -9,6 +8,8 @@ from typing import List, Dict, Any, Optional, Callable
 from datetime import datetime, timezone
 import asyncio
 import logging
+
+from strategies import StrategyFactory
 
 # Max seconds to wait for a single strategy×symbol validation before skipping
 PER_TEST_TIMEOUT = 600  # 10 minutes
@@ -18,7 +19,8 @@ logger = logging.getLogger("validation_engine")
 # ── Strategy + symbol lists ──────────────────────────────────────────────────
 
 STRATEGIES: List[str] = [
-    # ── Fast strategies first (simple logic, no MTF) — ~1 min/symbol ──────────
+    # API-visible names. Aliases are allowed here but must resolve cleanly via StrategyFactory.
+    # Order is intentional: simpler / faster validations first, complex MTF strategies later.
     "TREND_RSI_PULLBACK",
     "MOVING_AVERAGE",
     "RSI_STRATEGY",
@@ -29,10 +31,10 @@ STRATEGIES: List[str] = [
     "MACRO_NEWS_SNIPER",
     "VOLUME_PROFILE",
     "ORB_LONDON_OPEN",
-    # ── SMC / MTF strategies (complex logic) — 3–5 min/symbol ─────────────────
     "SILVER_BULLET",
     "TJR_STRATEGY",
     "LIQUIDITY_SWEEP",
+    "KILLZONE_OB",
     "ICT_KILLZONE_JUDAS",
     "SMC_ICT_LIQUIDITY",
     "SMC_ICT_BEST",
@@ -52,6 +54,34 @@ SYMBOLS: List[str] = [
     "US100.cash",
     "AUDUSD",
 ]
+
+
+def get_validation_strategies() -> List[str]:
+    """Return the normalized list of strategy names exposed by validation APIs/UI."""
+    return list(STRATEGIES)
+
+
+def get_validation_symbols() -> List[str]:
+    """Return the normalized list of symbols exposed by validation APIs/UI."""
+    return list(SYMBOLS)
+
+
+def get_validation_strategy_options() -> List[Dict[str, Any]]:
+    """Return validation strategy options with canonical-name metadata."""
+    registered = set(StrategyFactory.list_strategies())
+    options: List[Dict[str, Any]] = []
+
+    for name in STRATEGIES:
+        canonical_name = StrategyFactory.resolve_name(name)
+        info = StrategyFactory.get_strategy_info(canonical_name)
+        options.append({
+            "name": name,
+            "canonical_name": canonical_name,
+            "registered": canonical_name in registered,
+            "description": info.get("description", "") if info else "",
+        })
+
+    return options
 
 
 class ValidationEngine:
@@ -142,6 +172,15 @@ class ValidationEngine:
                 except asyncio.TimeoutError:
                     err_msg = f"{strategy_name}×{symbol}: timeout after {PER_TEST_TIMEOUT}s"
                     logger.error(f"[Engine] {err_msg}")
+                    # wait_for ne tue PAS le thread sous-jacent : sans abort
+                    # coopératif, il continuerait à brûler du CPU (threads
+                    # zombies → saturation du conteneur → timeouts Mongo/API).
+                    self._validator.request_abort()
+                    # Avale l'exception _ValidationAborted du futur abandonné
+                    # (évite le warning "Future exception was never retrieved").
+                    fut.add_done_callback(
+                        lambda f: f.exception() if not f.cancelled() else None
+                    )
                     ValidationEngine._progress["errors"].append(err_msg)
                     if repo is not None:
                         await repo.save({

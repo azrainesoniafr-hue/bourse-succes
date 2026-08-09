@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timezone
 from dateutil.relativedelta import relativedelta
 import logging
+import threading
 
 import pandas as pd
 import numpy as np
@@ -30,6 +31,13 @@ from .performance_calculator import (
 )
 
 logger = logging.getLogger("strategy_validator")
+
+
+class _ValidationAborted(Exception):
+    """Levée dans la boucle de simulation quand l'engine demande l'arrêt
+    après un timeout (asyncio.wait_for ne peut pas tuer un thread — abort
+    coopératif)."""
+
 
 # ── Execution specs (from BacktestEngine.SYMBOL_EXECUTION) ──────────────────
 _SYMBOL_SPECS: Dict[str, Dict[str, float]] = {
@@ -72,6 +80,11 @@ class StrategyValidator:
 
     def __init__(self, data_loader: Optional[CSVDataLoader] = None):
         self.loader = data_loader or CSVDataLoader()
+        self._abort_event = threading.Event()
+
+    def request_abort(self) -> None:
+        """Demande l'arrêt coopératif de la validation en cours (thread)."""
+        self._abort_event.set()
 
     # ── Public entry point ───────────────────────────────────────────────────
 
@@ -87,6 +100,7 @@ class StrategyValidator:
         progress_callback(pct: int): optional callable, receives 0-100 progress.
         """
         self._progress_cb = progress_callback
+        self._abort_event.clear()
         logger.info(f"[Validator] Starting validation: {strategy_name} × {symbol}")
 
         df_m15 = self.loader.load(symbol, "M15")
@@ -198,6 +212,34 @@ class StrategyValidator:
             df["atr"] = pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(n).mean()
         return df
 
+    @staticmethod
+    def _ensure_indicator_columns(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+        """
+        Pré-calcule ATR + RSI(14 Wilder) + SMA20/50 en une seule passe.
+
+        Sans colonne `rsi`, les stratégies qui la lisent (ex.
+        TREND_RSI_PULLBACK) retombent sur un recalcul ewm du préfixe COMPLET
+        à chaque barre → O(n²) → timeout 600s systématique en validation
+        (constaté : TREND_RSI_PULLBACK × tous symboles, 2026-08-09).
+        La boucle de simulation lit ces colonnes en O(1) via bar_indicators.
+        """
+        df = StrategyValidator._ensure_atr_column(df)
+        if df is None:
+            return None
+        if "rsi" not in df.columns:
+            df = df.copy()
+            delta = df["close"].diff()
+            gain = delta.where(delta > 0, 0.0).ewm(alpha=1 / 14, adjust=False).mean()
+            loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1 / 14, adjust=False).mean()
+            df["rsi"] = 100 - (100 / (1 + gain / loss.replace(0, 1e-10)))
+        if "sma_20" not in df.columns:
+            df = df.copy()
+            df["sma_20"] = df["close"].rolling(20).mean()
+        if "sma_50" not in df.columns:
+            df = df.copy()
+            df["sma_50"] = df["close"].rolling(50).mean()
+        return df
+
     def _load_runtime_context(self, strategy_name: str, symbol: str) -> Dict[str, Any]:
         runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
 
@@ -205,7 +247,7 @@ class StrategyValidator:
         for tf_name in sorted(set(runtime_spec.get("timeframes", {}).values())):
             tf_df = self.loader.load(symbol, tf_name)
             if isinstance(tf_df, pd.DataFrame) and not tf_df.empty:
-                timeframes[tf_name] = self._ensure_atr_column(tf_df)
+                timeframes[tf_name] = self._ensure_indicator_columns(tf_df)
 
         basket_data: Dict[str, pd.DataFrame] = {}
         basket_cfg = runtime_spec.get("basket")
@@ -216,7 +258,7 @@ class StrategyValidator:
                     continue
                 basket_df = self.loader.load(basket_symbol, basket_tf)
                 if isinstance(basket_df, pd.DataFrame) and not basket_df.empty:
-                    basket_data[basket_symbol] = self._ensure_atr_column(basket_df)
+                    basket_data[basket_symbol] = self._ensure_indicator_columns(basket_df)
 
         smt_data = None
         smt_cfg = runtime_spec.get("smt")
@@ -225,7 +267,7 @@ class StrategyValidator:
             if smt_pair:
                 smt_df = self.loader.load(smt_pair, smt_cfg.get("timeframe", "H4"))
                 if isinstance(smt_df, pd.DataFrame) and not smt_df.empty:
-                    smt_data = self._ensure_atr_column(smt_df)
+                    smt_data = self._ensure_indicator_columns(smt_df)
 
         context: Dict[str, Any] = {
             "runtime_spec": runtime_spec,
@@ -352,7 +394,7 @@ class StrategyValidator:
         bar_progress_cb: optional callable(pct) called every ~10k bars.
         bar_progress_start/end: maps bar progress to a pct sub-range.
         """
-        df_m15 = self._ensure_atr_column(df_m15)
+        df_m15 = self._ensure_indicator_columns(df_m15)
 
         if end_idx is None:
             end_idx = len(df_m15)
@@ -405,6 +447,13 @@ class StrategyValidator:
         last_pct = bar_progress_start
 
         for i in range(actual_start, end_idx):
+            # Abort coopératif : l'engine ne peut pas tuer ce thread au
+            # timeout — on sort proprement dès que request_abort() est appelé.
+            if self._abort_event.is_set():
+                raise _ValidationAborted(
+                    f"{strategy_name}×{symbol}: aborted at bar {i}"
+                )
+
             if bar_progress_cb and (i - actual_start) % 10000 == 0:
                 pct = bar_progress_start + int((i - actual_start) / total_bars * prog_range)
                 if pct != last_pct:
