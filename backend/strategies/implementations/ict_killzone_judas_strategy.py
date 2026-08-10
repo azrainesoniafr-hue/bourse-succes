@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from ..base_strategy import BaseStrategy, Signal, StrategySignal
@@ -153,11 +154,16 @@ def _detect_sweep(df_m5: pd.DataFrame, direction: str, reference_level: float, l
         return {"found": False, "reason": "insufficient M5 data for sweep"}
 
     start = max(1, len(df_m5) - lookback)
+    # Lecture numpy : valeurs strictement identiques a df_m5.iloc[i]["high"...]
+    # mais ~100x plus rapide que l'extraction de lignes pandas (4.4 ms/appel
+    # mesure en validation → timeout 600 s, run 2026-08-10).
+    highs = df_m5["high"].to_numpy()
+    lows = df_m5["low"].to_numpy()
+    closes = df_m5["close"].to_numpy()
     for i in range(len(df_m5) - 1, start - 1, -1):
-        row = df_m5.iloc[i]
-        high = float(row["high"])
-        low = float(row["low"])
-        close = float(row["close"])
+        high = float(highs[i])
+        low = float(lows[i])
+        close = float(closes[i])
 
         if direction == "SELL":
             if high > reference_level and close < reference_level:
@@ -330,12 +336,27 @@ class ICTKillzoneJudasStrategy(BaseStrategy):
 
         # --- HTF bias (H4 + previous NY day range)
         h4_close = float(df_h4["close"].iloc[-1])
-        h4_ema = float(df_h4["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+        # Fast path : colonne ema_50 pré-calculée (validator/backtest) —
+        # ewm causal → valeur identique au recalcul sur tranche.
+        if "ema_50" in df_h4.columns and pd.notna(df_h4["ema_50"].iloc[-1]):
+            h4_ema = float(df_h4["ema_50"].iloc[-1])
+        else:
+            h4_ema = float(df_h4["close"].ewm(span=50, adjust=False).mean().iloc[-1])
 
-        df_utc_idx = _utc_index(df)
+        # Anti-O(n²) : toutes les lectures de `tmp` sont bornées (jour NY
+        # précédent, session asiatique ~16 h, minuit, 40 dernières barres).
+        # Construire `tmp` sur la tranche M15 COMPLÈTE à chaque barre
+        # (tz_convert + .date + masques = O(n) par barre → timeout 600 s en
+        # validation, run 2026-08-10). 1000 barres M15 ≈ 10 jours : couvre
+        # toujours le jour NY précédent, week-ends et ponts inclus.
+        df_tail = df.iloc[-1000:] if len(df) > 1000 else df
+        df_utc_idx = _utc_index(df_tail)
         df_ny_idx = df_utc_idx.tz_convert(ny_tz)
-        tmp = pd.DataFrame({"high": df["high"].values, "low": df["low"].values, "close": df["close"].values}, index=df_ny_idx)
-        tmp["ny_date"] = tmp.index.date
+        tmp = pd.DataFrame({"high": df_tail["high"].values, "low": df_tail["low"].values, "close": df_tail["close"].values}, index=df_ny_idx)
+        # .index.date calcule UNE fois (avant : 3 appels a ~0.5-1 ms sur 1000
+        # timestamps tz-aware par barre → timeout validation, run 2026-08-10).
+        idx_dates = df_ny_idx.date
+        tmp["ny_date"] = idx_dates
 
         today = now_ny.date()
         prev_days = sorted([d for d in tmp["ny_date"].unique().tolist() if d < today])
@@ -385,17 +406,23 @@ class ICTKillzoneJudasStrategy(BaseStrategy):
         asian_high = float(asian_df["high"].max())
         asian_low = float(asian_df["low"].min())
 
-        midnight_rows = tmp[(tmp.index.date == today) & (tmp.index.hour == 0)]
+        midnight_rows = tmp[(idx_dates == today) & (tmp.index.hour == 0)]
         if midnight_rows.empty:
-            today_rows = tmp[tmp.index.date == today]
+            today_rows = tmp[idx_dates == today]
             midnight_open = float(today_rows["close"].iloc[0]) if not today_rows.empty else float(tmp["close"].iloc[-1])
         else:
             midnight_open = float(midnight_rows["close"].iloc[0])
 
-        recent_h = tmp["high"].iloc[-40:]
-        recent_l = tmp["low"].iloc[-40:]
-        eq_high = float(recent_h.nlargest(min(2, len(recent_h))).mean())
-        eq_low = float(recent_l.nsmallest(min(2, len(recent_l))).mean())
+        recent_h = tmp["high"].iloc[-40:].to_numpy()
+        recent_l = tmp["low"].iloc[-40:].to_numpy()
+        # numpy : identique a nlargest/nsmallest(min(2, n)).mean() (NaN exclus,
+        # comme pandas selectn) mais sans l'overhead ~1 ms/appel du dispatch.
+        _rh = recent_h[~np.isnan(recent_h)]
+        _rl = recent_l[~np.isnan(recent_l)]
+        _kh = min(2, len(_rh))
+        _kl = min(2, len(_rl))
+        eq_high = float(np.sort(_rh)[-_kh:].mean()) if _kh else float("nan")
+        eq_low = float(np.sort(_rl)[:_kl].mean()) if _kl else float("nan")
 
         reasons.append(
             f"Step3 OK: liquidity map | AsianH={asian_high:.5g} AsianL={asian_low:.5g} Midnight={midnight_open:.5g}"

@@ -628,6 +628,128 @@ Session de correction des bugs identifiés dans `AUDIT_STRATEGIES.md`
 
 ---
 
+## Étape 9 — Validation : élimination des timeouts O(n²) sur 6 stratégies (2026-08-10)
+
+Run de validation : **29 erreurs** « timeout 600 s » — `LIQUIDITY_SWEEP` ×8,
+`ICT_KILLZONE_JUDAS` ×7, `SMC_ICT_LIQUIDITY` ×8, `SMC_ICT_BEST` ×6 —
+plus `QNN_REGIME` et `TRADING_SASHA` en passe de subir le même sort.
+
+- **Cause racine** (identique à l'étape 8) : le validateur passe des tranches
+  croissantes (`df.iloc[:i+1]`, MTF via pointeur monotone) ; chaque barre
+  recalculait indicateurs/masques sur TOUTE la tranche → O(n²) → 150 184
+  barres M15 EURUSD (2020→2026) hors timeout 600 s.
+- **Fixes** (sémantique strictement identique, prouvée par tests
+  d'équivalence mode live/recalcul vs mode pré-calculé sur positions
+  réelles EURUSD — 0 mismatch à chaque fois) :
+  1. `FTMO_SMC_ICT_BEST.py` (racine) : `calculate_indicators` entièrement
+     vectorisé (order blocks via `np.roll`, swings centrés ±5 via
+     `rolling(11, center=True)`, BOS ffill-inclusif, CHoCH en numpy avec
+     reproduction exacte de la slice positionnelle historique). 150k barres
+     en **0,22 s** ; équivalence bit-à-bit sur 10 tailles (0→5000 barres).
+     `analyze_signal` / `check_m5_confirmation` : `iterrows`/`apply`
+     remplacés par boucles numpy équivalentes.
+  2. `validator.py` : `SMC_PRECOMPUTE_STRATEGIES` + `_ensure_smc_columns`
+     (une passe O(n) par timeframe) + `_cache_smc_swings` (arrays de swings
+     en cache singleton par symbole — **pas** `df.attrs` : pandas 3 deepcopy
+     les attrs à chaque slice → O(n²) réintroduit, découvert au profiling).
+     `_ensure_qnn_columns` pour QNN_REGIME : features RF H4 (6 colonnes,
+     ordre exact `_build_features`), M15 (`qwi/qwi_sig/ema21/atr/rsi`),
+     M5 (`atr`). Tous causaux → aucun tail fix requis.
+  3. `smc_ict_liquidity_strategy.get_signal` : branche pré-calculée —
+     fenêtre 80 barres (seules lectures réelles d'`analyze_signal`) +
+     `searchsorted` pour les bornes H4/M5 + **tail fix anti-look-ahead**
+     `_smc_prefix_tail_fix` : les swings centrés ±5 diffèrent entre calcul
+     sur trame complète et sur préfixe pour les 5 dernières barres → les 4
+     colonnes `bos_*/choch_*` lues en aval sont réécrites en figeant l'état
+     des swings à t−5 (listes de swings complètes tronquées à p ≤ t−5 =
+     liste exacte du préfixe), écriture seulement si changement (CoW).
+     Équivalence prouvée sur 200 positions réelles aléatoires (0 mismatch,
+     signaux BUY/SELL inclus, scores identiques) ; **2,88 ms/appel** →
+     ~7 min/symbole (était : timeout).
+  4. `qnn_regime_strategy` : fast-paths lecture colonnes dans
+     `_predict_regime` / `_qwi_crossover` / `_ema_pullback_ok` /
+     `_rsi_range_ok` / `_displacement_candle` / STEP 7. Cache de prédiction
+     `_PRED_CACHE` par (symbol, `len(df_h4)`) actif **uniquement** en mode
+     pré-calculé — le préfixe H4 ne change qu'aux frontières H4 (1 barre
+     M15/16) ; en live la dernière barre H4 évolue à longueur constante →
+     cache inactif, comportement live 100 % inchangé. `predict_proba`
+     exécuté avec `n_jobs=1` temporaire en mode validation seulement
+     (overhead joblib ~70 ms/appel avec `n_jobs=-1` ; les probas peuvent
+     différer à ~1e-16 — sans effet sur les seuils 0.52/0.48 ni sur
+     `rf_acc`/confidence). `_train_or_load` **non modifié** (TTL 24 h
+     wall-clock). **2,0 ms/appel** en barres consécutives → ~5 min/symbole.
+  5. `liquidity_sweep_strategy` : `_h4_ema200_direction` lit `ema_200`
+     pré-calculée ; `_get_key_levels` borne le M15 à `iloc[-300:]`
+     (75 h ⊇ fenêtre [J−1, J) = 96 barres) avant le masque de dates.
+  6. `ict_killzone_judas_strategy` : EMA50 H4 lue depuis `ema_50` ;
+     construction `tmp` (jour NY précédent / session asiatique / minuit /
+     40 dernières barres) bornée à `iloc[-1000:]` (~10 jours — toutes les
+     lectures sont dans cette fenêtre, week-ends/ponts inclus).
+  7. `trading_sasha_strategy._safe_filter_by_time` : borne `iloc[-1000:]`
+     avant le masque `index <= ct` (les 2 appelants ne lisent que les
+     ~21 dernières barres du résultat).
+- **Équivalences mesurées** : `_h4_ema200_direction` (60 préfixes),
+  `_get_key_levels` (80), bloc tmp Judas (80), `_safe_filter_by_time`
+  H4+M5 (120), QNN 120 positions + 1 signal complet STEP 1→7 (entry/SL/TP/
+  reasons identiques) — **0 mismatch** partout.
+- **Timings analyze (EURUSD, 2000 barres consécutives)** : LIQUIDITY_SWEEP
+  2,85 ms → 7,1 min/150k ; ICT_KILLZONE_JUDAS 2,62 ms → 6,6 min ;
+  TRADING_SASHA 0,78 ms → 1,9 min ; SMC_ICT 2,88 ms → 7,2 min ;
+  QNN_REGIME 2,0 ms → 5 min. Tous < timeout 600 s par test.
+- **Note host** : `pytest` à la racine Windows casse à la collection
+  (`backend/FTMO_SMC_ICT_BEST.py` stub 0 octet tracké depuis mai masque le
+  vrai fichier racine via `sys.path.insert(0, BACKEND_DIR)` dans
+  `mitnick_backtest_walk_forward.py` — code HEAD inchangé) : **pré-existant**,
+  non lié à cette étape ; imports vérifiés OK dans le conteneur.
+- **Résultat subset 6 stratégies × EURUSD (27 min)** : 4/6 passent —
+  LIQUIDITY_SWEEP 582 s (verdict métier, pas erreur), SMC_ICT_LIQUIDITY ~3 min,
+  SMC_ICT_BEST ~4 min, TRADING_SASHA ~5 min. **2 timeouts restants** :
+  ICT_KILLZONE_JUDAS et QNN_REGIME.
+- **Cause racine 2e niveau** : `PER_TEST_TIMEOUT = 600` enveloppe le combo
+  COMPLET (`validate()` = IS + permutation + walk-forward ~70 fenêtres +
+  WF-permutation), pas chaque test ; et chaque fenêtre WF refaisait TOUT le
+  pré-calcul indicateurs sur sa copie privée → 72× le coût (QNN : 2,4 s × 72
+  ≈ 170 s gaspillés). Fix `validate()` : pré-calcul unique pour tout le combo
+  (`_ensure_indicator_columns` + `_ensure_smc_columns`/`_cache_smc_swings` +
+  `_ensure_qnn_columns` une fois ; les appels dans `_simulate` deviennent des
+  no-op idempotents).
+- **JUDAS — hot-spots par barre** (cProfile 3000 barres en kill zone,
+  5,92 ms/appel) : `_detect_sweep` = 4,4 ms/appel (24 itérations × extraction
+  de ligne pandas `df_m5.iloc[i]` + `row["high"]` ≈ 190 µs/barre M5) →
+  lecture numpy (`to_numpy` + indexation, valeurs strictement identiques) ;
+  `tmp.index.date` calculé **3×** par barre (~0,5-1 ms sur 1000 timestamps
+  tz-aware) → calculé une fois (`idx_dates`) pour `ny_date`/`midnight_rows`/
+  `today_rows` ; `nlargest(2)`/`nsmallest(2)` sur 40 éléments ≈ 1 ms (overhead
+  `selectn`) → `np.sort` équivalent exact (NaN exclus comme pandas).
+  **193 s pour 150k barres (1,29 ms/barre, était ~2,75 ms → IS 413 s)** ;
+  équivalence old(HEAD)/new : **12 505 comparaisons, 0 mismatch** (chunk
+  contigu 11 800 barres + 700 aléatoires + les 5 barres à signal —
+  signal/confidence/entry/SL/TP/reasons/metadata identiques). Mesure directe
+  `validate()` avant fix : **895,5 s** (load 24 s + IS 413 s + WF 459 s).
+- **QNN — cache de prédictions batch** : le cache mono-entrée par symbole
+  ratait chaque frontière H4 en walk-forward (chaque fenêtre repart en
+  arrière) → ~18 000 `predict_proba` mono-ligne × ~13 ms (300 arbres,
+  overhead sklearn) ≈ 235 s. Fix : `_PRED_CACHE` re-clé `(symbol, h4_len)`
+  + trame H4 complète injectée par le validateur
+  (`_set_validation_h4_context`, appelé dans `_load_runtime_context` —
+  validation uniquement) → `_batch_fill_pred_cache` remplit TOUTES les
+  longueurs en **une** passe `predict_proba` batchée (~2,7 s pour 9 882
+  lignes), direction recalculée ligne par ligne avec la logique exacte de
+  `_predict_regime_uncached` (même modèle via `_train_or_load` sur le même
+  préfixe, random_state=42). Équivalence mono-ligne/batch : **9 881
+  longueurs, 0 mismatch** (dont 1 279 à direction ≠ 0) ; 156,5 s → 2,7 s.
+- **Résultats finaux (EURUSD, runs API réels après restart)** :
+  `ICT_KILLZONE_JUDAS` **< 2 min** — 70 fenêtres WF, 5 trades IS, Sharpe
+  **-5,9921 identique** au run de 895,5 s (preuve d'équivalence
+  bout-en-bout) ; `QNN_REGIME` **< 1 min** — 70 fenêtres WF, 5 trades IS,
+  Sharpe 2,4591 ; les deux `error: null`. Combiné aux 4/6 déjà OK
+  (LIQUIDITY_SWEEP, SMC_ICT_LIQUIDITY, SMC_ICT_BEST, TRADING_SASHA), les
+  **6 stratégies à timeout passent désormais sous les 600 s**. Les 29
+  erreurs en base seront effacées au prochain run complet (scheduler
+  nightly 02:00 UTC ou run manuel).
+
+---
+
 ## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |

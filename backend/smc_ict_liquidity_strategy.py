@@ -22,6 +22,7 @@ DATE: 26/12/2025
 
 import os
 import sys
+import bisect
 import numpy as np
 import pandas as pd
 from typing import Dict, Tuple, Optional
@@ -87,24 +88,67 @@ class SMC_ICT_LiquidityStrategy:
         """
         if not STRATEGY_AVAILABLE:
             return 'HOLD', 0, {'error': 'Strategy not available'}
-        
+
+        symbol_key = symbol.replace('.cash', '')
+
+        # Branche "pré-calculée" (validation) : les colonnes SMC existent déjà
+        # (calculate_indicators appliqué UNE fois sur le DF complet par le
+        # validator). analyze_signal ne lit que les 51 dernières barres M15,
+        # les 21 dernières H4 et les 21 dernières M5 → on fenêtre pour éviter
+        # la copie O(n) du préfixe à chaque barre (sinon O(n²) → timeout).
+        precomputed = 'ob_bullish' in df_m15.columns
+        swings = None
+        if precomputed:
+            swings = self.df_cache.get(f'_smc_swings_{symbol_key}')
+            # Garde de cohérence : le cache doit correspondre au DF reçu
+            # (posé par le validator juste avant la simulation).
+            if swings is not None and (
+                    len(df_m15) == 0
+                    or df_m15.index[0] != swings.get('first_ts')
+                    or index_m15 >= swings.get('full_len', 0)):
+                swings = None
+
         # ✅ FIX: Slice M15 jusqu'à index seulement
-        df_m15_safe = df_m15.iloc[:index_m15+1].copy()
+        if precomputed:
+            _win = 80  # ≥ 51 barres lues par analyze_signal + marge
+            _start = max(0, index_m15 - _win + 1)
+            # Vue CoW (pandas 3) : pas de copie sauf si le tail fix écrit
+            df_m15_safe = df_m15.iloc[_start:index_m15+1]
+            index_m15 = index_m15 - _start  # index local dans la fenêtre
+        else:
+            df_m15_safe = df_m15.iloc[:index_m15+1].copy()
         signal_time_m15 = df_m15_safe.index[-1] if len(df_m15_safe) > 0 else datetime.now()
-        
+
         # ✅ FIX: Filter H4 - only CLOSED bars BEFORE M15 signal
         if df_h4 is not None and len(df_h4) > 0:
-            df_h4 = df_h4[df_h4.index < signal_time_m15].copy()
+            if precomputed and isinstance(df_h4.index, pd.DatetimeIndex) \
+                    and df_h4.index.is_monotonic_increasing \
+                    and isinstance(signal_time_m15, pd.Timestamp):
+                # analyze_signal ne lit que les 21 dernières H4 closes
+                pos = df_h4.index.searchsorted(signal_time_m15, side='left')
+                df_h4 = df_h4.iloc[max(0, pos - 30):pos]  # vue (lecture seule)
+            else:
+                df_h4 = df_h4[df_h4.index < signal_time_m15].copy()
             if len(df_h4) < 20:
                 return 'HOLD', 0, {'reason': 'Insufficient H4 before M15'}
-        
-        # ✅ FIX: Filter M5 - only bars BEFORE M15 signal  
+
+        # ✅ FIX: Filter M5 - only bars BEFORE M15 signal
         if df_m5 is not None and len(df_m5) > 0:
-            df_m5 = df_m5[df_m5.index < signal_time_m15].copy()
-        
+            if precomputed and isinstance(df_m5.index, pd.DatetimeIndex) \
+                    and df_m5.index.is_monotonic_increasing \
+                    and isinstance(signal_time_m15, pd.Timestamp):
+                # analyze_signal/check_m5_confirmation ne lisent que les 21 dernières M5
+                pos = df_m5.index.searchsorted(signal_time_m15, side='left')
+                df_m5 = df_m5.iloc[max(0, pos - 30):pos]  # vue (lecture seule)
+            else:
+                df_m5 = df_m5[df_m5.index < signal_time_m15].copy()
+
         df_m15 = df_m15_safe
-        
-        symbol_key = symbol.replace('.cash', '')
+        if swings is not None and len(df_m15_safe) > 0:
+            # Anti look-ahead : figer bos/choch des 5 dernières barres à
+            # l'état confirmé t-5 (voir _smc_prefix_tail_fix).
+            df_m15 = self._smc_prefix_tail_fix(df_m15, index_m15, _start, swings)
+
         config = self.symbol_configs.get(symbol_key)
         if not config or not config.get('enabled', False):
             return 'HOLD', 0, {'reason': f'{symbol} not configured'}
@@ -207,6 +251,95 @@ class SMC_ICT_LiquidityStrategy:
         except Exception as e:
             logger.error(f"❌ {self.name} get_signal error: {e}")
             return 'HOLD', 0, {'error': str(e)}
+
+    def _smc_prefix_tail_fix(self, df_win: pd.DataFrame, local_idx: int,
+                             window_start: int, swings: Dict) -> pd.DataFrame:
+        """
+        Anti look-ahead pour la branche pré-calculée (validation).
+
+        calculate_indicators() pré-calculé sur le DF complet donne des valeurs
+        IDENTIQUES au mode préfixe partout SAUF pour swing_*/bos_*/choch_* sur
+        les 5 dernières barres : la détection de swing est centrée ±5, donc un
+        swing aux positions t-4..t n'est pas confirmable sans le futur.
+
+        Ce fix réécrit bos_bullish/bos_bearish/choch_bullish/choch_bearish sur
+        les 5 dernières barres (seules colonnes non causales lues par
+        analyze_signal — via .iloc[-5:]) avec l'état des swings figé à t-5, en
+        répliquant EXACTEMENT la sémantique des boucles originales :
+        - BOS : ffill inclusif du dernier swing confirmé (position ≤ t-5),
+          déclenchement seulement si j ≥ 5 (range(5, n) original).
+        - CHoCH : slice POSITIONNELLE [max(0, j-30):j] sur la liste des swings
+          confirmés du préfixe (quirk historique — indexée par position BARRE,
+          pas par position dans la liste), déclenchement si j ≥ 15.
+
+        swings = arrays complets posés par le validator. Pour p ≤ t-5, le
+        swing centré du DF complet est identique à celui du préfixe (fenêtre
+        entièrement ≤ t) → la liste tronquée est exacte.
+        """
+        i = local_idx
+        if i < 5:
+            return df_win
+        gi = i + window_start  # position globale dans le DF complet
+
+        # Swings confirmés dans le préfixe : positions globales ≤ gi-5
+        k = bisect.bisect_right(swings['sh_pos'], gi - 5)
+        m = bisect.bisect_right(swings['sl_pos'], gi - 5)
+        shp = swings['sh_px'][:k]
+        slp = swings['sl_px'][:m]
+
+        c = df_win['close'].to_numpy()
+        j0 = max(0, gi - 4)
+        l0 = j0 - window_start          # position locale de j0
+        n_tail = gi - j0 + 1            # 1 à 5 barres à réécrire
+        jj = np.arange(j0, gi + 1)      # positions globales
+        lj = jj - window_start          # positions locales
+        c_j = c[lj]
+        c_jm1 = c[lj - 1]
+
+        # BOS — ffill inclusif : lsh/lsl constants sur la fenêtre (tous les
+        # swings confirmés ont une position ≤ gi-5 ≤ j). Garde j ≥ 5.
+        lsh = shp[-1] if k else np.nan
+        lsl = slp[-1] if m else np.nan
+        bos_bull = np.where((jj >= 5) & (c_j > lsh) & (c_jm1 <= lsh), 1.0, 0.0)
+        bos_bear = np.where((jj >= 5) & (c_j < lsl) & (c_jm1 >= lsl), 1.0, 0.0)
+
+        # CHoCH — quirk positionnel : slice [max(0, j-30):j] sur la LISTE des
+        # swings confirmés du préfixe, indexée par position BARRE j.
+        choch_bull = np.zeros(n_tail)
+        choch_bear = np.zeros(n_tail)
+        for u in range(n_tail):
+            j = gi - n_tail + 1 + u
+            if j < 15:
+                continue
+            rh = shp[max(0, j - 30):j]
+            rl = slp[max(0, j - 30):j]
+            if len(rh) >= 3 and len(rl) >= 3:
+                rh1, rh3 = rh[-1], rh[-3]
+                rl1, rl3 = rl[-1], rl[-3]
+                if (rh1 < rh3 or rl1 < rl3) and c_j[u] > rh1 and c_jm1[u] <= rh1:
+                    choch_bull[u] = 1.0
+                if (rh1 > rh3 or rl1 > rl3) and c_j[u] < rl1 and c_jm1[u] >= rl1:
+                    choch_bear[u] = 1.0
+
+        cols = df_win.columns
+        loc_bb = cols.get_loc('bos_bullish')
+        loc_bs = cols.get_loc('bos_bearish')
+        loc_cb = cols.get_loc('choch_bullish')
+        loc_cs = cols.get_loc('choch_bearish')
+        sl_ = slice(l0, l0 + n_tail)
+        # N'écrire que si les valeurs changent (CoW : l'écriture sur la vue
+        # déclenche la copie — inutile quand tout est déjà correct, cas
+        # majoritaire). Le parent n'est jamais muté (pandas 3 CoW).
+        if (np.array_equal(df_win.iloc[sl_, loc_bb].to_numpy(), bos_bull)
+                and np.array_equal(df_win.iloc[sl_, loc_bs].to_numpy(), bos_bear)
+                and np.array_equal(df_win.iloc[sl_, loc_cb].to_numpy(), choch_bull)
+                and np.array_equal(df_win.iloc[sl_, loc_cs].to_numpy(), choch_bear)):
+            return df_win
+        df_win.iloc[sl_, loc_bb] = bos_bull
+        df_win.iloc[sl_, loc_bs] = bos_bear
+        df_win.iloc[sl_, loc_cb] = choch_bull
+        df_win.iloc[sl_, loc_cs] = choch_bear
+        return df_win
     
     def calculate_sl_tp(self, signal: str, entry_price: float, atr: float,
                         indicators: Dict, symbol: str = "EURUSD", 

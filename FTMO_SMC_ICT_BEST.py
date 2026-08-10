@@ -314,128 +314,113 @@ SYMBOL_CONFIGS = {
 # ============================================================================
 
 def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
-    """Calcule tous les indicateurs techniques nécessaires"""
+    """Calcule tous les indicateurs techniques nécessaires (version vectorisée O(n)).
+
+    Sémantique strictement identique à l'ancienne version à boucles Python :
+    mêmes valeurs sur toutes les colonnes, y compris les quirks historiques
+    (swing centré ±5, BOS sur ffill inclusif, slice positionnelle CHoCH).
+    """
     df = df.copy()
-    
+    n = len(df)
+
     # Moyennes mobiles
     df['ma_fast'] = df['close'].rolling(window=20).mean()
     df['ma_slow'] = df['close'].rolling(window=50).mean()
-    
+
     # ATR (Average True Range)
     high_low = df['high'] - df['low']
     high_close = abs(df['high'] - df['close'].shift())
     low_close = abs(df['low'] - df['close'].shift())
     tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
     df['atr'] = tr.rolling(window=14).mean()
-    
-    # Swing High/Low
+
+    # Swing High/Low (rolling 20 — écrasés plus bas par la détection centrée ±5)
     df['swing_high'] = df['high'].rolling(window=20).max()
     df['swing_low'] = df['low'].rolling(window=20).min()
-    
-    # Order Blocks
-    df['ob_bullish'] = np.nan
-    df['ob_bearish'] = np.nan
-    
-    for i in range(3, len(df)):
-        # Bullish OB: bougie baissière suivie d'un mouvement haussier
-        if (df['close'].iloc[i-2] < df['open'].iloc[i-2] and
-            df['close'].iloc[i] > df['high'].iloc[i-2]):
-            df.iloc[i, df.columns.get_loc('ob_bullish')] = df['low'].iloc[i-2]
-        
-        # Bearish OB: bougie haussière suivie d'un mouvement baissier
-        if (df['close'].iloc[i-2] > df['open'].iloc[i-2] and
-            df['close'].iloc[i] < df['low'].iloc[i-2]):
-            df.iloc[i, df.columns.get_loc('ob_bearish')] = df['high'].iloc[i-2]
-    
+
+    o = df['open'].to_numpy()
+    h = df['high'].to_numpy()
+    l = df['low'].to_numpy()
+    c = df['close'].to_numpy()
+    idx = np.arange(n)
+
+    # Order Blocks (ancienne boucle range(3, n) : barre i-2 vs clôture i)
+    c2 = np.roll(c, 2); c2[:2] = np.nan
+    o2 = np.roll(o, 2); o2[:2] = np.nan
+    h2 = np.roll(h, 2); h2[:2] = np.nan
+    l2 = np.roll(l, 2); l2[:2] = np.nan
+    ob_bull_cond = (c2 < o2) & (c > h2) & (idx >= 3)
+    ob_bear_cond = (c2 > o2) & (c < l2) & (idx >= 3)
+    df['ob_bullish'] = np.where(ob_bull_cond, l2, np.nan)
+    df['ob_bearish'] = np.where(ob_bear_cond, h2, np.nan)
+
     # ===== IMPROVED MARKET STRUCTURE DETECTION =====
-    # Detect Swing Highs and Swing Lows first
-    df['swing_high'] = False
-    df['swing_low'] = False
-    df['swing_high_price'] = np.nan
-    df['swing_low_price'] = np.nan
-    
     lookback = 5  # bars before and after
-    for i in range(lookback, len(df) - lookback):
-        # Swing High: Current high is higher than lookback bars before AND after
-        if df['high'].iloc[i] == df['high'].iloc[i-lookback:i+lookback+1].max():
-            df.iloc[i, df.columns.get_loc('swing_high')] = True
-            df.iloc[i, df.columns.get_loc('swing_high_price')] = df['high'].iloc[i]
-        
-        # Swing Low: Current low is lower than lookback bars before AND after
-        if df['low'].iloc[i] == df['low'].iloc[i-lookback:i+lookback+1].min():
-            df.iloc[i, df.columns.get_loc('swing_low')] = True
-            df.iloc[i, df.columns.get_loc('swing_low_price')] = df['low'].iloc[i]
-    
-    # Break of Structure (BOS) - Structure Break Detection
-    # BOS = Close breaks through a swing high/low (structure break)
-    df['bos_bullish'] = 0.0
-    df['bos_bearish'] = 0.0
-    df['bos_bullish_price'] = np.nan
-    df['bos_bearish_price'] = np.nan
-    
-    last_swing_high = np.nan
-    last_swing_high_idx = -1
-    last_swing_low = np.nan
-    last_swing_low_idx = -1
-    
-    for i in range(lookback, len(df)):
-        # Update last significant swing points
-        if df['swing_high'].iloc[i]:
-            last_swing_high = df['swing_high_price'].iloc[i]
-            last_swing_high_idx = i
-        if df['swing_low'].iloc[i]:
-            last_swing_low = df['swing_low_price'].iloc[i]
-            last_swing_low_idx = i
-        
-        # BOS Bullish: Close breaks ABOVE last swing high
-        if not np.isnan(last_swing_high) and last_swing_high_idx >= 0:
-            if df['close'].iloc[i] > last_swing_high and df['close'].iloc[i-1] <= last_swing_high:
-                df.iloc[i, df.columns.get_loc('bos_bullish')] = 1.0
-                df.iloc[i, df.columns.get_loc('bos_bullish_price')] = last_swing_high
-        
-        # BOS Bearish: Close breaks BELOW last swing low
-        if not np.isnan(last_swing_low) and last_swing_low_idx >= 0:
-            if df['close'].iloc[i] < last_swing_low and df['close'].iloc[i-1] >= last_swing_low:
-                df.iloc[i, df.columns.get_loc('bos_bearish')] = 1.0
-                df.iloc[i, df.columns.get_loc('bos_bearish_price')] = last_swing_low
-    
-    # Change of Character (CHoCH) - Reversal Pattern Detection
-    # CHoCH = Break of swing point that reverses recent momentum direction
-    df['choch_bullish'] = 0.0
-    df['choch_bearish'] = 0.0
-    df['choch_bullish_price'] = np.nan
-    df['choch_bearish_price'] = np.nan
-    
-    for i in range(lookback * 3, len(df)):
-        # Get recent swing highs and lows
-        recent_highs = df[df['swing_high']].iloc[max(0, i-30):i]['swing_high_price']
-        recent_lows = df[df['swing_low']].iloc[max(0, i-30):i]['swing_low_price']
-        
-        if len(recent_highs) >= 3 and len(recent_lows) >= 3:
-            # Determine momentum by comparing last 3 swings
-            highs_declining = recent_highs.iloc[-1] < recent_highs.iloc[-3]
-            lows_declining = recent_lows.iloc[-1] < recent_lows.iloc[-3]
-            highs_rising = recent_highs.iloc[-1] > recent_highs.iloc[-3]
-            lows_rising = recent_lows.iloc[-1] > recent_lows.iloc[-3]
-            
-            # CHoCH Bullish: Downward momentum reversed by breaking swing high
-            if (highs_declining or lows_declining):
-                if df['close'].iloc[i] > recent_highs.iloc[-1] and df['close'].iloc[i-1] <= recent_highs.iloc[-1]:
-                    df.iloc[i, df.columns.get_loc('choch_bullish')] = 1.0
-                    df.iloc[i, df.columns.get_loc('choch_bullish_price')] = recent_highs.iloc[-1]
-            
-            # CHoCH Bearish: Upward momentum reversed by breaking swing low
-            if (highs_rising or lows_rising):
-                if df['close'].iloc[i] < recent_lows.iloc[-1] and df['close'].iloc[i-1] >= recent_lows.iloc[-1]:
-                    df.iloc[i, df.columns.get_loc('choch_bearish')] = 1.0
-                    df.iloc[i, df.columns.get_loc('choch_bearish_price')] = recent_lows.iloc[-1]
-    
+    win = 2 * lookback + 1
+    # Swing High: high[i] == max(high[i-5 .. i+5]) — rolling centré
+    # (NaN aux bords → False, comme l'ancienne boucle range(5, n-5))
+    roll_max_h = df['high'].rolling(window=win, center=True).max().to_numpy()
+    roll_min_l = df['low'].rolling(window=win, center=True).min().to_numpy()
+    swing_high = h == roll_max_h
+    swing_low = l == roll_min_l
+    swing_high_price = np.where(swing_high, h, np.nan)
+    swing_low_price = np.where(swing_low, l, np.nan)
+
+    df['swing_high'] = swing_high
+    df['swing_low'] = swing_low
+    df['swing_high_price'] = swing_high_price
+    df['swing_low_price'] = swing_low_price
+
+    # Break of Structure (BOS) — ffill inclusif : un swing sur la barre i
+    # compte pour le test de la barre i (comme l'ancienne boucle qui met à
+    # jour last_swing_* AVANT de tester la cassure).
+    lsh = pd.Series(swing_high_price).ffill().to_numpy()
+    lsl = pd.Series(swing_low_price).ffill().to_numpy()
+    prev_c = np.roll(c, 1)
+    if n:
+        prev_c[0] = np.nan
+    bos_bull = (c > lsh) & (prev_c <= lsh)   # NaN → False (barres 0..4 incluses)
+    bos_bear = (c < lsl) & (prev_c >= lsl)
+    df['bos_bullish'] = bos_bull.astype(float)
+    df['bos_bearish'] = bos_bear.astype(float)
+    df['bos_bullish_price'] = np.where(bos_bull, lsh, np.nan)
+    df['bos_bearish_price'] = np.where(bos_bear, lsl, np.nan)
+
+    # Change of Character (CHoCH) — réplique exacte du quirk historique :
+    # df[df['swing_high']].iloc[max(0, i-30):i] est une slice POSITIONNELLE
+    # sur la LISTE des swings (pas une fenêtre de 30 barres). Boucle numpy
+    # O(1) par barre au lieu d'un filtrage DataFrame O(n) par barre.
+    sh_list = swing_high_price[swing_high]
+    sl_list = swing_low_price[swing_low]
+    choch_bull = np.zeros(n)
+    choch_bear = np.zeros(n)
+    choch_bull_price = np.full(n, np.nan)
+    choch_bear_price = np.full(n, np.nan)
+    for i in range(lookback * 3, n):
+        rh = sh_list[max(0, i - 30):i]
+        rl = sl_list[max(0, i - 30):i]
+        if len(rh) >= 3 and len(rl) >= 3:
+            rh1, rh3 = rh[-1], rh[-3]
+            rl1, rl3 = rl[-1], rl[-3]
+            if (rh1 < rh3) or (rl1 < rl3):
+                if c[i] > rh1 and c[i - 1] <= rh1:
+                    choch_bull[i] = 1.0
+                    choch_bull_price[i] = rh1
+            if (rh1 > rh3) or (rl1 > rl3):
+                if c[i] < rl1 and c[i - 1] >= rl1:
+                    choch_bear[i] = 1.0
+                    choch_bear_price[i] = rl1
+    df['choch_bullish'] = choch_bull
+    df['choch_bearish'] = choch_bear
+    df['choch_bullish_price'] = choch_bull_price
+    df['choch_bearish_price'] = choch_bear_price
+
     # ===== END MARKET STRUCTURE DETECTION =====
-    
+
     # Liquidité
     df['liq_high'] = df['high'].rolling(window=20).max()
     df['liq_low'] = df['low'].rolling(window=20).min()
-    
+
     return df
 
 
@@ -528,7 +513,10 @@ def analyze_signal(df_h4: pd.DataFrame, df_m15: pd.DataFrame, df_m5: pd.DataFram
     
     # 🛡️ FILTRE PRIX ACTUEL: Vérifier les 3 dernières bougies H4
     last_3_h4 = h4_recent.iloc[-3:]
-    bullish_candles = sum(1 for _, c in last_3_h4.iterrows() if c['close'] > c['open'])
+    # (équivalent exact de l'ancien iterrows, en Python pur sur numpy)
+    _l3c = last_3_h4['close'].to_numpy()
+    _l3o = last_3_h4['open'].to_numpy()
+    bullish_candles = sum(1 for u in range(len(_l3c)) if _l3c[u] > _l3o[u])
     bearish_candles = 3 - bullish_candles
     
     # Calculer le mouvement récent en %
@@ -864,7 +852,11 @@ def check_m5_confirmation(signal: str, df_m5: pd.DataFrame, current_time) -> boo
     prev_candle = m5_recent.iloc[-2]
     
     # Calcul de la taille moyenne des bougies (évite doji)
-    avg_body = m5_recent.apply(lambda x: abs(x['close'] - x['open']), axis=1).mean()
+    # (équivalent exact de l'ancien apply(axis=1), en Python pur sur numpy —
+    #  même ordre séquentiel, même arrondi float)
+    _mc = m5_recent['close'].to_numpy()
+    _mo = m5_recent['open'].to_numpy()
+    avg_body = sum(abs(_mc[u] - _mo[u]) for u in range(len(_mc))) / len(_mc)
     last_body = abs(last_candle['close'] - last_candle['open'])
     
     # Filtre: ignorer les petites bougies (doji) - besoin d'au moins 25% de la moyenne

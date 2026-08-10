@@ -69,6 +69,14 @@ RSI_RANGE_LO     = 35
 RSI_RANGE_HI     = 65
 _daily_signals: Dict[str, int] = {}
 
+# Colonnes pré-calculées par StrategyValidator._ensure_qnn_columns (validation
+# uniquement) — ordre EXACT des features RF (cf. _build_features). En live ces
+# colonnes sont absentes et les helpers recalculent comme avant.
+_QNN_FEAT_COLS = [
+    "qnn_f_qwi_norm", "qnn_f_qwi_cross", "qnn_f_rsi14",
+    "qnn_f_ema_spread", "qnn_f_macd_hist_norm", "qnn_f_vol_ratio",
+]
+
 
 # ── QWI + feature engineering ─────────────────────────────────────────────────
 
@@ -212,18 +220,135 @@ def _predict_regime(symbol: str, df_h4: pd.DataFrame) -> Tuple[int, float]:
       +1 BULL  if P(up) >= RF_PROBA_MIN  AND  H4 EMA21 > EMA55  AND  ATR expanding
       -1 BEAR  if P(up) <= 1-RF_PROBA_MIN AND H4 EMA21 < EMA55  AND  ATR expanding
        0 NEUTRAL otherwise
+
+    Si la trame H4 complète a été injectée par le validateur
+    (_set_validation_h4_context), le cache est rempli pour TOUTES les
+    longueurs en UNE passe batchée (~5 s pour 10k lignes au lieu de
+    ~13 ms × ~18 000 appels mono-ligne en IS+WF → timeout 600 s du combo,
+    run 2026-08-10).
+    EN LIVE ce cache est INACTIF : la dernière barre H4 évolue à longueur
+    constante (contenu différent) → comportement live 100% inchangé.
     """
+    precomputed = _QNN_FEAT_COLS[0] in df_h4.columns
+    if precomputed:
+        h4_len = len(df_h4)
+        key = (symbol, h4_len)
+        cached = _PRED_CACHE.get(key)
+        if cached is not None:
+            return cached
+        full = _FULL_H4_CTX.get(symbol)
+        if (
+            full is not None
+            and h4_len <= len(full)
+            and _QNN_FEAT_COLS[0] in full.columns
+        ):
+            _batch_fill_pred_cache(symbol, df_h4, full)
+            hit = _PRED_CACHE.get(key)
+            if hit is not None:
+                return hit
+        result = _predict_regime_uncached(symbol, df_h4, precomputed=True)
+        _PRED_CACHE[key] = result
+        return result
+    return _predict_regime_uncached(symbol, df_h4, precomputed=False)
+
+
+# Cache de prédiction validation : (symbol, h4_len) -> (direction, acc).
+# Une entrée PAR longueur de préfixe : en walk-forward chaque fenêtre repart
+# en arrière — un cache mono-entrée ratait ~18 000 frontières H4 (IS+WF).
+_PRED_CACHE: Dict[Tuple[str, int], Tuple[int, float]] = {}
+
+# Trame H4 complète pré-calculée injectée par le validateur (jamais en live)
+# pour le remplissage batch de _PRED_CACHE.
+_FULL_H4_CTX: Dict[str, pd.DataFrame] = {}
+
+
+def _set_validation_h4_context(symbol: str, df_h4: pd.DataFrame) -> None:
+    """Validation uniquement : enregistre la trame H4 complète et invalide
+    le cache de prédictions (nouvelle donnée → nouvelles prédictions)."""
+    _FULL_H4_CTX[symbol] = df_h4
+    _PRED_CACHE.clear()
+
+
+def _batch_fill_pred_cache(symbol: str, df_h4_prefix: pd.DataFrame,
+                           full: pd.DataFrame) -> None:
+    """Remplit _PRED_CACHE pour toutes les longueurs de préfixe de `full`
+    en une seule passe predict_proba batchée.
+
+    Le modèle vient de _train_or_load(symbol, df_h4_prefix) — le MÊME appel
+    que le chemin mono-ligne → même instance (cache 24 h, random_state=42).
+    La direction est recalculée ligne par ligne avec la logique exacte de
+    _predict_regime_uncached (seuils RF_PROBA_MIN, tendance EMA21/EMA55,
+    expansion ATR, garde NaN). Les probas batchées peuvent différer du mode
+    mono-ligne à ~1e-16 (ordre de sommation parallèle) — sans effet sur les
+    seuils 0.52/0.48.
+    """
+    model, acc, classes = _train_or_load(symbol, df_h4_prefix)
+    if model is None or classes is None:
+        return
+
+    n = len(full)
+    if n == 0:
+        return
+    feat = full[_QNN_FEAT_COLS].to_numpy()
+    nan_mask = np.isnan(feat).any(axis=1)
+
+    probas = model.predict_proba(feat)
+    idx_up = classes.index(1) if 1 in classes else 1
+    p_up = probas[:, idx_up]
+
+    ema21 = full["qnn_ema21"].to_numpy()
+    ema55 = full["qnn_ema55"].to_numpy()
+    atr_now = full["qnn_atr"].to_numpy()
+    atr_avg = full["qnn_atr20"].to_numpy()
+
+    # Réplique exacte de la logique mono-ligne (l'ordre des gardes est sans
+    # effet : chaque garde force 0 indépendamment).
+    direction = np.where(
+        p_up >= RF_PROBA_MIN, 1,
+        np.where(p_up <= 1 - RF_PROBA_MIN, -1, 0),
+    )
+    trend = np.where(ema21 > ema55, 1, -1)  # NaN > x → False → -1 (comme Python)
+    direction = np.where(trend != direction, 0, direction)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = atr_now / atr_avg
+    contracting = (atr_avg > 0) & (ratio < ATR_EXP_MIN)  # NaN → False (idem Python)
+    direction = np.where(contracting, 0, direction)
+    direction = np.where(nan_mask, 0, direction)
+
+    for j in range(n):
+        _PRED_CACHE[(symbol, j + 1)] = (int(direction[j]), acc)
+
+
+def _predict_regime_uncached(symbol: str, df_h4: pd.DataFrame,
+                             precomputed: bool) -> Tuple[int, float]:
     model, acc, classes = _train_or_load(symbol, df_h4)
     if model is None or classes is None:
         return 0, 0.0
 
-    feat = _build_features(df_h4)
-    last_feat = feat.iloc[-1:].values
+    if precomputed:
+        # Fast path validation : features pré-calculées sur le DF complet.
+        # Toutes causales (ewm/rolling trailing) → valeur à la dernière ligne
+        # IDENTIQUE au recalcul sur le préfixe.
+        last_feat = df_h4[_QNN_FEAT_COLS].iloc[-1:].values
+    else:
+        feat = _build_features(df_h4)
+        last_feat = feat.iloc[-1:].values
     if np.any(np.isnan(last_feat)):
         return 0, acc
 
     idx_up  = classes.index(1) if 1 in classes else 1
-    probas  = model.predict_proba(last_feat)[0]
+    if precomputed:
+        # n_jobs=1 : ~5x moins d'overhead joblib sur appel unitaire. Les
+        # probas peuvent différer du mode live à ~1e-16 près (ordre de
+        # sommation parallèle) — sans effet sur les seuils 0.52/0.48.
+        prev_njobs = model.n_jobs
+        model.n_jobs = 1
+        try:
+            probas = model.predict_proba(last_feat)[0]
+        finally:
+            model.n_jobs = prev_njobs
+    else:
+        probas = model.predict_proba(last_feat)[0]
     p_up    = float(probas[idx_up])
 
     # Directional signal from binary RF
@@ -235,16 +360,24 @@ def _predict_regime(symbol: str, df_h4: pd.DataFrame) -> Tuple[int, float]:
         return 0, acc
 
     # H4 EMA trend must align
-    ema21 = float(df_h4["close"].ewm(span=21, adjust=False).mean().iloc[-1])
-    ema55 = float(df_h4["close"].ewm(span=55, adjust=False).mean().iloc[-1])
+    if "qnn_ema21" in df_h4.columns:
+        ema21 = float(df_h4["qnn_ema21"].iloc[-1])
+        ema55 = float(df_h4["qnn_ema55"].iloc[-1])
+    else:
+        ema21 = float(df_h4["close"].ewm(span=21, adjust=False).mean().iloc[-1])
+        ema55 = float(df_h4["close"].ewm(span=55, adjust=False).mean().iloc[-1])
     h4_trend = 1 if ema21 > ema55 else -1
     if h4_trend != direction:
         return 0, acc
 
     # H4 ATR must be expanding (momentum conditions)
-    atr_h4  = _atr(df_h4, 14)
-    atr_now = float(atr_h4.iloc[-1])
-    atr_avg = float(atr_h4.rolling(20).mean().iloc[-1])
+    if "qnn_atr" in df_h4.columns:
+        atr_now = float(df_h4["qnn_atr"].iloc[-1])
+        atr_avg = float(df_h4["qnn_atr20"].iloc[-1])
+    else:
+        atr_h4  = _atr(df_h4, 14)
+        atr_now = float(atr_h4.iloc[-1])
+        atr_avg = float(atr_h4.rolling(20).mean().iloc[-1])
     if atr_avg > 0 and (atr_now / atr_avg) < ATR_EXP_MIN:
         return 0, acc
 
@@ -255,11 +388,19 @@ def _predict_regime(symbol: str, df_h4: pd.DataFrame) -> Tuple[int, float]:
 
 def _qwi_crossover(df: pd.DataFrame) -> int:
     """Returns +1/-1 on QWI cross, 0 if no cross last bar."""
-    q = _qwi(df)
-    if len(q) < 3:
-        return 0
-    prev_above = q["qwi"].iloc[-3] > q["qwi_sig"].iloc[-3]
-    curr_above = q["qwi"].iloc[-2] > q["qwi_sig"].iloc[-2]
+    if "qnn_qwi" in df.columns:
+        if len(df) < 3:
+            return 0
+        qwi_arr = df["qnn_qwi"].to_numpy()
+        sig_arr = df["qnn_qwi_sig"].to_numpy()
+        prev_above = qwi_arr[-3] > sig_arr[-3]
+        curr_above = qwi_arr[-2] > sig_arr[-2]
+    else:
+        q = _qwi(df)
+        if len(q) < 3:
+            return 0
+        prev_above = q["qwi"].iloc[-3] > q["qwi_sig"].iloc[-3]
+        curr_above = q["qwi"].iloc[-2] > q["qwi_sig"].iloc[-2]
     if not prev_above and curr_above:
         return 1
     if prev_above and not curr_above:
@@ -270,8 +411,12 @@ def _qwi_crossover(df: pd.DataFrame) -> int:
 def _ema_pullback_ok(df: pd.DataFrame) -> bool:
     """Price within EMA21 +/- EMA_PULL_MULT * ATR (pullback zone)."""
     close = float(df["close"].iloc[-2])
-    ema21 = float(df["close"].ewm(span=21, adjust=False).mean().iloc[-2])
-    atr   = float(_atr(df, 14).iloc[-2])
+    if "qnn_ema21" in df.columns and "qnn_atr" in df.columns:
+        ema21 = float(df["qnn_ema21"].iloc[-2])
+        atr   = float(df["qnn_atr"].iloc[-2])
+    else:
+        ema21 = float(df["close"].ewm(span=21, adjust=False).mean().iloc[-2])
+        atr   = float(_atr(df, 14).iloc[-2])
     if np.isnan(ema21) or np.isnan(atr) or atr <= 0:
         return True  # don't block if data unavailable
     return abs(close - ema21) <= EMA_PULL_MULT * atr
@@ -279,7 +424,10 @@ def _ema_pullback_ok(df: pd.DataFrame) -> bool:
 
 def _rsi_range_ok(df: pd.DataFrame) -> bool:
     """RSI must be in [RSI_RANGE_LO, RSI_RANGE_HI] — not extended."""
-    rsi_val = float(_rsi(df["close"], 14).iloc[-2])
+    if "qnn_rsi" in df.columns:
+        rsi_val = float(df["qnn_rsi"].iloc[-2])
+    else:
+        rsi_val = float(_rsi(df["close"], 14).iloc[-2])
     if np.isnan(rsi_val):
         return True
     return RSI_RANGE_LO <= rsi_val <= RSI_RANGE_HI
@@ -289,7 +437,10 @@ def _displacement_candle(df_m5: pd.DataFrame, direction: int) -> bool:
     """Last completed M5 candle body >= 0.8x ATR in trade direction."""
     if df_m5 is None or len(df_m5) < 15:
         return True
-    atr_val = float(_atr(df_m5, 14).iloc[-2])
+    if "qnn_atr" in df_m5.columns:
+        atr_val = float(df_m5["qnn_atr"].iloc[-2])
+    else:
+        atr_val = float(_atr(df_m5, 14).iloc[-2])
     c = df_m5.iloc[-2]
     body = abs(float(c["close"]) - float(c["open"]))
     if atr_val <= 0 or np.isnan(atr_val):
@@ -359,7 +510,10 @@ class QNNRegimeStrategy(BaseStrategy):
 
         # ── STEP 4: M15 RSI in valid range [35-65] ────────────────────────────
         if not _rsi_range_ok(df):
-            rsi_val = round(float(_rsi(df["close"], 14).iloc[-2]), 1)
+            if "qnn_rsi" in df.columns:
+                rsi_val = round(float(df["qnn_rsi"].iloc[-2]), 1)
+            else:
+                rsi_val = round(float(_rsi(df["close"], 14).iloc[-2]), 1)
             return _hold([f"QNN: RSI {rsi_val} outside [35-65]"])
 
         # ── STEP 5: M5 displacement candle ────────────────────────────────────
@@ -373,7 +527,10 @@ class QNNRegimeStrategy(BaseStrategy):
             return _hold([f"QNN: daily cap {count}/{MAX_DAILY}"])
 
         # ── STEP 7: build SL / TP ─────────────────────────────────────────────
-        atr_m15 = float(_atr(df, 14).iloc[-2])
+        if "qnn_atr" in df.columns:
+            atr_m15 = float(df["qnn_atr"].iloc[-2])
+        else:
+            atr_m15 = float(_atr(df, 14).iloc[-2])
         entry   = float(df["close"].iloc[-1])
         if atr_m15 <= 0 or np.isnan(atr_m15):
             return _hold(["QNN: ATR invalid"])

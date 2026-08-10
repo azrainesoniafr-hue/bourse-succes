@@ -244,6 +244,13 @@ def _safe_filter_by_time(df, current_time):
         return df
     if not hasattr(df, 'index'):
         return df
+    # Anti-O(n²) : les 2 appelants (_gate1_h4_bias, _check_mtf_confirmation)
+    # ne lisent que les ~21 dernières barres du résultat. Le masque booléen
+    # sur l'index COMPLET à chaque barre de simulation coûtait O(n) → O(n²)
+    # (M5 = 450k barres → timeout 600 s, run 2026-08-10). 1000 barres
+    # couvrent très largement les lectures en queue.
+    if len(df) > 1000:
+        df = df.iloc[-1000:]
     idx0 = df.index[0]
     if isinstance(idx0, (int, float, np.integer)):
         ts = int(current_time.timestamp()) if hasattr(current_time, 'timestamp') else current_time

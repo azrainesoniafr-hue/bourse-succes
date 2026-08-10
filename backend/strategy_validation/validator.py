@@ -74,6 +74,12 @@ RISK_PCT = 0.5      # 0.5% per trade
 WARMUP_BARS = 50    # Skip first N bars for indicator warm-up
 COOLDOWN_BARS = 16  # Bars between trades (≈4 h for M15)
 
+# Stratégies déléguant à smc_ict_liquidity.get_signal() — nécessitent le
+# pré-calcul calculate_indicators (sinon O(n²) → timeout 600s systématique).
+SMC_PRECOMPUTE_STRATEGIES = frozenset({
+    "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_LIQUIDITY", "SMC_ICT_BEST",
+})
+
 
 class StrategyValidator:
     """Run the 4 anti-overfit validation tests for one strategy × symbol pair."""
@@ -106,6 +112,20 @@ class StrategyValidator:
         df_m15 = self.loader.load(symbol, "M15")
         if df_m15 is None or len(df_m15) < WARMUP_BARS + 20:
             return self._error_result(strategy_name, symbol, "Insufficient M15 data")
+
+        # Pré-calcul unique des colonnes d'indicateurs pour TOUT le combo
+        # (IS + ~71 fenêtres WF). Sinon chaque appel _simulate refaisait le
+        # pré-calcul sur sa copie privée → 72× le coût (ex. QNN_REGIME :
+        # 5× rolling.apply WMA sur 150k barres ≈ 2,4 s × 72 ≈ 170 s de pur
+        # pré-calcul → timeout 600 s du combo, run du 2026-08-10).
+        # _simulate refait les mêmes appels de façon idempotente (gardes sur
+        # colonnes existantes) → no-op, résultats inchangés.
+        df_m15 = self._ensure_indicator_columns(df_m15)
+        if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
+            df_m15 = self._ensure_smc_columns(df_m15)
+            self._cache_smc_swings(df_m15, symbol)
+        if strategy_name == "QNN_REGIME":
+            df_m15 = self._ensure_qnn_columns(df_m15, "M15")
 
         runtime_context = self._load_runtime_context(strategy_name, symbol)
 
@@ -270,6 +290,126 @@ class StrategyValidator:
             df["adx"] = dx.ewm(alpha=1 / n, adjust=False).mean()
         return df
 
+    @staticmethod
+    def _ensure_smc_columns(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+        """
+        Pré-calcule les indicateurs SMC/ICT en une seule passe O(n) pour les
+        stratégies SMC_ICT* (SMCICT*Strategy délègue à
+        smc_ict_liquidity.get_signal, qui sinon rappelle calculate_indicators()
+        sur le préfixe COMPLET à chaque barre → O(n²) → timeout 600s ;
+        constaté : SMC_ICT_LIQUIDITY ×8, SMC_ICT_BEST ×6, run du 2026-08-10).
+
+        Toutes les colonnes produites sont causales (identiques en mode
+        préfixe) SAUF bos_*/choch_*/swing_* sur les 5 dernières barres —
+        les swings sont centrés ±5. get_signal() applique un "tail fix" qui
+        fige l'état des swings à t-5 via le cache posé par _cache_smc_swings.
+        Pour toute position p ≤ t-5, le swing centré calculé sur le DF
+        complet est IDENTIQUE à celui du préfixe iloc[:t+1] (fenêtre
+        entièrement ≤ t), donc les arrays complets tronqués à p ≤ t-5
+        reproduisent exactement la liste des swings du préfixe.
+
+        NB : les arrays ne sont PAS stockés dans df.attrs — pandas deepcopy
+        les attrs à chaque slice/finalize (O(n) par barre → O(n²)).
+        """
+        if df is None or "ob_bullish" in df.columns:
+            return df
+        try:
+            from FTMO_SMC_ICT_BEST import calculate_indicators
+        except ImportError:
+            return df
+        return calculate_indicators(df)
+
+    @staticmethod
+    def _cache_smc_swings(df_m15: pd.DataFrame, symbol: str) -> None:
+        """
+        Pose les arrays de swings complets du M15 enrichi dans le cache du
+        singleton smc_ict_liquidity (clé par symbole) pour le tail fix
+        anti-look-ahead de get_signal(). Appelé une fois par run dans
+        _simulate, après _ensure_smc_columns.
+        """
+        if not isinstance(df_m15, pd.DataFrame) or "swing_high" not in df_m15.columns:
+            return
+        try:
+            from smc_ict_liquidity_strategy import smc_ict_liquidity
+        except ImportError:
+            return
+        sh = df_m15["swing_high"].to_numpy(dtype=bool)
+        sl = df_m15["swing_low"].to_numpy(dtype=bool)
+        shp = df_m15["swing_high_price"].to_numpy(dtype=float)
+        slp = df_m15["swing_low_price"].to_numpy(dtype=float)
+        smc_ict_liquidity.df_cache[f"_smc_swings_{symbol}"] = {
+            "sh_pos": np.flatnonzero(sh),
+            "sh_px": shp[sh],
+            "sl_pos": np.flatnonzero(sl),
+            "sl_px": slp[sl],
+            "full_len": len(df_m15),
+            "first_ts": df_m15.index[0] if len(df_m15) else None,
+        }
+
+    @staticmethod
+    def _ensure_qnn_columns(df: Optional[pd.DataFrame], tf_name: str) -> Optional[pd.DataFrame]:
+        """
+        Pré-calcule les colonnes QNN_REGIME en une seule passe O(n).
+
+        Sans ce pré-calcul, chaque barre de validation recalcule
+        _build_features (5× rolling.apply WMA) + ewm/ATR/RSI sur le préfixe
+        COMPLET → O(n²) → timeout 600s (QNN_REGIME, run du 2026-08-10).
+
+        Tous les indicateurs sont causaux (ewm / rolling trailing / diff /
+        shift) : la valeur à la position i calculée sur le DF complet est
+        EXACTEMENT celle d'un recalcul sur iloc[:i+1] → aucun tail fix requis
+        (contrairement aux swings centrés SMC). _train_or_load N'EST PAS
+        modifié (cache TTL 24h wall-clock, entraînement sur préfixe inchangé).
+
+        Le df passé est toujours une copie privée (sortie de
+        _ensure_indicator_columns) → mutation in-place sûre.
+        """
+        if df is None or len(df) == 0:
+            return df
+        try:
+            from strategies.implementations.qnn_regime_strategy import (
+                _qwi, _atr, _rsi, _macd_hist, _QNN_FEAT_COLS,
+            )
+        except ImportError:
+            return df
+        tf = (tf_name or "").upper()
+        if tf == "H4":
+            if _QNN_FEAT_COLS[0] in df.columns:
+                return df
+            atr    = _atr(df, 14)
+            qwi_df = _qwi(df)
+            rsi    = _rsi(df["close"], 14)
+            ema21  = df["close"].ewm(span=21, adjust=False).mean()
+            ema55  = df["close"].ewm(span=55, adjust=False).mean()
+            macdh  = _macd_hist(df["close"])
+            atr20  = atr.rolling(20).mean()
+            atr_nz   = atr.replace(0, np.nan)
+            close_nz = df["close"].replace(0, np.nan)
+            df["qnn_f_qwi_norm"]       = qwi_df["qwi"] / atr_nz
+            df["qnn_f_qwi_cross"]      = np.sign(qwi_df["qwi"] - qwi_df["qwi_sig"])
+            df["qnn_f_rsi14"]          = rsi / 100.0
+            df["qnn_f_ema_spread"]     = (ema21 - ema55) / close_nz
+            df["qnn_f_macd_hist_norm"] = macdh / atr_nz
+            df["qnn_f_vol_ratio"]      = atr / atr20.replace(0, np.nan)
+            df["qnn_ema21"] = ema21
+            df["qnn_ema55"] = ema55
+            df["qnn_atr"]   = atr
+            df["qnn_atr20"] = atr20
+        elif tf == "M15":
+            if "qnn_qwi" in df.columns:
+                return df
+            qwi_df = _qwi(df)
+            df["qnn_qwi"]     = qwi_df["qwi"]
+            df["qnn_qwi_sig"] = qwi_df["qwi_sig"]
+            df["qnn_ema21"]   = df["close"].ewm(span=21, adjust=False).mean()
+            df["qnn_atr"]     = _atr(df, 14)
+            df["qnn_rsi"]     = _rsi(df["close"], 14)
+        elif tf == "M5":
+            if "qnn_atr" in df.columns:
+                return df
+            df["qnn_atr"] = _atr(df, 14)
+        return df
+
     def _load_runtime_context(self, strategy_name: str, symbol: str) -> Dict[str, Any]:
         runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
 
@@ -277,7 +417,21 @@ class StrategyValidator:
         for tf_name in sorted(set(runtime_spec.get("timeframes", {}).values())):
             tf_df = self.loader.load(symbol, tf_name)
             if isinstance(tf_df, pd.DataFrame) and not tf_df.empty:
-                timeframes[tf_name] = self._ensure_indicator_columns(tf_df)
+                tf_df = self._ensure_indicator_columns(tf_df)
+                if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
+                    tf_df = self._ensure_smc_columns(tf_df)
+                if strategy_name == "QNN_REGIME":
+                    tf_df = self._ensure_qnn_columns(tf_df, tf_name)
+                timeframes[tf_name] = tf_df
+
+        if strategy_name == "QNN_REGIME" and "H4" in timeframes:
+            # Trame H4 complète → remplissage batch du cache de prédictions
+            # RF (1 passe au lieu de ~18 000 appels mono-ligne en IS+WF →
+            # timeout 600 s du combo, run 2026-08-10). Validation uniquement.
+            from strategies.implementations.qnn_regime_strategy import (
+                _set_validation_h4_context,
+            )
+            _set_validation_h4_context(symbol, timeframes["H4"])
 
         basket_data: Dict[str, pd.DataFrame] = {}
         basket_cfg = runtime_spec.get("basket")
@@ -425,6 +579,11 @@ class StrategyValidator:
         bar_progress_start/end: maps bar progress to a pct sub-range.
         """
         df_m15 = self._ensure_indicator_columns(df_m15)
+        if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
+            df_m15 = self._ensure_smc_columns(df_m15)
+            self._cache_smc_swings(df_m15, symbol)
+        if strategy_name == "QNN_REGIME":
+            df_m15 = self._ensure_qnn_columns(df_m15, "M15")
 
         if end_idx is None:
             end_idx = len(df_m15)

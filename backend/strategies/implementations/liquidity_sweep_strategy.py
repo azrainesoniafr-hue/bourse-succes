@@ -83,7 +83,14 @@ def _h4_ema200_direction(df_h4: Optional[pd.DataFrame]) -> Tuple[str, float]:
         return "UNKNOWN", 0.0
     try:
         close = df_h4["close"]
-        ema   = close.ewm(span=200, adjust=False).mean()
+        # Fast path : colonne ema_200 pré-calculée (validator/backtest) —
+        # ewm(adjust=False) causal → valeurs identiques au recalcul sur
+        # tranche. Sans elle, l'ewm(span=200) était recalculé sur toute la
+        # tranche H4 à CHAQUE barre → O(n²) → timeout 600 s (run 2026-08-10).
+        if "ema_200" in df_h4.columns and pd.notna(df_h4["ema_200"].iloc[-1]):
+            ema = df_h4["ema_200"]
+        else:
+            ema   = close.ewm(span=200, adjust=False).mean()
         last10_close = close.iloc[-10:].values
         last10_ema   = ema.iloc[-10:].values
         above        = sum(c > e for c, e in zip(last10_close, last10_ema))
@@ -173,6 +180,11 @@ def _get_key_levels(df: pd.DataFrame, df_h4: Optional[pd.DataFrame]
     # Previous day H/L from M15 data
     try:
         if hasattr(df.index[0], "hour"):
+            # Anti-O(n²) : la fenêtre [today-1j, today) = 96 barres M15 est
+            # toujours contenue dans les 300 dernières (75 h) — le masque sur
+            # l'index COMPLET à chaque barre coûtait O(n) → timeout 600 s.
+            if len(df) > 300:
+                df = df.iloc[-300:]
             idx   = df.index
             today = pd.Timestamp(idx[-1]).normalize()
             yesterday_mask = (idx >= today - pd.Timedelta(days=1)) & (idx < today)
