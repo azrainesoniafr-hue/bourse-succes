@@ -178,6 +178,8 @@ def copy_rates_from_pos(symbol: str, timeframe: int, start_pos: int, count: int)
         "EURGBP": 0.8600,
         "GBPCHF": 1.1300,
         "EURCHF": 0.9700,
+        "USOIL.cash": 72.50,
+        "UKOIL.cash": 76.00,
     }.get(symbol, 1.0)
     
     # If symbol not found, try to get a reasonable price based on symbol pattern

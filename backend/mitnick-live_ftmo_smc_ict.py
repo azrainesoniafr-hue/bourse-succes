@@ -32,12 +32,13 @@ import signal as sig
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from FTMO_SMC_ICT_BEST import (
-    calculate_indicators, 
-    analyze_signal, 
+    calculate_indicators,
+    analyze_signal,
     calculate_sl_tp,
     SYMBOL_CONFIGS,
     BLOCKED_DAYS
 )
+from config.settings import get_settings
 
 # Configuration logging
 logging.basicConfig(
@@ -63,7 +64,7 @@ DAILY_LOSS_LIMIT = -4.0  # -4% = stop pour aujourd'hui
 TOTAL_LOSS_LIMIT = -8.0  # -8% = stop définitif
 
 # MT5 Bridge
-MT5_BRIDGE_URL = "http://localhost:5000"
+MT5_BRIDGE_URL = get_settings().bridge_url
 
 # Intervalles
 CHECK_INTERVAL = 60  # Vérifier chaque minute

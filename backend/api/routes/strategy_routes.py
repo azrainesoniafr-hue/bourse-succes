@@ -13,6 +13,19 @@ router = APIRouter(tags=["Strategies"])
 
 # Strategy metadata (descriptions, default timeframes, etc.)
 STRATEGY_DETAILS = {
+    "TREND_RSI_PULLBACK": {
+        "description": "Trend RSI Pullback — M15 breakout/pullback entries in H4 trend direction. Uses H4 bias filter with ATR-based risk targets and daily trade caps.",
+        "fixed_timeframe": "M15",
+        "default_timeframe": "M15",
+        "allowed_timeframes": ["M15"],
+        "supported_symbols": ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US30.cash", "US100.cash", "AUDUSD"],
+        "mtf_info": {
+            "main_tf": "M15",
+            "mtf_used": ["H4", "M15"],
+            "description": "H4 trend bias → M15 breakout/pullback trigger with ATR-based SL/TP"
+        },
+        "category": "Trend Following"
+    },
     "MovingAverage": {
         "description": "Classic dual moving average crossover strategy with trend confirmation",
         "fixed_timeframe": None,
@@ -308,6 +321,19 @@ STRATEGY_DETAILS = {
             "description": "H4 bias + NY killzone timing + M5 Judas sweep/MSS/displacement + FVG/OTE confluence"
         },
         "category": "Smart Money (ICT/Judas)"
+    },
+    "QNN_REGIME": {
+        "description": "QNN Regime — H4 regime detection plus M15 quantum-wave confirmation with M5 displacement entry. Uses RF-style regime scoring, EMA pullback filtering, and ATR-based risk logic.",
+        "fixed_timeframe": "M15",
+        "default_timeframe": "M15",
+        "allowed_timeframes": ["M15"],
+        "supported_symbols": ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US30.cash", "US100.cash", "AUDUSD"],
+        "mtf_info": {
+            "main_tf": "M15",
+            "mtf_used": ["H4", "M15", "M5"],
+            "description": "H4 regime filter → M15 QWI pullback setup → M5 displacement confirmation"
+        },
+        "category": "Quantitative (Regime)"
     },
     "ORB_LONDON_OPEN": {
         "description": "London Opening Range Breakout — builds the 07:00-07:15 UTC range on M5, "

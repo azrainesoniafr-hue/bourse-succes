@@ -1,0 +1,229 @@
+{
+  "meta": {
+    "start_date": "2025-12-01",
+    "end_date": "2025-12-07",
+    "timeframe": "M15",
+    "initial_capital": 100000.0,
+    "risk_per_trade": 0.5,
+    "slippage_mode": "worst_case",
+    "execution_delay_bars": 0,
+    "seed": 42,
+    "run_at": "2026-08-08T18:37:13.522324"
+  },
+  "results": [
+    {
+      "strategy": "RSI",
+      "symbol": "EURUSD",
+      "total_trades": 4,
+      "win_rate": 25.0,
+      "total_return": -1.13,
+      "final_capital": 98871.42,
+      "max_drawdown": 1.13,
+      "sharpe_ratio": -10.16,
+      "profit_factor": 0.3,
+      "trades_sha256": "273e707d936c90551db18b38c01bd69c6ea016350df768c02140c70ff5bd983c",
+      "trades": [
+        {
+          "entry_time": "2025-12-01T12:45:00+00:00",
+          "exit_time": "2025-12-01T13:15:00+00:00",
+          "entry_price": 1.16273,
+          "exit_price": 1.16159,
+          "lot_size": 4.72,
+          "pnl": -538.0800000000665,
+          "return_pct": -107.6160000000133,
+          "exit_reason": "stop_loss",
+          "signal_type": "buy",
+          "spread_cost": 0.009436981132075202,
+          "slippage_cost": 28.310943396225603
+        },
+        {
+          "entry_time": "2025-12-02T16:00:00+00:00",
+          "exit_time": "2025-12-02T20:00:00+00:00",
+          "entry_price": 1.16235,
+          "exit_price": 1.16351,
+          "lot_size": 4.6,
+          "pnl": -533.6000000000229,
+          "return_pct": -107.29734555697763,
+          "exit_reason": "stop_loss",
+          "signal_type": "sell",
+          "spread_cost": 0.009204718518518645,
+          "slippage_cost": 27.614155555555932
+        },
+        {
+          "entry_time": "2025-12-03T20:45:00+00:00",
+          "exit_time": "2025-12-04T03:15:00+00:00",
+          "entry_price": 1.1663000000000001,
+          "exit_price": 1.1673499999999999,
+          "lot_size": 4.54,
+          "pnl": 476.69999999989716,
+          "return_pct": 96.37280810993202,
+          "exit_reason": "take_profit",
+          "signal_type": "buy",
+          "spread_cost": 0.009077996330275078,
+          "slippage_cost": 27.233988990825235
+        },
+        {
+          "entry_time": "2025-12-04T14:30:00+00:00",
+          "exit_time": "2025-12-04T15:45:00+00:00",
+          "entry_price": 1.1653,
+          "exit_price": 1.16414,
+          "lot_size": 4.6,
+          "pnl": -533.6000000000229,
+          "return_pct": -107.35876316910833,
+          "exit_reason": "stop_loss",
+          "signal_type": "buy",
+          "spread_cost": 0.009202084259259379,
+          "slippage_cost": 27.60625277777814
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "strategy": "VolumeProfile_FTMO",
+      "symbol": "GBPJPY",
+      "total_trades": 2,
+      "win_rate": 0.0,
+      "total_return": -1.03,
+      "final_capital": 98967.52,
+      "max_drawdown": 1.03,
+      "sharpe_ratio": -1573.94,
+      "profit_factor": 0.0,
+      "trades_sha256": "afd3f7ac4f61e053f449cc56c24d15258ab1f018623a299f43470ba51dcd998a",
+      "trades": [
+        {
+          "entry_time": "2025-12-01T13:00:00+00:00",
+          "exit_time": "2025-12-01T21:45:00+00:00",
+          "entry_price": 205.42600000000002,
+          "exit_price": 205.76233399999998,
+          "lot_size": 2.32,
+          "pnl": -522.7975695999461,
+          "return_pct": -104.55951391998921,
+          "exit_reason": "stop_loss",
+          "signal_type": "sell",
+          "spread_cost": 0.6220826738533942,
+          "slippage_cost": 15.552066846334855
+        },
+        {
+          "entry_time": "2025-12-02T17:00:00+00:00",
+          "exit_time": "2025-12-03T03:00:00+00:00",
+          "entry_price": 205.63600000000002,
+          "exit_price": 206.23030799999998,
+          "lot_size": 1.28,
+          "pnl": -509.6785407999618,
+          "return_pct": -102.47142628615076,
+          "exit_reason": "stop_loss",
+          "signal_type": "sell",
+          "spread_cost": 0.3432372944796298,
+          "slippage_cost": 8.580932361990744
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "strategy": "BB_SQUEEZE_SCALPING",
+      "symbol": "EURUSD",
+      "total_trades": 7,
+      "win_rate": 42.86,
+      "total_return": -1.35,
+      "final_capital": 98652.32,
+      "max_drawdown": 1.35,
+      "sharpe_ratio": -12.04,
+      "profit_factor": 0.13,
+      "trades_sha256": "e3a063a04849c312e88fd0822f825b902b47a49088d254e60f5ad03518267928",
+      "trades": [
+        {
+          "entry_time": "2025-12-02T04:45:00+00:00",
+          "exit_time": "2025-12-02T04:45:00+00:00",
+          "entry_price": 1.16062,
+          "exit_price": 1.1610925,
+          "lot_size": 10.0,
+          "pnl": -472.5000000000978,
+          "return_pct": -94.50000000001957,
+          "exit_reason": "stop_loss",
+          "signal_type": "sell",
+          "spread_cost": 0.02,
+          "slippage_cost": 60.0
+        },
+        {
+          "entry_time": "2025-12-02T14:30:00+00:00",
+          "exit_time": "2025-12-02T14:45:00+00:00",
+          "entry_price": 1.16157,
+          "exit_price": 1.1616346428571427,
+          "lot_size": 10.0,
+          "pnl": 64.6428571426938,
+          "return_pct": 12.989948937267362,
+          "exit_reason": "take_profit",
+          "signal_type": "buy",
+          "spread_cost": 0.02,
+          "slippage_cost": 60.0
+        },
+        {
+          "entry_time": "2025-12-03T13:00:00+00:00",
+          "exit_time": "2025-12-03T13:00:00+00:00",
+          "entry_price": 1.16694,
+          "exit_price": 1.1669617857142858,
+          "lot_size": 10.0,
+          "pnl": 21.785714285682545,
+          "return_pct": 4.374986552289071,
+          "exit_reason": "take_profit",
+          "signal_type": "buy",
+          "spread_cost": 0.02,
+          "slippage_cost": 60.0
+        },
+        {
+          "entry_time": "2025-12-03T19:30:00+00:00",
+          "exit_time": "2025-12-03T19:30:00+00:00",
+          "entry_price": 1.1659199999999998,
+          "exit_price": 1.166352142857143,
+          "lot_size": 10.0,
+          "pnl": -432.142857143214,
+          "return_pct": -86.76354066958527,
+          "exit_reason": "stop_loss",
+          "signal_type": "sell",
+          "spread_cost": 0.02,
+          "slippage_cost": 60.0
+        },
+        {
+          "entry_time": "2025-12-04T05:30:00+00:00",
+          "exit_time": "2025-12-04T05:30:00+00:00",
+          "entry_price": 1.16689,
+          "exit_price": 1.1667667857142858,
+          "lot_size": 10.0,
+          "pnl": 123.21428571415716,
+          "return_pct": 24.846151907186467,
+          "exit_reason": "take_profit",
+          "signal_type": "sell",
+          "spread_cost": 0.02,
+          "slippage_cost": 60.0
+        },
+        {
+          "entry_time": "2025-12-04T14:15:00+00:00",
+          "exit_time": "2025-12-04T14:15:00+00:00",
+          "entry_price": 1.16503,
+          "exit_price": 1.1651767857142856,
+          "lot_size": 9.72,
+          "pnl": -142.67571428561612,
+          "return_pct": -28.73485006507573,
+          "exit_reason": "take_profit",
+          "signal_type": "sell",
+          "spread_cost": 0.01943537386443036,
+          "slippage_cost": 58.30612159329108
+        },
+        {
+          "entry_time": "2025-12-05T13:15:00+00:00",
+          "exit_time": "2025-12-05T13:15:00+00:00",
+          "entry_price": 1.1647,
+          "exit_price": 1.1641899999999998,
+          "lot_size": 10.0,
+          "pnl": -510.0000000002325,
+          "return_pct": -102.861647036587,
+          "exit_reason": "stop_loss",
+          "signal_type": "buy",
+          "spread_cost": 0.02,
+          "slippage_cost": 60.0
+        }
+      ],
+      "status": "ok"
+    }
+  ]
+}

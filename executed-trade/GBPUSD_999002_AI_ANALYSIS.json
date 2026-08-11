@@ -1,0 +1,25 @@
+{
+  "trade": {
+    "symbol": "GBPUSD",
+    "ticket": 999002,
+    "outcome": "SL",
+    "profit": -15.0
+  },
+  "trading_analysis": {
+    "score": null,
+    "verdict": null,
+    "main_weakness": null,
+    "filter_suggestion": null,
+    "recommendation": null
+  },
+  "code_analysis": {
+    "bug_found": null,
+    "bug_file": null,
+    "bug_line": null,
+    "bug_code": null,
+    "fix_code": null,
+    "trades_blocked": null
+  },
+  "critical_flag": false,
+  "analyzed_at": "2026-04-17T21:56:35.063449+00:00"
+}

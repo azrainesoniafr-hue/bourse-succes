@@ -36,36 +36,18 @@ _TIMEOUT = 120  # secondes (GPU peut être chaud après un premier appel)
 # Prompt builders
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Delegated to strategies_prompt_config.build_analysis_prompt() — no duplication.
+from strategies_prompt_config import build_analysis_prompt
+
+# Kept for compatibility with callers that still reference _build_trading_prompt
 def _build_trading_prompt(a: Dict) -> str:
-    all_zones = [a.get("h4_zone_1", ""), a.get("h4_zone_2", ""),
-                 a.get("m15_zone_1", ""), a.get("m15_zone_2", ""), a.get("m15_zone_3", "")]
-    zones_str = " | ".join(z for z in all_zones if z and z != "—")
+    """Deprecated — use build_analysis_prompt() directly. Kept for backward compat."""
+    return build_analysis_prompt(a)
 
-    return f"""POST-TRADE ANALYSIS REQUEST
+# Alias used by ai_analysis_scheduler
+build_analysis_prompt = build_analysis_prompt
 
-Trade: {a.get('symbol')} {a.get('action')} #{a.get('ticket')}
-Result: {a.get('outcome')} ({a.get('profit', 0):.2f}$)
-Duration: {a.get('duration')}
-
-H4: {a.get('h4_direction')} | Confluence: {a.get('h4_confluence')} | Opposing: {a.get('h4_opposing')} ({a.get('h4_opposing_ratio', 0):.0%})
-M15: Confluence: {a.get('m15_confluence')} | Opposing: {a.get('m15_opposing')} ({a.get('m15_opposing_ratio', 0):.0%})
-Zones: {zones_str}
-M5: {a.get('m5_pattern')}
-Gate Scores: {a.get('g1_score')}/{a.get('g2_score')}/{a.get('g3_score')} (total: {a.get('total_score')}/30)
-
-QUESTIONS:
-1. Score this setup 0-100
-2. Was this trade worth taking? (yes/no + reason)
-3. What was the main weakness?
-4. What filter would have improved this?
-5. One-line recommendation to improve the strategy
-
-OUTPUT FORMAT (use EXACTLY these labels):
-SCORE: XX/100
-VERDICT: GOOD/MEDIOCRE/POOR
-MAIN_WEAKNESS: [one sentence]
-FILTER_SUGGESTION: [specific filter]
-RECOMMENDATION: [one sentence]"""
+# Keep _build_code_prompt (it is strategy-agnostic — no change needed)
 
 
 def _build_code_prompt(a: Dict, ai_score: int, main_weakness: str) -> str:

@@ -7,24 +7,27 @@ import aiohttp
 from typing import Dict, Optional
 from datetime import datetime
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
 
 
 class TelegramNotifier:
     """Gestionnaire de notifications Telegram pour les trades"""
-    
-    def __init__(self, bot_token: str, chat_id: str):
+
+    def __init__(self, bot_token: str, chat_id: str, base_url: str = ""):
         """
         Initialise le notifier Telegram
-        
+
         Args:
             bot_token: Token du bot Telegram
             chat_id: ID du chat/groupe Telegram
+            base_url: URL de base de l'API Telegram déjà résolue par la configuration
         """
-        self.bot_token = bot_token
-        self.chat_id = chat_id
-        self.base_url = f"https://api.telegram.org/bot{bot_token}"
-        self.enabled = bool(bot_token and chat_id)
+        self.bot_token = bot_token.strip()
+        self.chat_id = chat_id.strip()
+        self.base_url = base_url.rstrip("/")
+        self.enabled = bool(self.bot_token and self.chat_id and self.base_url)
         
         if self.enabled:
             logger.info(f"✅ Telegram Notifier activé (Chat ID: {chat_id})")
@@ -242,9 +245,11 @@ class TelegramNotifier:
 
 
 # Instance globale
+_settings = get_settings()
 telegram_notifier = TelegramNotifier(
-    bot_token="8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw",
-    chat_id="-1002724439915"
+    bot_token=_settings.telegram_bot_token,
+    chat_id=_settings.telegram_chat_id,
+    base_url=_settings.telegram_api_base,
 )
 
 

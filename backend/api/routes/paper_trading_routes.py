@@ -174,6 +174,8 @@ async def delete_account(
     db=Depends(get_database),
 ):
     """Delete a paper account and all its data."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
     try:
         engine  = _get_engine()
         monitor = _get_monitor()
@@ -183,7 +185,7 @@ async def delete_account(
 
         success = await engine.delete_account(db, account_id)
         if not success:
-            raise HTTPException(status_code=404, detail="Account not found")
+            raise HTTPException(status_code=404, detail=f"Account '{account_id}' not found")
 
         # Stop monitor only if no other account is still running
         accounts = await engine.list_accounts(db)
@@ -192,12 +194,12 @@ async def delete_account(
             await monitor.stop()
             logger.info("[PAPER] Monitor stopped (no active accounts after delete)")
 
-        return {"success": True, "message": f"Account {account_id} deleted"}
+        return {"success": True, "message": f"Account '{account_id}' deleted", "account_id": account_id}
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"delete_account error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"delete_account error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Delete failed: {e}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -237,8 +239,7 @@ async def start_paper_strategy(
         )
 
         # Start monitor if not already running
-        if not monitor._running:
-            monitor.start(db=db, mt5_conn=mt5_conn)
+        await monitor.ensure_started(db=db, mt5_conn=mt5_conn)
 
         logger.info(
             f"[PAPER] Strategy {strategy_name} started for account {account_id} "
@@ -424,8 +425,7 @@ async def open_manual_paper_trade(
         await monitor.notify_open(position, balance)
 
         # Start monitor if needed
-        if not monitor._running:
-            monitor.start(db=db, mt5_conn=mt5_conn)
+        await monitor.ensure_started(db=db, mt5_conn=mt5_conn)
 
         return {"success": True, "position": position}
     except HTTPException:
@@ -454,7 +454,7 @@ async def close_manual_paper_trade(
         if not pos:
             raise HTTPException(status_code=404, detail="Position not found")
 
-        tick = await monitor._get_tick(pos["symbol"])
+        tick = await monitor.get_tick(pos["symbol"])
         exit_price = (
             tick.get("bid" if pos["action"] == "BUY" else "ask", 0)
             if tick else pos["entry_price"]
@@ -486,7 +486,7 @@ async def get_monitor_status():
     monitor = _get_monitor()
     return {
         "success": True,
-        "running": monitor._running,
+        "running": monitor.is_running,
     }
 
 
@@ -509,7 +509,7 @@ async def test_symbols(
     results = {}
     for sym in body.symbols:
         try:
-            df = await monitor._get_candles(sym, 15, 5)
+            df = await monitor.get_candles(sym, 15, 5)
             if df is not None and not df.empty:
                 last_close = float(df["close"].iloc[-1])
                 results[sym] = {
@@ -543,6 +543,120 @@ async def test_symbols(
 # Signal logs (proxied from live signal_logs collection filtered by strategy)
 # ─────────────────────────────────────────────────────────────────────────────
 
+@router.post("/bulk-delete")
+async def bulk_delete_accounts(
+    db=Depends(get_database),
+):
+    """
+    Delete ALL paper trading accounts at once.
+    Stops the monitor first, then deletes all accounts + positions + trades.
+    """
+    try:
+        engine  = _get_engine()
+        monitor = _get_monitor()
+
+        # Stop monitor
+        await monitor.stop()
+        logger.info("[PAPER] Monitor stopped for bulk delete")
+
+        # List all accounts before deleting
+        accounts = await engine.list_accounts(db)
+        deleted = []
+        errors = []
+        error_details = {}
+
+        for acc in accounts:
+            try:
+                success = await engine.delete_account(db, acc["account_id"])
+                if success:
+                    deleted.append(acc["account_id"])
+                else:
+                    errors.append(acc["account_id"])
+                    error_details[acc["account_id"]] = "delete returned False"
+            except Exception as e:
+                errors.append(acc["account_id"])
+                error_details[acc["account_id"]] = str(e)
+                logger.error(f"[PAPER] Bulk delete error for {acc['account_id']}: {e}")
+
+        logger.info(
+            f"[PAPER] Bulk delete done: "
+            f"{len(deleted)} deleted, "
+            f"{len(errors)} errors"
+        )
+        return {
+            "success": True,
+            "result": {
+                "deleted": deleted,
+                "errors": errors,
+                "error_details": error_details,
+                "total": len(accounts),
+            }
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"bulk_delete_accounts error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/bulk-create")
+async def bulk_create_accounts(
+    symbols: Optional[str] = None,   # comma-separated, e.g. "EURUSD,GBPJPY,XAUUSD"
+    db=Depends(get_database),
+):
+    """
+    Create paper trading accounts for ALL registered strategies at once.
+    Uses StrategyFactory to discover available strategies.
+    Skips strategies that already have a paper account (is_paper=True).
+
+    Query params:
+        symbols: comma-separated list of trading symbols.
+                 Defaults to all pairs if omitted.
+    """
+    try:
+        engine = _get_engine()
+        from strategies.strategy_factory import StrategyFactory
+        all_strategies = StrategyFactory.list_strategies()
+
+        if not all_strategies:
+            raise HTTPException(status_code=500, detail="No strategies registered")
+
+        # Parse comma-separated symbols or fall back to full pair list
+        if symbols:
+            symbol_list = [s.strip() for s in symbols.split(",") if s.strip()]
+        else:
+            symbol_list = [
+                "EURUSD","GBPUSD","USDJPY","GBPJPY","XAUUSD","XAGUSD",
+                "US30.cash","US100.cash","US500.cash","AUDUSD",
+                "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY","BTCUSD",
+                "USOIL.cash","UKOIL.cash",
+                "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY",
+            ]
+
+        result = await engine.bulk_create_accounts(
+            db,
+            strategies=all_strategies,
+            initial_balance=10_000.0,
+            risk_pct=1.0,
+            symbols=symbol_list,
+        )
+
+        logger.info(
+            f"[PAPER] Bulk create done: "
+            f"{len(result['created'])} created, "
+            f"{len(result['already_existed'])} skipped, "
+            f"{len(result['errors'])} errors"
+        )
+        return {"success": True, "result": result}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"bulk_create_accounts error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/accounts/{account_id}/signals")
 async def get_paper_signals(
     account_id:    str,
@@ -572,8 +686,10 @@ async def get_paper_signals(
         query: Dict[str, Any] = {
             "account_id": account_id,
             "is_paper":   True,
-            "timestamp":  {"$gte": cutoff.isoformat()},
         }
+        # hours=0 means "all time" — skip timestamp filter to return historical data
+        if hours > 0:
+            query["timestamp"] = {"$gte": cutoff.isoformat()}
         if symbol_filter:
             query["symbol"] = symbol_filter.upper()
         if signal_filter:

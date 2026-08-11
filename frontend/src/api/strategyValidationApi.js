@@ -21,6 +21,12 @@ export const stopValidations = () =>
   axios.post(`${API}/stop`);
 
 /**
+ * Get available validation strategies and symbols.
+ */
+export const getValidationOptions = () =>
+  axios.get(`${API}/options`);
+
+/**
  * Get current validation run progress.
  * Returns: { total, done, running, current, started_at, errors }
  */

@@ -1,19 +1,24 @@
 import { useState, useEffect, useCallback } from "react";
 import axios from "axios";
+import { toast } from "sonner";
 import {
   FlaskConical, TrendingUp, TrendingDown, RefreshCw, Plus, Trash2,
   RotateCcw, Play, Square, ChevronDown, ChevronUp, BarChart3,
   DollarSign, Target, Activity, AlertTriangle, CheckCircle, Zap,
-  Radio, Filter,
+  Radio, Filter, Rocket, Trash,
 } from "lucide-react";
 
-const API       = "http://localhost:8000/api/paper";
-const LIVE_API  = "http://localhost:8000/api";
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:8000";
+// When running with Docker, localhost inside the browser often won't reach the API.
+// Override with REACT_APP_BACKEND_URL (e.g. http://backend:8000) in your frontend container/env.
+const API       = `${BACKEND_URL}/api/paper`;
+const LIVE_API  = `${BACKEND_URL}/api`;
 const POLL_MS   = 15_000;
 
 const ALL_PAIRS = [
   "EURUSD","GBPUSD","USDJPY","GBPJPY","XAUUSD","XAGUSD",
   "US30.cash","US100.cash","US500.cash","BTCUSD","AUDUSD",
+  "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY","USOIL.cash","UKOIL.cash",
   "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY",
 ];
 
@@ -209,6 +214,351 @@ function CreateAccountModal({ onClose, onCreated, availableStrategies }) {
             {loading ? "Creating…" : "Create Account"}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Bulk delete modal ─────────────────────────────────────────────────────────
+function BulkDeleteModal({ onClose, accountCount, onSuccess }) {
+  const [confirming,   setConfirming]   = useState(false);
+  const [deleting,    setDeleting]     = useState(false);
+  const [result,       setResult]       = useState(null);
+
+  const handleConfirm = async () => {
+    setConfirming(true);
+    setDeleting(true);
+    try {
+      const res = await axios.post(`${API}/bulk-delete`);
+      if (res.data.success) {
+        const r = res.data.result;
+        setResult(r);
+        setDeleting(false);
+        const parts = [];
+        if (r.deleted?.length) parts.push(`${r.deleted.length} deleted`);
+        if (r.errors?.length)  parts.push(`${r.errors.length} errors`);
+        const msg = parts.length
+          ? `All accounts deleted — ${parts.join(" | ")}`
+          : "No accounts to delete";
+        toast.success(msg, { duration: 6000 });
+        onSuccess(r);
+      }
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Bulk delete failed");
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+      <div className="bg-[#1a2236] border border-white/10 rounded-2xl p-6 w-full max-w-md">
+        {/* Header */}
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 bg-gradient-to-br from-red-500 to-orange-500 rounded-xl flex items-center justify-center">
+            <Trash className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-lg font-bold text-white">Delete All Accounts</h3>
+            <p className="text-xs text-gray-400">{accountCount} accounts will be deleted</p>
+          </div>
+        </div>
+
+        {!result ? (
+          <>
+            <div className="bg-[#0f1629] border border-red-500/20 rounded-xl p-4 mb-5">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                <p className="text-sm text-red-300">
+                  This action <b>cannot be undone</b>. All paper trading accounts, open positions,
+                  and trade history will be permanently deleted.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                onClick={onClose}
+                disabled={deleting}
+                className="flex-1 py-2 rounded-lg border border-white/10 text-gray-400 text-sm hover:bg-white/5 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirm}
+                disabled={deleting}
+                className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium transition disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {deleting ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Deleting…
+                  </>
+                ) : (
+                  <>
+                    <Trash className="w-4 h-4" />
+                    Confirm
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="space-y-3 mb-5">
+              {result.deleted?.length > 0 && (
+                <div className="flex items-center gap-2 text-emerald-400 text-sm">
+                  <CheckCircle className="w-4 h-4 flex-shrink-0" />
+                  <span><b>{result.deleted.length}</b> accounts deleted</span>
+                </div>
+              )}
+              {result.errors?.length > 0 && (
+                <div className="flex items-center gap-2 text-red-400 text-sm">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span><b>{result.errors.length}</b> errors</span>
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {result.errors.map((e) => (
+                      <span key={e} className="px-1.5 py-0.5 bg-red-500/10 border border-red-500/20 rounded text-[10px] text-red-300">
+                        {e}: {result.error_details?.[e]}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <button
+              onClick={onClose}
+              className="w-full py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium transition"
+            >
+              Done
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Bulk create modal ─────────────────────────────────────────────────────────
+const ALL_PAIRS_FOR_BULK = [
+  "EURUSD","GBPUSD","USDJPY","GBPJPY","XAUUSD","XAGUSD",
+  "US30.cash","US100.cash","US500.cash","AUDUSD",
+  "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY","BTCUSD",
+  "USOIL.cash","UKOIL.cash",
+];
+
+function BulkCreateModal({ onClose, availableStrategies, onSuccess }) {
+  // Fallback if API gave empty list
+  const ALL_STRATEGY_NAMES = [
+    "MovingAverage", "RSI", "SMC_ICT_LIQUIDITY", "SMC_ICT", "SMC_ICT_BOOST",
+    "SMC_ICT_BEST", "VolumeProfile_FTMO", "TRADING_SASHA", "TJR",
+    "TRIPLE_RSI_MEAN_REVERSION", "JUAN_SWING_FIB", "PEPIJN_PYRAMID",
+    "PAUL_COT_FUNDAMENTAL", "CHOON_SCALP", "MACRO_NEWS_SNIPER",
+    "STATISTICAL_ARBITRAGE", "MOMENTUM_CROSS_ASSET", "BB_SQUEEZE_SCALPING",
+    "ASIAN_RANGE_BREAKOUT", "EMA_PULLBACK_TREND", "KILLZONE_ORDER_BLOCK",
+    "ICT_SILVER_BULLET", "ORB_LONDON_OPEN", "LIQUIDITY_SWEEP_REVERSAL",
+    "VWAP_INSTITUTIONAL_REVERSAL", "QNN_REGIME", "ICT_KILLZONE_JUDAS",
+    "TREND_RSI_PULLBACK",
+  ];
+
+  const [confirming,  setConfirming]  = useState(false);
+  const [creating,    setCreating]    = useState(false);
+  const [result,      setResult]      = useState(null);
+  const [selectedSymbols, setSelectedSymbols] = useState(["EURUSD"]);
+
+  const strategies = availableStrategies.length > 0
+    ? availableStrategies.map((s) => s.name)
+    : ALL_STRATEGY_NAMES;
+
+  const toggleSymbol = (sym) => {
+    setSelectedSymbols((prev) =>
+      prev.includes(sym) ? prev.filter((s) => s !== sym) : [...prev, sym]
+    );
+  };
+
+  const handleConfirm = async () => {
+    setConfirming(true);
+    setCreating(true);
+    setResult(null);
+    try {
+      // Send selected symbols as comma-separated query param
+      const symParam = selectedSymbols.join(",");
+      const res = await axios.post(`${API}/bulk-create?symbols=${encodeURIComponent(symParam)}`);
+      if (res.data.success) {
+        const r = res.data.result;
+        setResult(r);
+        setCreating(false);
+        const parts = [];
+        if (r.created?.length) parts.push(`${r.created.length} created`);
+        if (r.already_existed?.length) parts.push(`${r.already_existed.length} already existed`);
+        if (r.errors?.length) parts.push(`${r.errors.length} errors`);
+        const msg = parts.length
+          ? `${r.created?.length ?? 0} paper accounts created — ${parts.join(" | ")}`
+          : "No accounts needed (all already exist)";
+        toast.success(msg, { duration: 6000 });
+        onSuccess(r);
+      }
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Bulk creation failed");
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+      <div className="bg-[#1a2236] border border-white/10 rounded-2xl p-6 w-full max-w-lg">
+        {/* Header */}
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 bg-gradient-to-br from-emerald-500 to-green-500 rounded-xl flex items-center justify-center">
+            <Rocket className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-lg font-bold text-white">Create All Strategy Accounts</h3>
+            <p className="text-xs text-gray-400">{strategies.length} strategies detected</p>
+          </div>
+        </div>
+
+        {!result ? (
+          <>
+            {/* Info */}
+            <div className="bg-[#0f1629] border border-white/10 rounded-xl p-4 mb-4 space-y-2 text-sm">
+              <div className="flex justify-between text-gray-400">
+                <span>Strategies</span>
+                <span className="text-white font-medium">{strategies.length}</span>
+              </div>
+              <div className="flex justify-between text-gray-400">
+                <span>Initial capital</span>
+                <span className="text-white font-medium">$10,000 each</span>
+              </div>
+              <div className="flex justify-between text-gray-400">
+                <span>Risk per trade</span>
+                <span className="text-white font-medium">1%</span>
+              </div>
+              <div className="flex justify-between text-gray-400">
+                <span>Symbols</span>
+                <span className="text-white font-medium">{selectedSymbols.length} selected</span>
+              </div>
+            </div>
+
+            {/* Symbol selector */}
+            <div className="mb-4">
+              <p className="text-xs text-gray-500 mb-2">Select symbols:</p>
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto border border-white/10 rounded-lg p-2 bg-[#0f1629]">
+                {ALL_PAIRS_FOR_BULK.map((sym) => {
+                  const active = selectedSymbols.includes(sym);
+                  return (
+                    <button
+                      key={sym}
+                      onClick={() => toggleSymbol(sym)}
+                      className={`px-2.5 py-1 rounded text-xs font-medium border transition-all ${
+                        active
+                          ? "bg-emerald-600/30 border-emerald-500/50 text-emerald-300"
+                          : "bg-white/5 border-white/10 text-gray-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {sym}
+                    </button>
+                  );
+                })}
+              </div>
+              {selectedSymbols.length === 0 && (
+                <p className="text-[10px] text-red-400 mt-1">Select at least one symbol</p>
+              )}
+            </div>
+
+            {/* Strategy list */}
+            <div className="mb-5">
+              <p className="text-xs text-gray-500 mb-2">Strategies that will be created:</p>
+              <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                {strategies.map((s) => (
+                  <span key={s} className="px-2 py-0.5 bg-white/5 border border-white/10 rounded text-[10px] text-gray-400">
+                    {s}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Progress bar */}
+            {creating && (
+              <div className="mb-4">
+                <div className="flex justify-between text-xs text-gray-400 mb-1">
+                  <span>Creating accounts…</span>
+                  <span className="text-white">{strategies.length}/{strategies.length}</span>
+                </div>
+                <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-300"
+                    style={{ width: "100%" }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Buttons */}
+            <div className="flex gap-3">
+              <button
+                onClick={onClose}
+                disabled={creating}
+                className="flex-1 py-2 rounded-lg border border-white/10 text-gray-400 text-sm hover:bg-white/5 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirm}
+                disabled={creating || selectedSymbols.length === 0}
+                className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {creating ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Creating…
+                  </>
+                ) : (
+                  <>
+                    <Rocket className="w-4 h-4" />
+                    Confirm ({selectedSymbols.length} sym{selectedSymbols.length !== 1 ? "s" : ""})
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Result summary */}
+            <div className="space-y-3 mb-5">
+              {result.created?.length > 0 && (
+                <div className="flex items-center gap-2 text-emerald-400 text-sm">
+                  <CheckCircle className="w-4 h-4 flex-shrink-0" />
+                  <span><b>{result.created.length}</b> accounts created</span>
+                </div>
+              )}
+              {result.already_existed?.length > 0 && (
+                <div className="flex items-center gap-2 text-yellow-400 text-sm">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span><b>{result.already_existed.length}</b> already existed</span>
+                </div>
+              )}
+              {result.errors?.length > 0 && (
+                <div className="flex items-center gap-2 text-red-400 text-sm">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span><b>{result.errors.length}</b> errors</span>
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {result.errors.map((e) => (
+                      <span key={e} className="px-1.5 py-0.5 bg-red-500/10 border border-red-500/20 rounded text-[10px] text-red-300">
+                        {e}: {result.error_details?.[e]}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <button
+              onClick={onClose}
+              className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition"
+            >
+              Done
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -572,7 +922,7 @@ function MiniEquityChart({ curve, width = 320, height = 80 }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Performance Tab
 // ─────────────────────────────────────────────────────────────────────────────
-function PerformanceTab({ accounts }) {
+function PerformanceTab({ accounts, availableStrategies }) {
   const [curves, setCurves]     = useState({});
   const [loading, setLoading]   = useState(false);
   const [days, setDays]         = useState(30);
@@ -729,6 +1079,8 @@ export default function PaperTrading() {
   const [signalLogsLoading,   setSignalLogsLoading]   = useState(false);
   const [activeTab,           setActiveTab]           = useState("accounts");
   const [showCreate,          setShowCreate]          = useState(false);
+  const [showBulkCreate,      setShowBulkCreate]      = useState(false);
+  const [showBulkDelete,      setShowBulkDelete]      = useState(false);
   const [loading,             setLoading]             = useState(false);
   const [error,               setError]               = useState("");
   const [availableStrategies, setAvailableStrategies] = useState([]);
@@ -744,15 +1096,46 @@ export default function PaperTrading() {
   const [signalTypeFilter,   setSignalTypeFilter]   = useState("");
 
   // ── Load available strategies ──────────────────────────────────────────────
+  const FALLBACK_STRATEGIES = [
+    { name: "MovingAverage",             category: "Trend" },
+    { name: "RSI",                       category: "Momentum" },
+    { name: "SMC_ICT_LIQUIDITY",         category: "SMC/ICT" },
+    { name: "SMC_ICT",                   category: "SMC/ICT" },
+    { name: "SMC_ICT_BOOST",             category: "SMC/ICT" },
+    { name: "SMC_ICT_BEST",              category: "SMC/ICT" },
+    { name: "VolumeProfile_FTMO",       category: "Volume Analysis" },
+    { name: "TRADING_SASHA",            category: "Smart Money" },
+    { name: "TJR",                      category: "Smart Money" },
+    { name: "TRIPLE_RSI_MEAN_REVERSION", category: "Quantitative" },
+    { name: "JUAN_SWING_FIB",           category: "Swing" },
+    { name: "PEPIJN_PYRAMID",           category: "Momentum" },
+    { name: "PAUL_COT_FUNDAMENTAL",     category: "Macro" },
+    { name: "CHOON_SCALP",               category: "Scalping" },
+    { name: "MACRO_NEWS_SNIPER",        category: "News Trading" },
+    { name: "STATISTICAL_ARBITRAGE",   category: "Statistical" },
+    { name: "MOMENTUM_CROSS_ASSET",     category: "Quantitative" },
+    { name: "BB_SQUEEZE_SCALPING",      category: "Volatility" },
+    { name: "ASIAN_RANGE_BREAKOUT",     category: "Session Breakout" },
+    { name: "EMA_PULLBACK_TREND",        category: "Trend Following" },
+    { name: "KILLZONE_ORDER_BLOCK",     category: "Smart Money" },
+    { name: "ICT_SILVER_BULLET",        category: "Smart Money" },
+    { name: "ORB_LONDON_OPEN",           category: "Session Breakout" },
+    { name: "LIQUIDITY_SWEEP_REVERSAL", category: "Smart Money" },
+    { name: "VWAP_INSTITUTIONAL_REVERSAL", category: "Quantitative" },
+    { name: "QNN_REGIME",               category: "Quantitative" },
+    { name: "ICT_KILLZONE_JUDAS",       category: "Smart Money" },
+    { name: "TREND_RSI_PULLBACK",       category: "Trend Following" },
+  ];
+
   useEffect(() => {
-    axios.get(`${LIVE_API}/strategies`)
+    axios.get(`${LIVE_API}/strategies`, { timeout: 10000 })
       .then((r) => {
-        const strats = Array.isArray(r.data)
+        const strats = Array.isArray(r.data) && r.data.length > 0
           ? r.data.filter((s) => s.registered !== false)
-          : [];
-        setAvailableStrategies(strats.length ? strats : [{ name: "TRADING_SASHA", category: "Smart Money", description: "" }]);
+          : FALLBACK_STRATEGIES;
+        setAvailableStrategies(strats);
       })
-      .catch(() => setAvailableStrategies([{ name: "TRADING_SASHA", category: "Smart Money", description: "" }]));
+      .catch(() => setAvailableStrategies(FALLBACK_STRATEGIES));
   }, []);
 
   // ── Data fetching ──────────────────────────────────────────────────────────
@@ -879,12 +1262,23 @@ export default function PaperTrading() {
 
   const handleDelete = async (accountId) => {
     if (!window.confirm(`Delete account ${accountId}? This cannot be undone.`)) return;
-    try { await axios.delete(`${API}/accounts/${accountId}`); fetchAll(); }
-    catch { setError("Delete failed"); }
+    try {
+      const res = await axios.delete(`${API}/accounts/${accountId}`);
+      toast.success(res.data?.message || `Account ${accountId} deleted`);
+      fetchAll();
+    } catch (e) {
+      const msg = e.response?.data?.detail || e.response?.data?.message || "Delete failed";
+      toast.error(msg);
+      console.error("Delete account error:", e.response?.data || e);
+    }
   };
 
-  // ── Summary stats ──────────────────────────────────────────────────────────
-  const totalBalance = accounts.reduce((s, a) => s + numOr(a.balance, 0), 0);
+  // ── Summary stats (defensive: balance may come from balance|initial_balance|equity) ──
+  // Defensive: try all possible field names — balance / initial_balance / equity
+  const totalBalance = accounts.reduce(
+    (s, a) => s + (numOr(a.balance, null) ?? numOr(a.initial_balance, null) ?? numOr(a.equity, 0)),
+    0
+  );
   const totalPnl     = accounts.reduce((s, a) => s + numOr(a.total_pnl, 0), 0);
   const avgWR        = accounts.length
     ? formatFixed(accounts.reduce((s, a) => s + numOr(a.win_rate, 0), 0) / accounts.length, 1, "0.0")
@@ -922,6 +1316,18 @@ export default function PaperTrading() {
             <Plus className="w-4 h-4" />
             New Account
           </button>
+          <button onClick={() => setShowBulkCreate(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-medium transition">
+            <Rocket className="w-4 h-4" />
+            Create All Strategy Accounts
+          </button>
+          {accounts.length > 0 && (
+            <button onClick={() => setShowBulkDelete(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-sm font-medium transition">
+              <Trash className="w-4 h-4" />
+              Delete All Accounts
+            </button>
+          )}
         </div>
       </div>
 
@@ -1127,6 +1533,28 @@ export default function PaperTrading() {
             setAccounts((prev) => [...prev, { ...acc, total_trades: 0, win_rate: 0, total_pnl: 0 }]);
           }}
           availableStrategies={availableStrategies}
+        />
+      )}
+
+      {showBulkCreate && (
+        <BulkCreateModal
+          onClose={() => setShowBulkCreate(false)}
+          availableStrategies={availableStrategies}
+          onSuccess={(result) => {
+            setShowBulkCreate(false);
+            fetchAccounts();
+          }}
+        />
+      )}
+
+      {showBulkDelete && (
+        <BulkDeleteModal
+          onClose={() => setShowBulkDelete(false)}
+          accountCount={accounts.length}
+          onSuccess={(result) => {
+            setShowBulkDelete(false);
+            fetchAccounts();
+          }}
         />
       )}
     </div>

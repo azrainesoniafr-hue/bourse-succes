@@ -4,16 +4,12 @@ FROM node:18-alpine
 WORKDIR /app
 
 # Copier les fichiers de configuration
-COPY package*.json ./
+COPY package.json package-lock.json ./
 COPY craco.config.js ./
 
-# Installer les dépendances avec --legacy-peer-deps pour résoudre les conflits
-# Nettoyer le cache npm et installer
+# Installer les dépendances de manière déterministe
 RUN npm cache clean --force && \
-    npm install --legacy-peer-deps
-
-# Installer ajv et ajv-keywords explicitement (compatibilité requise)
-RUN npm install ajv@^8.12.0 ajv-keywords@^5.1.0 --legacy-peer-deps
+    npm ci --legacy-peer-deps
 
 # Copier le reste du code
 COPY . .

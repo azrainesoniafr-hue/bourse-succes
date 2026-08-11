@@ -1,0 +1,73 @@
+{
+  "trade": {
+    "ticket": 999001,
+    "symbol": "EURUSD",
+    "action": "BUY",
+    "volume": 0.1,
+    "entry": 0,
+    "exit": 0,
+    "sl": 0,
+    "tp": 0,
+    "profit": 30.0,
+    "pips": "0.0",
+    "rr": "N/A",
+    "strategy": "SMC_ICT"
+  },
+  "h4_analysis": {
+    "direction": "N/A",
+    "confluence": 0,
+    "opposing": 0,
+    "opposing_ratio": 0,
+    "zones": [
+      "—",
+      "—"
+    ],
+    "last_bos": "N/A",
+    "structure": "N/A"
+  },
+  "m15_analysis": {
+    "confluence": 0,
+    "opposing": 0,
+    "opposing_ratio": 0.0,
+    "zones": [
+      "—",
+      "—",
+      "—"
+    ],
+    "ob_range": {
+      "low": "N/A",
+      "high": "N/A"
+    },
+    "fvg_range": {
+      "low": "N/A",
+      "high": "N/A"
+    },
+    "sweep": "N/A",
+    "eqh_eql": "N/A",
+    "last_bos": "N/A"
+  },
+  "m5_analysis": {
+    "pattern": "N/A",
+    "mss": "N/A",
+    "momentum": "N/A",
+    "entry_candle": "N/A"
+  },
+  "gates": {
+    "gate1_score": 5,
+    "gate2_score": 10,
+    "gate3_score": 5,
+    "total_score": 20
+  },
+  "result": {
+    "outcome": "TP",
+    "profit": 30.0,
+    "pips": "0.0",
+    "main_reason": "Multi-timeframe confluence validated",
+    "risk_factors": "Opposing ratio 0% | Gates 5/10/5"
+  },
+  "timestamps": {
+    "executed_at": "1700000000",
+    "closed_at": "1700003600",
+    "duration": "N/A"
+  }
+}

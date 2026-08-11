@@ -10,6 +10,10 @@ from config.settings import get_settings
 logger = get_logger("mt5_connection")
 
 
+class MT5ConnectionError(RuntimeError):
+    """Raised when MT5 cannot be initialized in the requested mode."""
+
+
 class MT5Interface(Protocol):
     """Protocol defining required MT5 methods."""
     
@@ -41,7 +45,9 @@ class MT5ConnectionManager:
         login: Optional[str] = None,
         password: Optional[str] = None,
         server: Optional[str] = None,
-        force_bridge: bool = False
+        force_bridge: bool = False,
+        allow_mock: Optional[bool] = None,
+        allow_readonly_bridge: Optional[bool] = None,
     ) -> bool:
         """
         Initialize MT5 connection.
@@ -55,20 +61,29 @@ class MT5ConnectionManager:
         Returns:
             True if connected successfully
         """
+        allow_mock = self._settings.allow_mock_mt5 if allow_mock is None else allow_mock
+        allow_readonly_bridge = (
+            self._settings.allow_readonly_bridge_healthcheck
+            if allow_readonly_bridge is None else allow_readonly_bridge
+        )
+
         # Store credentials
         self._credentials = {
             "login": login or self._settings.mt5_login,
             "password": password or self._settings.mt5_password,
             "server": server or self._settings.mt5_server
         }
-        
+
         # Validate credentials
         if not all(v is not None and v != "" for v in self._credentials.values()):
-            logger.warning("[WARN]  MT5 credentials not provided — trying bridge health-check")
-            if await self._initialize_bridge_readonly():
-                return True
-            logger.warning("[WARN]  Bridge unreachable, falling back to mock mode")
-            return await self._initialize_mock()
+            if allow_readonly_bridge:
+                logger.warning("[WARN]  MT5 credentials not provided — trying bridge health-check")
+                if await self._initialize_bridge_readonly():
+                    return True
+            if allow_mock:
+                logger.warning("[WARN]  MT5 credentials unavailable — using explicitly allowed mock mode")
+                return await self._initialize_mock()
+            raise MT5ConnectionError("MT5 credentials are required and no safe fallback is enabled")
         
         # Try direct MT5 first (if not forced to bridge)
         if not force_bridge and self._settings.use_real_mt5:
@@ -78,10 +93,13 @@ class MT5ConnectionManager:
         # Fallback to bridge mode
         if await self._initialize_bridge():
             return True
-        
-        # Final fallback to mock mode
-        logger.warning("[WARN]  Both direct and bridge connections failed, using mock mode")
-        return await self._initialize_mock()
+
+        # Final fallback to mock mode only if explicitly enabled
+        if allow_mock:
+            logger.warning("[WARN]  Both direct and bridge connections failed, using explicitly allowed mock mode")
+            return await self._initialize_mock()
+
+        raise MT5ConnectionError("Both direct and bridge MT5 connections failed and mock mode is disabled")
     
     async def _initialize_direct(self) -> bool:
         """Initialize direct MT5 connection."""
@@ -272,7 +290,7 @@ class MT5ConnectionManager:
     async def health_check(self) -> Dict[str, Any]:
         """
         Perform connection health check.
-        
+
         Returns:
             Health status dictionary
         """
@@ -283,18 +301,16 @@ class MT5ConnectionManager:
                 "type": "NONE",
                 "error": "Not connected"
             }
-        
-        # Debug logging
+
         module_name = getattr(self._mt5_module, '__name__', 'unknown')
         logger.debug(f"Health check - Module: {module_name}, Bridge: {self._is_bridge_mode}, Type: {self.connection_type}")
-        
+
         try:
-            # Try to get account info
             if self._is_bridge_mode:
                 account_info = await self._mt5_module.account_info()
             else:
                 account_info = self._mt5_module.account_info()
-            
+
             if account_info is None:
                 logger.warning("Health check: Account info is None")
                 return {
@@ -302,19 +318,37 @@ class MT5ConnectionManager:
                     "type": self.connection_type,
                     "error": "Account info unavailable"
                 }
-            
-            account_login = getattr(account_info, 'login', 'N/A')
-            account_balance = getattr(account_info, 'balance', 0.0)
-            
-            logger.debug(f"Health check OK - Account: {account_login}, Balance: {account_balance}")
-            
+
+            account_login = getattr(account_info, 'login', None)
+            if account_login in (None, 'N/A'):
+                account_login = getattr(account_info, 'account', None)
+
+            account_balance = getattr(account_info, 'balance', None)
+            account_equity = getattr(account_info, 'equity', None)
+            account_margin = getattr(account_info, 'margin', None)
+            account_free_margin = getattr(account_info, 'margin_free', None)
+            account_currency = getattr(account_info, 'currency', None)
+            account_server = getattr(account_info, 'server', None) or (self._credentials or {}).get("server")
+
+            logger.debug(
+                "Health check OK - Account: %s, Balance: %s, Server: %s",
+                account_login,
+                account_balance,
+                account_server,
+            )
+
             return {
                 "connected": True,
                 "type": self.connection_type,
                 "account": account_login,
-                "balance": account_balance
+                "balance": account_balance,
+                "equity": account_equity,
+                "margin": account_margin,
+                "free_margin": account_free_margin,
+                "currency": account_currency,
+                "server": account_server,
             }
-            
+
         except Exception as e:
             logger.error(f"Health check failed: {e}")
             return {

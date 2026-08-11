@@ -31,6 +31,8 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 import logging
 
+from config.settings import get_settings
+
 logger = logging.getLogger("validation_repository")
 
 
@@ -39,6 +41,7 @@ class ValidationRepository:
 
     def __init__(self, db):
         self.collection = db["strategy_validations"]
+        self.settings = get_settings()
 
     # ── Write ────────────────────────────────────────────────────────────────
 
@@ -167,9 +170,8 @@ class ValidationRepository:
         symbol: str,
     ) -> bool:
         """
-        Returns True  — if no record exists (failsafe: allow unvalidated)
-                      — or if record exists and approved=True
-        Returns False — only if record exists and approved=False
+        Returns True only when the strategy has an explicit approved validation
+        record, unless configuration explicitly allows unvalidated strategies.
         """
         try:
             doc = await self.collection.find_one(
@@ -177,11 +179,39 @@ class ValidationRepository:
                 {"tests.approved": 1, "_id": 0},
             )
             if doc is None:
-                return True  # no data → allow
-            return bool(doc.get("tests", {}).get("approved", True))
+                if self.settings.allow_unvalidated_strategies:
+                    logger.warning(
+                        "[ValidationRepo] Missing validation for %s/%s — allowed by config",
+                        strategy_name,
+                        symbol,
+                    )
+                    return True
+                logger.warning(
+                    "[ValidationRepo] Missing validation for %s/%s — blocking by default",
+                    strategy_name,
+                    symbol,
+                )
+                return False
+
+            approved = bool(doc.get("tests", {}).get("approved", False))
+            if not approved and self.settings.allow_unvalidated_strategies:
+                logger.warning(
+                    "[ValidationRepo] Validation rejected for %s/%s but override is enabled",
+                    strategy_name,
+                    symbol,
+                )
+                return True
+            return approved
         except Exception as e:
             logger.error(f"[ValidationRepo] is_strategy_approved error: {e}")
-            return True  # on error → allow
+            if self.settings.allow_unvalidated_strategies:
+                logger.warning(
+                    "[ValidationRepo] Error while checking %s/%s — allowed by config override",
+                    strategy_name,
+                    symbol,
+                )
+                return True
+            return False
 
     # ── Admin ────────────────────────────────────────────────────────────────
 

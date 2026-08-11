@@ -10,7 +10,6 @@ Appelé depuis live_trading_engine._log_closed_trade() en remplacement de
 _send_telegram_closed_trade().
 """
 
-import os
 import json
 import logging
 import asyncio
@@ -19,17 +18,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
+_settings = get_settings()
 
 # ── Dossier de sortie ────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).parent.parent
 EXECUTED_TRADE_DIR = PROJECT_ROOT / "executed-trade"
 EXECUTED_TRADE_DIR.mkdir(exist_ok=True)
 
+
 # ── Config Telegram (mirroir de live_trading_engine) ─────────────────────────
-_TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw")
-_TG_CHAT  = os.environ.get("TELEGRAM_CHAT_ID",  "-1002724439915")
-_TG_URL   = f"https://api.telegram.org/bot{_TG_TOKEN}/sendMessage"
+def _telegram_message_url() -> Optional[str]:
+    if not _settings.telegram_notifications_enabled:
+        return None
+    return f"{_settings.telegram_api_base}/sendMessage"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -623,23 +627,27 @@ async def send_detailed_analysis(trade_data: Dict) -> Dict:
 
     # Send Telegram
     message = build_telegram_message(analysis)
-    try:
-        timeout = aiohttp.ClientTimeout(total=15)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            payload = {
-                "chat_id":    _TG_CHAT,
-                "text":       message,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True,
-            }
-            async with session.post(_TG_URL, json=payload) as resp:
-                if resp.status == 200:
-                    logger.info(f"📨 Telegram detailed analysis sent for {analysis['symbol']} #{analysis['ticket']}")
-                else:
-                    body = await resp.text()
-                    logger.warning(f"Telegram send failed ({resp.status}): {body}")
-    except Exception as e:
-        logger.warning(f"Telegram send error: {e}")
+    url = _telegram_message_url()
+    if url:
+        try:
+            timeout = aiohttp.ClientTimeout(total=15)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                payload = {
+                    "chat_id": _settings.telegram_chat_id,
+                    "text": message,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                }
+                async with session.post(url, json=payload) as resp:
+                    if resp.status == 200:
+                        logger.info(f"📨 Telegram detailed analysis sent for {analysis['symbol']} #{analysis['ticket']}")
+                    else:
+                        body = await resp.text()
+                        logger.warning(f"Telegram send failed ({resp.status}): {body}")
+        except Exception as e:
+            logger.warning(f"Telegram send error: {e}")
+    else:
+        logger.debug("Telegram detailed analysis skipped — notifications disabled by configuration")
 
     analysis["_json_path"] = json_path
     analysis["_txt_path"]  = txt_path

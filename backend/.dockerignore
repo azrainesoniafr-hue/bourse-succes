@@ -4,18 +4,20 @@ __pycache__
 *.pyd
 .Python
 venv/
+.venv/
 env/
 ENV/
-.venv
+__pycache__/
+*.pyc
 *.log
 .git
 .gitignore
 .env
 .DS_Store
 nn_models/
-mitnick-*.py
 server_output.log
 backtest data/
+.pytest_cache/
 *.pt
 
 

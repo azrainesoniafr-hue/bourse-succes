@@ -1,0 +1,52 @@
+[
+  {
+    "strategy_name": "TREND_RSI_PULLBACK",
+    "symbol": "EURUSD",
+    "error": "Timeout after 600s",
+    "tests": {
+      "approved": false,
+      "in_sample_trades": 0
+    },
+    "validated_at": "2026-07-14T20:03:51.691786+00:00"
+  },
+  {
+    "strategy_name": "TREND_RSI_PULLBACK",
+    "symbol": "GBPUSD",
+    "error": "Timeout after 600s",
+    "tests": {
+      "approved": false,
+      "in_sample_trades": 0
+    },
+    "validated_at": "2026-07-14T20:13:51.711249+00:00"
+  },
+  {
+    "strategy_name": "TREND_RSI_PULLBACK",
+    "symbol": "USDJPY",
+    "error": "Timeout after 600s",
+    "tests": {
+      "approved": false,
+      "in_sample_trades": 0
+    },
+    "validated_at": "2026-07-14T20:23:51.690352+00:00"
+  },
+  {
+    "symbol": "EURJPY",
+    "strategy_name": "TREND_RSI_PULLBACK",
+    "error": "Timeout after 600s",
+    "tests": {
+      "approved": false,
+      "in_sample_trades": 0
+    },
+    "validated_at": "2026-07-14T20:33:51.661826+00:00"
+  },
+  {
+    "symbol": "GBPJPY",
+    "strategy_name": "TREND_RSI_PULLBACK",
+    "error": "Timeout after 600s",
+    "tests": {
+      "approved": false,
+      "in_sample_trades": 0
+    },
+    "validated_at": "2026-07-14T20:43:51.748262+00:00"
+  }
+]

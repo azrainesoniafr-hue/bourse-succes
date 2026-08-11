@@ -2,7 +2,7 @@
 MongoDB connection management with health checks and graceful failure.
 """
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
-from typing import Optional
+from typing import Optional, Dict, Any
 from config.logging_config import get_logger
 from config.settings import get_settings
 
@@ -58,13 +58,22 @@ class DatabaseManager:
         """Perform database health check."""
         if not self.is_connected:
             return False
-        
+
         try:
             await self._client.admin.command('ping')
             return True
         except Exception as e:
             logger.error(f"Database health check failed: {e}")
             return False
+
+    async def health_status(self) -> Dict[str, Any]:
+        """Return structured database health information."""
+        healthy = await self.health_check()
+        return {
+            "connected": healthy,
+            "database": self._settings.db_name,
+            "degraded": not healthy,
+        }
 
 
 # Global database manager instance

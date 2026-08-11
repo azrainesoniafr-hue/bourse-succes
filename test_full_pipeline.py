@@ -11,9 +11,11 @@ import asyncio
 import time
 import logging
 
-# Force UTF-8 sur Windows
-sys.stdout = open(sys.stdout.fileno(), mode='w', encoding='utf-8', buffering=1)
-sys.stderr = open(sys.stderr.fileno(), mode='w', encoding='utf-8', buffering=1)
+# Force UTF-8 sur Windows (sans casser la capture pytest)
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
 
@@ -106,12 +108,15 @@ def section(title):
     print(f"{'='*60}")
 
 
-async def test_post_trade_notifier():
+async def _run_post_trade_notifier():
+    errors = []
+
     section("TEST 1 : post_trade_notifier (TP)")
     try:
         await send_detailed_analysis(FAKE_TRADE_TP)
         print("[OK] send_detailed_analysis TP termine")
     except Exception as e:
+        errors.append(f"TP: {e}")
         print(f"[KO] send_detailed_analysis TP -> {e}")
 
     section("TEST 2 : post_trade_notifier (SL)")
@@ -119,23 +124,33 @@ async def test_post_trade_notifier():
         await send_detailed_analysis(FAKE_TRADE_SL)
         print("[OK] send_detailed_analysis SL termine")
     except Exception as e:
+        errors.append(f"SL: {e}")
         print(f"[KO] send_detailed_analysis SL -> {e}")
+
+    return errors
+
+
+def test_post_trade_notifier():
+    errors = asyncio.run(_run_post_trade_notifier())
+    assert not errors, " ; ".join(errors)
 
 
 def test_ai_pipeline():
     section("TEST 3 : AI pipeline complet (SL - DeepSeek + Qwen)")
+    wait_seconds = int(os.environ.get("AI_PIPELINE_WAIT_SECONDS", "10"))
     try:
         analysis = build_analysis(FAKE_TRADE_SL)
         scheduler = AIAnalysisScheduler()
         scheduler.trigger(analysis)
         print("[OK] AIAnalysisScheduler.trigger() lance le thread")
-        print("     Attente 140s pour laisser les LLMs repondre...")
-        for i in range(14):
-            time.sleep(10)
-            print(f"     ... {(i+1)*10}s ecoulees")
+        print(f"     Attente {wait_seconds}s pour laisser les LLMs repondre...")
+        for i in range(wait_seconds):
+            time.sleep(1)
+            if (i + 1) % 5 == 0 or i == wait_seconds - 1:
+                print(f"     ... {i+1}s ecoulees")
         print("[OK] Thread AI termine (ou timeout gracieux)")
     except Exception as e:
-        print(f"[KO] AI pipeline -> {e}")
+        raise AssertionError(f"AI pipeline failed: {e}") from e
 
 
 def check_files():

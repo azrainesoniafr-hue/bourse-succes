@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import { Play, Square, Activity, TrendingUp, AlertTriangle, X, Bug, Filter, BarChart3, RefreshCw, ChevronUp, ChevronDown } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -49,6 +48,22 @@ const formatMixedValue = (value, digits = 4) => {
   return String(value);
 };
 
+const getMt5StatusLine = (status) => {
+  if (!status) return "Status unavailable";
+
+  const details = [status.connection_type, status.server].filter(Boolean).join(" • ");
+
+  if (status.mt5_connected) {
+    return details || "Connected";
+  }
+
+  return status.mt5_message || details || "Not connected";
+};
+
+const DEFAULT_ENABLED_STRATEGIES = {
+  TRADING_SASHA: true,
+};
+
 const LiveTrading = () => {
   const [isRunning, setIsRunning] = useState(false);
   const [positions, setPositions] = useState([]);
@@ -56,34 +71,14 @@ const LiveTrading = () => {
   const [loading, setLoading] = useState(true);
   const [positionsLoading, setPositionsLoading] = useState(true);
   const [signalLogsLoading, setSignalLogsLoading] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const signalLogsInitialized = useRef(false);
   const [sortConfig, setSortConfig] = useState({ key: "timestamp", dir: "desc" });
-  const [enabledStrategies, setEnabledStrategies] = useState({
-    TRADING_SASHA:              true,
-    TJR:                        false,
-    SMC_ICT_BEST:               false,
-    SMC_ICT_LIQUIDITY:          false,
-    SMC_ICT:                    false,
-    SMC_ICT_BOOST:              false,
-    ICT_KILLZONE_JUDAS:         false,
-    BB_SQUEEZE_SCALPING:        false,
-    TRIPLE_RSI_MEAN_REVERSION:  false,
-    JUAN_SWING_FIB:             false,
-    PEPIJN_PYRAMID:             false,
-    PAUL_COT_FUNDAMENTAL:       false,
-    CHOON_SCALP:                false,
-    MACRO_NEWS_SNIPER:          false,
-    STATISTICAL_ARBITRAGE:      false,
-    MOMENTUM_CROSS_ASSET:       false,
-    VolumeProfile_FTMO:         false,
-    MovingAverage:              false,
-    RSI:                        false,
-    RSI2_MEAN_REVERSION_EDGE:   false,
-    EMA_TREND_PULLBACK_EDGE:    false,
-    BOLLINGER_REVERSION_EDGE:   false,
-  });
+  const [enabledStrategies, setEnabledStrategies] = useState(DEFAULT_ENABLED_STRATEGIES);
+  const [strategyOptions, setStrategyOptions] = useState([]);
   const [enabledPairs, setEnabledPairs] = useState(["EURUSD"]);
-  const availablePairs = ["EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US30.cash", "US100.cash", "US500.cash", "BTCUSD", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURJPY", "AUDJPY"];
+  const availablePairs = ["EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US30.cash", "US100.cash", "US500.cash", "BTCUSD", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURJPY", "AUDJPY", "USOIL.cash", "UKOIL.cash"];
   const [signalLogs, setSignalLogs] = useState([]);
   const [signalStats, setSignalStats] = useState(null);
   const [signalFilters, setSignalFilters] = useState({
@@ -96,75 +91,37 @@ const LiveTrading = () => {
   const [monitoringMetrics, setMonitoringMetrics] = useState(null);
   const [slAlerts, setSlAlerts] = useState([]);
   const [tpAlerts, setTpAlerts] = useState([]);
+  const liveStrategyNames = strategyOptions.map((strategy) => strategy.name);
 
-  useEffect(() => {
-    loadStrategies();
-    loadPairs();
-    fetchLiveStatus();
-  }, []);
-
-  useEffect(() => {
-    fetchSignalLogs();
-    fetchSignalStats();
-    // Status refreshes every 5s, but signal logs only every 30s to avoid flickering
-    const statusInterval = setInterval(fetchLiveStatus, 5000);
-    const logsInterval = setInterval(() => {
-      fetchSignalLogs(true);   // silent refresh (no skeleton)
-      fetchSignalStats();
-    }, 30000);
-    return () => {
-      clearInterval(statusInterval);
-      clearInterval(logsInterval);
-    };
-  }, [signalFilters]);
-
-  const loadStrategies = async () => {
+  const loadStrategies = useCallback(async () => {
     try {
       const response = await axios.get(`${API}/live/strategies`);
-      if (response.data.enabled_strategies) {
-        const saved = response.data.enabled_strategies;
-        // Merge saved strategies with defaults so new ones (like TRADING_SASHA) always appear
-        const merged = {
-          TRADING_SASHA:              true,
-          TJR:                        false,
-          SMC_ICT_BEST:               false,
-          SMC_ICT_LIQUIDITY:          false,
-          SMC_ICT:                    false,
-          SMC_ICT_BOOST:              false,
-          ICT_KILLZONE_JUDAS:         false,
-          BB_SQUEEZE_SCALPING:        false,
-          TRIPLE_RSI_MEAN_REVERSION:  false,
-          JUAN_SWING_FIB:             false,
-          PEPIJN_PYRAMID:             false,
-          PAUL_COT_FUNDAMENTAL:       false,
-          CHOON_SCALP:                false,
-          MACRO_NEWS_SNIPER:          false,
-          STATISTICAL_ARBITRAGE:      false,
-          MOMENTUM_CROSS_ASSET:       false,
-          VolumeProfile_FTMO:         false,
-          MovingAverage:              false,
-          RSI:                        false,
-          RSI2_MEAN_REVERSION_EDGE:   false,
-          EMA_TREND_PULLBACK_EDGE:    false,
-          BOLLINGER_REVERSION_EDGE:   false,
-          ...saved,
-        };
-        // If TRADING_SASHA wasn't saved yet, persist it now
-        if (!saved.hasOwnProperty("TRADING_SASHA")) {
-          merged["TRADING_SASHA"] = true;
-          // Persist to backend
-          try {
-            await axios.post(`${API}/live/strategies`, { enabled_strategies: merged });
-          } catch (e) { /* silent */ }
+      const options = Array.isArray(response.data.strategies) ? response.data.strategies : [];
+      const optionNames = options.map((s) => s.name);
+      const saved = response.data.enabled_strategies || {};
+      const merged = Object.fromEntries(
+        optionNames.map((name) => [name, Boolean(saved[name])])
+      );
+
+      if (!Object.prototype.hasOwnProperty.call(saved, "TRADING_SASHA") && optionNames.includes("TRADING_SASHA")) {
+        merged.TRADING_SASHA = true;
+        try {
+          await axios.post(`${API}/live/strategies`, { enabled_strategies: merged });
+        } catch (e) {
+          // silent
         }
-        setEnabledStrategies(merged);
       }
+
+      setStrategyOptions(options);
+      setEnabledStrategies(Object.keys(merged).length ? merged : DEFAULT_ENABLED_STRATEGIES);
     } catch (error) {
       console.error("Error loading strategies:", error);
+      setStrategyOptions([]);
+      setEnabledStrategies(DEFAULT_ENABLED_STRATEGIES);
     }
-  };
+  }, []);
 
-  const loadPairs = async () => {
+  const loadPairs = useCallback(async () => {
     try {
       const response = await axios.get(`${API}/live/pairs`);
       if (response.data.enabled_pairs) {
@@ -173,31 +130,17 @@ const LiveTrading = () => {
     } catch (error) {
       console.error("Error loading pairs:", error);
     }
-  };
+  }, []);
 
-  const saveStrategies = async () => {
-    try {
-      await axios.post(`${API}/live/strategies`, {
-        enabled_strategies: enabledStrategies
-      });
-      toast.success("Strategies saved successfully!");
-    } catch (error) {
-      console.error("Error saving strategies:", error);
-      toast.error("Failed to save strategies");
-    }
-  };
-
-  const savePairs = async () => {
+  const savePairsWithData = useCallback(async (pairs) => {
     try {
       await axios.post(`${API}/live/pairs`, {
-        enabled_pairs: enabledPairs
+        enabled_pairs: pairs
       });
-      toast.success("Pairs saved successfully!");
     } catch (error) {
       console.error("Error saving pairs:", error);
-      toast.error("Failed to save pairs");
     }
-  };
+  }, []);
 
   const addPair = (pair) => {
     if (!enabledPairs.includes(pair)) {
@@ -217,21 +160,11 @@ const LiveTrading = () => {
     }
   };
 
-  const savePairsWithData = async (pairs) => {
-    try {
-      await axios.post(`${API}/live/pairs`, {
-        enabled_pairs: pairs
-      });
-    } catch (error) {
-      console.error("Error saving pairs:", error);
-    }
-  };
-
-  const fetchSignalLogs = async (silent = false) => {
-    // Only show skeleton on first load, not on silent auto-refreshes
+  const fetchSignalLogs = useCallback(async (silent = false) => {
     if (!silent || !signalLogsInitialized.current) {
       setSignalLogsLoading(true);
     }
+
     try {
       const params = new URLSearchParams();
       if (signalFilters.strategy_name) params.append("strategy_name", signalFilters.strategy_name);
@@ -249,18 +182,18 @@ const LiveTrading = () => {
     } finally {
       setSignalLogsLoading(false);
     }
-  };
+  }, [signalFilters]);
 
-  const fetchSignalStats = async () => {
+  const fetchSignalStats = useCallback(async () => {
     try {
       const response = await axios.get(`${API}/live/signal-logs/stats?hours=${signalFilters.hours}`);
       setSignalStats(response.data);
     } catch (error) {
       console.error("Error fetching signal stats:", error);
     }
-  };
+  }, [signalFilters.hours]);
 
-  const fetchLiveStatus = async () => {
+  const fetchLiveStatus = useCallback(async () => {
     try {
       const [statusRes, posRes, metricsRes, slRes, tpRes] = await Promise.all([
         axios.get(`${API}/live/status`),
@@ -269,11 +202,11 @@ const LiveTrading = () => {
         axios.get(`${API}/live/monitoring/alerts/stoploss`).catch(() => ({ data: { success: false, alerts: [] } })),
         axios.get(`${API}/live/monitoring/alerts/takeprofit`).catch(() => ({ data: { success: false, alerts: [] } }))
       ]);
+
       const newStatus = statusRes.data;
       setStatus(newStatus);
       setIsRunning(newStatus.is_running);
 
-      // Handle positions response (can be array or object with positions property)
       const posData = posRes.data;
       if (Array.isArray(posData)) {
         setPositions(posData);
@@ -283,39 +216,60 @@ const LiveTrading = () => {
         setPositions([]);
       }
 
-      // Update monitoring metrics
       if (metricsRes.data && metricsRes.data.success) {
         setMonitoringMetrics(metricsRes.data.metrics);
-        console.log("📊 Monitoring metrics updated:", metricsRes.data.metrics.positions.total, "positions");
+      } else {
+        setMonitoringMetrics(null);
       }
 
-      // Update alerts
       if (slRes.data && slRes.data.success) {
         setSlAlerts(slRes.data.alerts || []);
-        if (slRes.data.alerts && slRes.data.alerts.length > 0) {
-          console.warn("⚠️ Stop-Loss alerts:", slRes.data.alerts.length);
-        }
-      }
-      if (tpRes.data && tpRes.data.success) {
-        setTpAlerts(tpRes.data.alerts || []);
-        if (tpRes.data.alerts && tpRes.data.alerts.length > 0) {
-          console.log("🎯 Take-Profit alerts:", tpRes.data.alerts.length);
-        }
+      } else {
+        setSlAlerts([]);
       }
 
-      // Log for debugging
-      if (newStatus.mt5_connected) {
-        console.log("MT5 Connected:", newStatus.server);
+      if (tpRes.data && tpRes.data.success) {
+        setTpAlerts(tpRes.data.alerts || []);
+      } else {
+        setTpAlerts([]);
       }
     } catch (error) {
       console.error("Error fetching live status:", error);
+      setMonitoringMetrics(null);
+      setSlAlerts([]);
+      setTpAlerts([]);
     } finally {
       setLoading(false);
       setPositionsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadStrategies();
+    loadPairs();
+    fetchLiveStatus();
+  }, [loadStrategies, loadPairs, fetchLiveStatus]);
+
+  useEffect(() => {
+    fetchSignalLogs();
+    fetchSignalStats();
+    const statusInterval = setInterval(fetchLiveStatus, 5000);
+    const logsInterval = setInterval(() => {
+      fetchSignalLogs(true);
+      fetchSignalStats();
+    }, 30000);
+
+    return () => {
+      clearInterval(statusInterval);
+      clearInterval(logsInterval);
+    };
+  }, [fetchLiveStatus, fetchSignalLogs, fetchSignalStats]);
 
   const startTrading = async () => {
+    if (starting || stopping) {
+      return;
+    }
+
     // Get active strategies (only the enabled ones)
     const activeStrategies = Object.entries(enabledStrategies)
       .filter(([_, enabled]) => enabled)
@@ -330,34 +284,46 @@ const LiveTrading = () => {
       return;
     }
 
+    setStarting(true);
     try {
-      await axios.post(`${API}/live/start`, {
+      const response = await axios.post(`${API}/live/start`, {
         strategies: activeStrategies,
         symbols: enabledPairs,
         risk_per_trade: 0.5
       });
-      toast.success("Live trading started!");
+      toast.success(response.data?.message || "Live trading started!");
       setIsRunning(true);
-      fetchLiveStatus();  // confirm with server
+      await fetchLiveStatus();
     } catch (error) {
       console.error("Error starting trading:", error);
       const detail = error.response?.data?.detail || "Failed to start live trading";
       toast.error(detail);
+      await fetchLiveStatus();
+    } finally {
+      setStarting(false);
     }
   };
 
   const stopTrading = async () => {
+    if (starting || stopping) {
+      return;
+    }
+
+    setStopping(true);
     try {
-      await axios.post(`${API}/live/stop`, {
+      const response = await axios.post(`${API}/live/stop`, {
         close_positions: false
       });
-      toast.success("Live trading stopped!");
+      toast.success(response.data?.message || "Live trading stopped!");
       setIsRunning(false);
-      fetchLiveStatus();  // confirm with server
+      await fetchLiveStatus();
     } catch (error) {
       console.error("Error stopping trading:", error);
       const detail = error.response?.data?.detail || "Failed to stop live trading";
       toast.error(detail);
+      await fetchLiveStatus();
+    } finally {
+      setStopping(false);
     }
   };
 
@@ -370,12 +336,13 @@ const LiveTrading = () => {
             Live Trading
           </h1>
           <p className="text-gray-400" style={{ fontFamily: 'Inter, sans-serif' }}>
-            Execute trades in real-time with 12+ automated strategies incl. TRADING_SASHA
+            Execute trades in real-time with backend-synced strategy availability
           </p>
         </div>
         <div className="flex items-center gap-4">
           <Button
             onClick={isRunning ? stopTrading : startTrading}
+            disabled={starting || stopping}
             className={`px-6 py-3 rounded-lg font-semibold flex items-center gap-2 ${isRunning
               ? "bg-red-500 hover:bg-red-600 text-white"
               : "bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 text-white"
@@ -385,12 +352,12 @@ const LiveTrading = () => {
             {isRunning ? (
               <>
                 <Square className="w-5 h-5" />
-                Stop Trading
+                {stopping ? "Stopping..." : "Stop Trading"}
               </>
             ) : (
               <>
                 <Play className="w-5 h-5" />
-                Start Trading
+                {starting ? "Starting..." : "Start Trading"}
               </>
             )}
           </Button>
@@ -448,7 +415,7 @@ const LiveTrading = () => {
                       <p className="text-xl font-bold text-white mt-1">
                         {status?.mt5_connected ? "Connected" : "Disconnected"}
                       </p>
-                      <p className="text-xs text-gray-500 mt-1">{status?.server || "Not connected"}</p>
+                      <p className="text-xs text-gray-500 mt-1">{getMt5StatusLine(status)}</p>
                     </div>
                     <div className={`w-10 h-10 rounded-full flex items-center justify-center ${status?.mt5_connected ? "bg-emerald-500/20" : "bg-red-500/20"}`}>
                       <Activity className={`w-5 h-5 ${status?.mt5_connected ? "text-emerald-400" : "text-red-400"}`} />
@@ -474,20 +441,22 @@ const LiveTrading = () => {
               </Card>
 
               {/* Monitoring */}
-              <Card className={`${status?.monitoring_active ? "bg-cyan-500/10 border-cyan-500/30" : "bg-white/5 border-white/10"} backdrop-blur-sm`}>
+              <Card className={`${monitoringMetrics ? "bg-cyan-500/10 border-cyan-500/30" : "bg-white/5 border-white/10"} backdrop-blur-sm`}>
                 <CardContent className="p-4">
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-xs text-gray-400">Monitoring</p>
-                      <p className={`text-xl font-bold mt-1 ${status?.monitoring_active ? "text-cyan-400" : "text-gray-400"}`}>
-                        {status?.monitoring_active ? "ACTIVE" : "IDLE"}
+                      <p className={`text-xl font-bold mt-1 ${monitoringMetrics ? "text-cyan-400" : "text-gray-400"}`}>
+                        {monitoringMetrics ? "ACTIVE" : "IDLE"}
                       </p>
                       <p className="text-xs text-gray-500 mt-1">
-                        {status?.last_check ? new Date(status.last_check).toLocaleTimeString() : "Waiting..."}
+                        {monitoringMetrics
+                          ? `${formatFixed(monitoringMetrics.performance?.update_latency_ms, 2, "0.00")} ms latency`
+                          : "Metrics unavailable"}
                       </p>
                     </div>
-                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${status?.monitoring_active ? "bg-cyan-500/20 animate-pulse" : "bg-gray-500/20"}`}>
-                      <Activity className={`w-5 h-5 ${status?.monitoring_active ? "text-cyan-400" : "text-gray-400"}`} />
+                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${monitoringMetrics ? "bg-cyan-500/20 animate-pulse" : "bg-gray-500/20"}`}>
+                      <Activity className={`w-5 h-5 ${monitoringMetrics ? "text-cyan-400" : "text-gray-400"}`} />
                     </div>
                   </div>
                 </CardContent>
@@ -499,15 +468,9 @@ const LiveTrading = () => {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-xs text-gray-400">FTMO Compliance</p>
-                      <p className="text-xl font-bold text-emerald-400 mt-1">
-                        {status?.daily_drawdown !== undefined
-                          ? (status.daily_drawdown < 5 ? "Safe" : "Warning")
-                          : "N/A"}
-                      </p>
+                      <p className="text-xl font-bold text-emerald-400 mt-1">N/A</p>
                       <p className="text-xs text-gray-500 mt-1">
-                        Daily loss: {status?.daily_drawdown !== undefined
-                          ? `${status.daily_drawdown.toFixed(1)}%`
-                          : "N/A"}
+                        Daily drawdown metric unavailable from live status API
                       </p>
                     </div>
                     <div className="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center">
@@ -625,7 +588,7 @@ const LiveTrading = () => {
                       if (value === "none") {
                         // Disable all strategies
                         const newStrategies = Object.fromEntries(
-                          Object.keys(enabledStrategies).map(key => [key, false])
+                          liveStrategyNames.map(key => [key, false])
                         );
                         setEnabledStrategies(newStrategies);
                         try {
@@ -640,7 +603,7 @@ const LiveTrading = () => {
                       } else {
                         // Enable only the selected strategy, disable all others
                         const newStrategies = Object.fromEntries(
-                          Object.keys(enabledStrategies).map(key => [key, key === value])
+                          liveStrategyNames.map(key => [key, key === value])
                         );
                         setEnabledStrategies(newStrategies);
                         try {
@@ -663,7 +626,7 @@ const LiveTrading = () => {
                       <SelectItem value="none" className="text-gray-400 hover:bg-white/10">
                         None (Disable all)
                       </SelectItem>
-                      {Object.keys(enabledStrategies).map((strategy) => (
+                      {liveStrategyNames.map((strategy) => (
                         <SelectItem key={strategy} value={strategy} className="text-white hover:bg-white/10">
                           {strategy.replace(/_/g, ' ')}
                         </SelectItem>
@@ -976,7 +939,7 @@ const LiveTrading = () => {
                         </SelectTrigger>
                         <SelectContent className="bg-[#1a2236] border-white/10">
                           <SelectItem value="all">All Strategies</SelectItem>
-                          {Object.keys(enabledStrategies).map((strat) => (
+                          {liveStrategyNames.map((strat) => (
                             <SelectItem key={strat} value={strat}>{strat}</SelectItem>
                           ))}
                         </SelectContent>

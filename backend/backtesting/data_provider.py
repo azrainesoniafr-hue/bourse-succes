@@ -16,22 +16,28 @@ class DataProvider:
     """
     Provides historical market data for backtesting.
     """
-    
-    def __init__(self, mt5_module=None):
+
+    def __init__(self, mt5_module=None, use_mock: bool = False):
         """
         Initialize data provider.
-        
+
         Args:
             mt5_module: MT5 module (real or mock)
+            use_mock: Explicitly initialize mt5_mock when no module is injected
         """
         self.mt5_module = mt5_module
-        
-        if self.mt5_module is None:
-            # Default to mock for backtesting
+
+        if self.mt5_module is None and use_mock:
             import mt5_mock
             mt5_mock.initialize()
             self.mt5_module = mt5_mock
-            logger.info("Using mt5_mock for backtesting data")
+            logger.info("Using explicitly requested mt5_mock for backtesting data")
+
+        if self.mt5_module is None:
+            raise ValueError(
+                "DataProvider requires an explicit MT5 data source. "
+                "Pass mt5_module=... or use_mock=True."
+            )
     
     async def get_data(
         self,

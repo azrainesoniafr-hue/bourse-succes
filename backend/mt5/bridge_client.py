@@ -6,6 +6,7 @@ import asyncio
 import aiohttp
 from typing import Optional, Dict, Any, List
 from config.logging_config import get_logger
+from config.settings import get_settings
 
 logger = get_logger("mt5_bridge")
 
@@ -15,9 +16,12 @@ class MT5BridgeClient:
     Wraps MT5 Bridge HTTP API with MT5-compatible interface.
     """
     
-    def __init__(self, base_url: str = "http://localhost:5000", timeout: int = 15):
-        self.base_url = base_url.rstrip('/')
-        self.timeout = aiohttp.ClientTimeout(total=timeout)
+    def __init__(self, base_url: Optional[str] = None, timeout: Optional[int] = None):
+        settings = get_settings()
+        resolved_base_url = (base_url or settings.bridge_url).rstrip('/')
+        resolved_timeout = timeout if timeout is not None else settings.bridge_timeout
+        self.base_url = resolved_base_url
+        self.timeout = aiohttp.ClientTimeout(total=resolved_timeout)
         self._session: Optional[aiohttp.ClientSession] = None
         self._connected: bool = False
         self._session_lock = asyncio.Lock()

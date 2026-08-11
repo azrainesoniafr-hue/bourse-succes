@@ -41,15 +41,21 @@ async def lifespan(app: FastAPI):
     
     # Initialize database
     try:
-        await initialize_database()
-        logger.info("[OK] Database initialized")
+        db_manager = await initialize_database()
+        if db_manager.is_connected:
+            logger.info("[OK] Database initialized")
+        else:
+            logger.warning("[WARN] Database initialized in degraded mode (disconnected)")
     except Exception as e:
         logger.warning(f"[WARN] Database initialization failed: {e}")
-    
+
     # Initialize MT5 connection (if credentials available)
     try:
-        await initialize_mt5_connection()
-        logger.info("[OK] MT5 connection initialized")
+        mt5_manager = await initialize_mt5_connection()
+        if mt5_manager.is_connected:
+            logger.info(f"[OK] MT5 connection initialized ({mt5_manager.connection_type})")
+        else:
+            logger.warning("[WARN] MT5 initialization completed without an active connection")
     except Exception as e:
         logger.warning(f"[WARN] MT5 initialization failed: {e}")
     
@@ -77,16 +83,20 @@ async def lifespan(app: FastAPI):
     
     # Start Telegram bot (background polling)
     telegram_bot_task = None
-    try:
-        from telegram_bot import run_telegram_bot
-        telegram_bot_task = asyncio.create_task(run_telegram_bot())
-        telegram_bot_task.add_done_callback(
-            lambda t: logger.error(f"[ERROR] Telegram bot crashed: {t.exception()}")
-            if not t.cancelled() and t.exception() else None
-        )
-        logger.info("[OK] Telegram bot started (polling)")
-    except Exception as e:
-        logger.warning(f"[WARN] Telegram bot failed to start: {e}")
+    if settings.telegram_bot_enabled:
+        try:
+            from telegram_bot import run_telegram_bot
+            telegram_bot_task = asyncio.create_task(run_telegram_bot())
+            telegram_bot_task.add_done_callback(
+                lambda t: logger.error(f"[ERROR] Telegram bot crashed: {t.exception()}")
+                if not t.cancelled() and t.exception() else None
+            )
+            logger.info("[OK] Telegram bot started (polling)")
+        except Exception as e:
+            logger.warning(f"[WARN] Telegram bot failed to start: {e}")
+    else:
+        logger.info("[OK] Telegram bot disabled by configuration")
+    app.state.telegram_bot_task = telegram_bot_task
     
     # Auto-start paper trading monitor if there are active accounts
     try:
@@ -125,6 +135,7 @@ async def lifespan(app: FastAPI):
         logger.info("[OK] Strategy validation scheduler started (daily 02:00 UTC)")
     except Exception as e:
         logger.warning(f"[WARN] Validation scheduler failed to start: {e}")
+    app.state.validation_scheduler = _validation_scheduler
 
     logger.info("[OK] Application startup complete")
 
@@ -186,7 +197,7 @@ app = FastAPI(
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure appropriately for production
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -209,14 +220,39 @@ async def health_check():
     """Health check endpoint."""
     from database.connection import _db_manager
     from mt5.connection_manager import _connection_manager
-    
-    db_status = _db_manager.is_connected if _db_manager else False
-    mt5_status = _connection_manager.is_connected if _connection_manager else False
-    
+    from paper_trading.paper_monitor import paper_monitor
+
+    db_health = (
+        await _db_manager.health_status()
+        if _db_manager is not None
+        else {"connected": False, "database": settings.db_name, "degraded": True}
+    )
+
+    mt5_health = (
+        await _connection_manager.health_check()
+        if _connection_manager is not None
+        else {"connected": False, "type": "NONE", "error": "Not initialized"}
+    )
+
+    validation_scheduler = getattr(app.state, "validation_scheduler", None)
+    telegram_bot_task = getattr(app.state, "telegram_bot_task", None)
+
+    degraded = not db_health.get("connected", False) or not mt5_health.get("connected", False)
+
     return {
-        "status": "healthy",
-        "database": "connected" if db_status else "disconnected",
-        "mt5": "connected" if mt5_status else "disconnected"
+        "status": "degraded" if degraded else "healthy",
+        "database": db_health,
+        "mt5": mt5_health,
+        "paper_monitor": {
+            "running": paper_monitor.is_running,
+        },
+        "validation_scheduler": {
+            "running": bool(validation_scheduler and validation_scheduler.is_running),
+        },
+        "telegram_bot": {
+            "enabled": settings.telegram_bot_enabled,
+            "running": bool(telegram_bot_task and not telegram_bot_task.done()),
+        },
     }
 
 # Include routers

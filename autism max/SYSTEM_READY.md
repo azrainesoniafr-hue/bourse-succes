@@ -87,9 +87,9 @@ npm start
 
 ### MT5 Account (from secrets.env):
 ```
-Account: 1512652037
+Account: 1513742183
 Server: FTMO-Demo
-Password: G@!rh@?KW2
+Password: T1LGeh$k*gBMu
 ```
 
 ### System URLs:
@@ -108,7 +108,7 @@ Health:      http://localhost:8000/health
 ```
 Windows Host
 ├── MetaTrader 5 Terminal (port 8822)
-│   └── Account: 1512652037 @ FTMO-Demo
+│   └── Account: 1513742183 @ FTMO-Demo
 │
 ├── MT5 Bridge Service (port 5000)
 │   ├── Loads: secrets.env
@@ -135,7 +135,7 @@ Windows Host
 
 ### Before Starting:
 - [ ] MetaTrader 5 is running
-- [ ] Logged into FTMO Demo account (1512652037)
+- [ ] Logged into FTMO Demo account (1513742183)
 - [ ] Docker Desktop is running
 - [ ] `secrets.env` exists in root directory
 

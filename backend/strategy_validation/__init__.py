@@ -12,7 +12,14 @@ All validation runs from CSV/ZIP historical data (no MT5 required).
 from .data_loader import CSVDataLoader
 from .validator import StrategyValidator
 from .performance_calculator import compute_sharpe, compute_max_drawdown, compute_metrics
-from .validation_engine import ValidationEngine, STRATEGIES, SYMBOLS
+from .validation_engine import (
+    ValidationEngine,
+    STRATEGIES,
+    SYMBOLS,
+    get_validation_strategies,
+    get_validation_symbols,
+    get_validation_strategy_options,
+)
 from .validation_scheduler import ValidationScheduler
 
 __all__ = [
@@ -22,6 +29,9 @@ __all__ = [
     "ValidationScheduler",
     "STRATEGIES",
     "SYMBOLS",
+    "get_validation_strategies",
+    "get_validation_symbols",
+    "get_validation_strategy_options",
     "compute_sharpe",
     "compute_max_drawdown",
     "compute_metrics",

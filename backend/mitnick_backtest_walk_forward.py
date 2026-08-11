@@ -87,7 +87,16 @@ class BacktestWalkForward:
         
         # Position actuelle
         self.position = None
-        
+
+        # ── Règles FTMO / réalistes ────────────────────────────────────────
+        self.max_trades_per_day   = 3    # FTMO max 3 trades/jour/symbole
+        self.min_gap_minutes     = 60   # min 1h entre cloture et nouveau trade
+        self.max_positions       = 1    # 1 position max par symbole
+        self._last_exit_time     = None
+        self._trades_today      = 0
+        self._current_date       = None
+        self._pending_signal     = None   # signal en attente après gap
+
         # Statistiques
         self.signals_checked = 0
         self.signals_buy = 0
@@ -264,42 +273,126 @@ class BacktestWalkForward:
                 # Vérifier SL/TP
                 profit = self._check_position_exit(row_m15, current_time)
                 if profit is not None:
-                    # Position fermée
+                    # Position fermée → mettre à jour les compteurs
                     self.position = None
-            
-            # 8. Ouvrir nouvelle position si signal valide
-            if signal in ['BUY', 'SELL'] and self.position is None:
-                # Calculer entry, SL, TP
-                entry_price = current_price
-                sl, tp = calculate_sl_tp(
-                    signal=signal,
-                    entry_price=entry_price,
-                    df_m15=df_m15,
-                    idx=idx_m15 - 1,
-                    symbol=self.symbol
-                )
-                
-                # Calculer taille position
-                size = calculate_position_size(
-                    capital=self.capital,
-                    entry_price=entry_price,
-                    stop_loss=sl,
-                    symbol=self.symbol
-                )
-                
-                # Ouvrir position
-                self.position = {
-                    'type': signal,
-                    'entry_price': entry_price,
-                    'entry_time': current_time,
-                    'stop_loss': sl,
-                    'take_profit': tp,
-                    'size': size,
-                    'analysis': analysis
-                }
-                
-                signal_log['signal_executed'] = True
-                signal_log['reason'] = f"Position opened: {signal} @ {entry_price:.5f}"
+                    self._last_exit_time = current_time
+                    self._trades_today += 1
+
+                    # Conserver le signal en attente pour la prochaine bougie
+                    if signal in ['BUY', 'SELL']:
+                        self._pending_signal = {
+                            'signal': signal,
+                            'current_price': current_price,
+                            'analysis': analysis,
+                        }
+
+            # ── Règles FTMO / réalistes avant d'ouvrir ────────────────────────
+            # Reset compteur journalier si nouveau jour
+            current_day = current_time.date()
+            if self._current_date != current_day:
+                self._current_date = current_day
+                self._trades_today = 0
+
+            # 8. Ouvrir nouvelle position via signal en attente
+            if self._pending_signal is not None and self.position is None:
+                pending = self._pending_signal
+                self._pending_signal = None  # consume immediately
+
+                reject_reason = None
+
+                # Règle 1: min gap entre trades
+                if (self._last_exit_time is not None and
+                        (current_time - self._last_exit_time).total_seconds() < self.min_gap_minutes * 60):
+                    reject_reason = (f"Min gap not respected: "
+                        f"{(current_time - self._last_exit_time).total_seconds() / 60:.0f} min "
+                        f"since last close (min {self.min_gap_minutes} min required)")
+
+                # Règle 2: max trades par jour
+                elif self._trades_today >= self.max_trades_per_day:
+                    reject_reason = (f"Max {self.max_trades_per_day} trades/day reached "
+                        f"({self._trades_today} today)")
+
+                if reject_reason:
+                    # Re-injecter le signal pour la prochaine bougie
+                    self._pending_signal = pending
+                    signal_log['signal_executed'] = False
+                    signal_log['reason'] = reject_reason
+                else:
+                    signal_type = pending['signal']
+                    entry_price = current_price
+                    sl, tp = calculate_sl_tp(
+                        signal=signal_type,
+                        entry_price=entry_price,
+                        df_m15=df_m15,
+                        idx=idx_m15 - 1,
+                        symbol=self.symbol
+                    )
+                    size = calculate_position_size(
+                        capital=self.capital,
+                        entry_price=entry_price,
+                        stop_loss=sl,
+                        symbol=self.symbol
+                    )
+                    self.position = {
+                        'type': signal_type,
+                        'entry_price': entry_price,
+                        'entry_time': current_time,
+                        'stop_loss': sl,
+                        'take_profit': tp,
+                        'size': size,
+                        'analysis': pending['analysis']
+                    }
+                    signal_log['signal_executed'] = True
+                    signal_log['reason'] = f"Position opened: {signal_type} @ {entry_price:.5f}"
+            elif signal in ['BUY', 'SELL'] and self.position is None and self._pending_signal is None:
+                # Nouveau signal direct (pas de pending) — même logique
+                reject_reason = None
+
+                if (self._last_exit_time is not None and
+                        (current_time - self._last_exit_time).total_seconds() < self.min_gap_minutes * 60):
+                    reject_reason = (f"Min gap not respected: "
+                        f"{(current_time - self._last_exit_time).total_seconds() / 60:.0f} min "
+                        f"since last close (min {self.min_gap_minutes} min required)")
+
+                elif self._trades_today >= self.max_trades_per_day:
+                    reject_reason = (f"Max {self.max_trades_per_day} trades/day reached "
+                        f"({self._trades_today} today)")
+
+                if reject_reason:
+                    # Stocker le signal en attente pour la prochaine bougie
+                    self._pending_signal = {
+                        'signal': signal,
+                        'current_price': current_price,
+                        'analysis': analysis,
+                    }
+                    signal_log['signal_executed'] = False
+                    signal_log['reason'] = reject_reason
+                else:
+                    entry_price = current_price
+                    sl, tp = calculate_sl_tp(
+                        signal=signal,
+                        entry_price=entry_price,
+                        df_m15=df_m15,
+                        idx=idx_m15 - 1,
+                        symbol=self.symbol
+                    )
+                    size = calculate_position_size(
+                        capital=self.capital,
+                        entry_price=entry_price,
+                        stop_loss=sl,
+                        symbol=self.symbol
+                    )
+                    self.position = {
+                        'type': signal,
+                        'entry_price': entry_price,
+                        'entry_time': current_time,
+                        'stop_loss': sl,
+                        'take_profit': tp,
+                        'size': size,
+                        'analysis': analysis
+                    }
+                    signal_log['signal_executed'] = True
+                    signal_log['reason'] = f"Position opened: {signal} @ {entry_price:.5f}"
             
             self.signal_logs.append(signal_log)
             

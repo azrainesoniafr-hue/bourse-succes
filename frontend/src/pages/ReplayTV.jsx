@@ -582,6 +582,8 @@ const ReplayTV = () => {
               log={selectedLog}
               activeTimeframe={activeTimeframe}
               setActiveTimeframe={setActiveTimeframe}
+              onSendToTelegram={sendToTelegram}
+              sendingTelegram={sendingTelegram}
             />
           ) : (
             <div className="flex items-center justify-center h-full">
@@ -644,7 +646,7 @@ const CompactSignalCard = ({ log, isSelected, onClick }) => {
 };
 
 // Detailed Signal View Component
-const DetailedSignalView = ({ log, activeTimeframe, setActiveTimeframe }) => {
+const DetailedSignalView = ({ log, activeTimeframe, setActiveTimeframe, onSendToTelegram, sendingTelegram }) => {
   if (!log) return null;
 
   const formatIndicatorValue = (value) => {
@@ -682,7 +684,7 @@ const DetailedSignalView = ({ log, activeTimeframe, setActiveTimeframe }) => {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => sendToTelegram(log)}
+          onClick={() => onSendToTelegram(log)}
           disabled={sendingTelegram}
           className="mt-1 border-blue-500/40 text-blue-400 hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-50"
         >

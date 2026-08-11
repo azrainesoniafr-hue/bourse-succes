@@ -300,13 +300,57 @@ async def connect_mt5(request: MT5LoginRequest):
                     detail=f"MT5 already connected to account {account_info.login}. Cannot switch accounts."
                 )
 
-            # If not connected at all, we can't help from Docker - need manual MT5 connection
+            # If not connected at all, actively initialize/login with the provided credentials.
             if not account_info:
-                logger.error("[ERROR] MT5 not connected. Please ensure MT5 is running and logged in.")
-                raise HTTPException(
-                    status_code=503,
-                    detail="MT5 not connected. Please start MT5 terminal and login manually."
-                )
+                logger.warning("[WARNING] MT5 not connected yet - attempting bridge-side initialization")
+
+                if not launch_mt5():
+                    logger.error("[ERROR] Failed to launch MT5 terminal")
+                    raise HTTPException(
+                        status_code=503,
+                        detail="MT5 terminal is not running and could not be launched automatically."
+                    )
+
+                try:
+                    mt5.shutdown()
+                except Exception:
+                    pass
+
+                if not mt5.initialize(
+                    login=request.account,
+                    password=request.password,
+                    server=request.server,
+                ):
+                    error = mt5.last_error()
+                    logger.error(f"[ERROR] MT5 initialization/login failed: {error}")
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"MT5 initialization/login failed: {error}"
+                    )
+
+                account_info = mt5.account_info()
+                if not account_info:
+                    mt5.shutdown()
+                    logger.error("[ERROR] MT5 initialized but account_info() returned None")
+                    raise HTTPException(
+                        status_code=503,
+                        detail="MT5 initialized but account information could not be retrieved."
+                    )
+
+                _mt5_credentials["account"] = str(request.account)
+                _mt5_credentials["password"] = request.password
+                _mt5_credentials["server"] = request.server
+                _mt5_connected = True
+
+                logger.info(f"[OK] Connected to MT5 account {account_info.login}@{account_info.server}")
+                logger.info(f"   Balance: {account_info.balance}")
+                return {
+                    "success": True,
+                    "message": "Connected successfully",
+                    "account": account_info.login,
+                    "server": account_info.server,
+                    "balance": account_info.balance,
+                }
 
         except HTTPException:
             raise
@@ -336,55 +380,63 @@ async def disconnect_mt5():
 # Get account info
 @app.get("/mt5/account")
 async def get_account_info():
-    """Get current MT5 account information"""
+    """Get current MT5 account information.
+    Auto-reconnects if MT5 is not connected — launches MT5 if needed.
+    """
     global _mt5_connected
-    
+
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
-    
-    # Auto-reconnect if not connected but credentials are available
+
+    # ── Retry loop: try to connect up to 3 times with MT5 startup wait ──
     if not _mt5_connected and _mt5_credentials.get("account") and _mt5_credentials.get("password"):
-        logger.info("[INFO] Auto-reconnecting to MT5...")
-        async with _mt5_lock:
-            try:
-                if mt5.initialize(login=int(_mt5_credentials["account"]),
-                                password=_mt5_credentials["password"],
-                                server=_mt5_credentials["server"]):
-                    account_info_check = mt5.account_info()
-                    if account_info_check:
-                        _mt5_connected = True
-                        logger.info("[OK] Auto-reconnected to MT5 successfully")
+        for attempt in range(3):
+            logger.info(f"[INFO] Auto-reconnecting to MT5 (attempt {attempt + 1}/3)...")
+
+            # Launch MT5 if not running (blocks until terminal is up)
+            if not is_mt5_running():
+                logger.info("[INFO] MT5 not running — launching...")
+                if not launch_mt5():
+                    logger.error(f"[ERROR] Attempt {attempt+1}: could not launch MT5")
+                    await asyncio.sleep(2)
+                    continue
+            else:
+                logger.info("[INFO] MT5 is running, attempting connection...")
+
+            async with _mt5_lock:
+                try:
+                    if mt5.initialize(
+                        login=int(_mt5_credentials["account"]),
+                        password=_mt5_credentials["password"],
+                        server=_mt5_credentials["server"],
+                    ):
+                        account_info_check = mt5.account_info()
+                        if account_info_check:
+                            _mt5_connected = True
+                            logger.info(f"[OK] Reconnected to MT5 successfully (attempt {attempt+1})")
+                            logger.info(f"    Account: {account_info_check.login} | Balance: {account_info_check.balance}")
+                            break
+                        else:
+                            logger.error(f"[ERROR] Attempt {attempt+1}: initialize OK but account_info is None")
                     else:
-                        logger.error("[ERROR] Auto-reconnect failed: account_info is None")
-                else:
-                    error = mt5.last_error()
-                    logger.error(f"[ERROR] Auto-reconnect failed: {error}")
-            except Exception as e:
-                logger.error(f"[ERROR] Auto-reconnect exception: {e}")
-    
+                        error = mt5.last_error()
+                        logger.error(f"[ERROR] Attempt {attempt+1}: {error}")
+                except Exception as e:
+                    logger.error(f"[ERROR] Attempt {attempt+1}: {e}")
+
+            if not _mt5_connected:
+                logger.info(f"[INFO] Waiting 3s before retry...")
+                await asyncio.sleep(3)
+
     if not _mt5_connected:
-        raise HTTPException(status_code=400, detail="MT5 not connected")
-    
+        raise HTTPException(status_code=400, detail="MT5 not connected — launched MT5 but connection failed after 3 attempts")
+
     try:
         account_info = mt5.account_info()
         if not account_info:
-            # Try to reconnect
             _mt5_connected = False
-            if _mt5_credentials.get("account") and _mt5_credentials.get("password"):
-                logger.warning("[WARNING] account_info is None, attempting reconnect...")
-                if mt5.initialize(login=int(_mt5_credentials["account"]), 
-                                password=_mt5_credentials["password"], 
-                                server=_mt5_credentials["server"]):
-                    account_info = mt5.account_info()
-                    if account_info:
-                        _mt5_connected = True
-                    else:
-                        raise HTTPException(status_code=500, detail="Failed to reconnect to MT5")
-                else:
-                    raise HTTPException(status_code=500, detail=f"Failed to reconnect: {mt5.last_error()}")
-            else:
-                raise HTTPException(status_code=500, detail="Failed to get account info")
-        
+            raise HTTPException(status_code=500, detail="account_info returned None")
+
         return {
             "success": True,
             "login": account_info.login,
@@ -401,26 +453,68 @@ async def get_account_info():
     except HTTPException:
         raise
     except Exception as e:
+        _mt5_connected = False
         logger.error(f"[ERROR] Error getting account info: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # POST version for compatibility with bridge_client
 @app.post("/account_info")
 async def post_account_info():
-    """Get current MT5 account information (POST method for bridge_client compatibility)"""
+    """Get current MT5 account information (POST method for bridge_client compatibility).
+    Same auto-reconnect logic as GET /mt5/account.
+    """
     global _mt5_connected
-    
+
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
-    
+
+    # Retry loop
+    if not _mt5_connected and _mt5_credentials.get("account") and _mt5_credentials.get("password"):
+        for attempt in range(3):
+            logger.info(f"[INFO] POST /account_info auto-reconnect attempt {attempt+1}/3...")
+            if not is_mt5_running():
+                if not launch_mt5():
+                    logger.error(f"[ERROR] Attempt {attempt+1}: could not launch MT5")
+                    await asyncio.sleep(2)
+                    continue
+            async with _mt5_lock:
+                try:
+                    if mt5.initialize(
+                        login=int(_mt5_credentials["account"]),
+                        password=_mt5_credentials["password"],
+                        server=_mt5_credentials["server"],
+                    ):
+                        account_info = mt5.account_info()
+                        if account_info:
+                            _mt5_connected = True
+                            logger.info(f"[OK] POST /account_info reconnected (attempt {attempt+1})")
+                            return {
+                                "success": True,
+                                "account": {
+                                    "login": account_info.login,
+                                    "server": account_info.server,
+                                    "balance": float(account_info.balance),
+                                    "equity": float(account_info.equity),
+                                    "margin": float(account_info.margin),
+                                    "margin_free": float(account_info.margin_free),
+                                    "margin_level": float(account_info.margin_level) if account_info.margin_level else 0,
+                                    "profit": float(account_info.profit),
+                                    "currency": account_info.currency,
+                                    "trade_allowed": getattr(account_info, 'trade_allowed', True)
+                                }
+                            }
+                except Exception as e:
+                    logger.error(f"[ERROR] Attempt {attempt+1}: {e}")
+            await asyncio.sleep(3)
+
     if not _mt5_connected:
         raise HTTPException(status_code=503, detail="MT5 not connected")
-    
+
     try:
         account_info = mt5.account_info()
         if not account_info:
             raise HTTPException(status_code=500, detail="Failed to get account info")
-        
+
         return {
             "success": True,
             "account": {
@@ -436,6 +530,8 @@ async def post_account_info():
                 "trade_allowed": getattr(account_info, 'trade_allowed', True)
             }
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[ERROR] Error getting account info: {e}")
         raise HTTPException(status_code=500, detail=str(e))

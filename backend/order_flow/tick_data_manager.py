@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 import logging
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -15,8 +17,8 @@ class TickDataManager:
     Gère récupération et cache des ticks depuis MT5 Bridge
     """
     
-    def __init__(self, bridge_url: str = "http://localhost:5000"):
-        self.bridge_url = bridge_url
+    def __init__(self, bridge_url: Optional[str] = None):
+        self.bridge_url = (bridge_url or get_settings().bridge_url).rstrip('/')
         self.cache: Dict[str, Dict] = {}
         self.cache_duration = timedelta(seconds=30)
     

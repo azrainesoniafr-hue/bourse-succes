@@ -27,14 +27,54 @@ import requests
 
 ROOT_DIR = Path(__file__).parent
 
-# ===== CORRELATION MANAGER HELPER =====
+# ===== STRATEGY TIMEFRAMES HELPER ============================================
+# Maps each strategy to its correct timeframes for NanoGPT chart capture.
+# Ensures the right charts (M15 + H4 + M5) are shown, not just the display TF.
+
+_MTF_STRATEGIES: Dict[str, List[str]] = {
+    # SMC/ICT multi-timeframe strategies
+    "SMC_ICT_LIQUIDITY":       ["M15", "H4", "M5"],
+    "SMC_ICT_BEST":            ["M15", "H4", "M5"],
+    "FTMO_SMC_ICT_BEST":       ["M15", "H4", "M5"],
+    "SMC_ICT_LIQUIDITY_BOOST": ["M15", "H4", "M5"],
+    "TRADING_SASHA":           ["M15", "H4", "M5"],
+    "LIQUIDITY_SWEEP_REVERSAL": ["M15", "H4", "M5"],
+    "ICT_SILVER_BULLET":       ["M15", "H4", "M5"],
+    "ICT_KILLZONE_JUDAS":      ["M15", "H4", "M5"],
+    # Trend + mean reversion strategies
+    "TJR":                     ["M15", "H4", "M5"],
+    "CHOON_SCALP":             ["M15", "H4", "M5"],
+    "TRIPLE_RSI_MEAN_REVERSION": ["M15", "H4", "D1"],
+    "QNN_REGIME":              ["M15", "H4", "M5"],
+    "BB_SQUEEZE_SCALPING":     ["M15", "H4", "M5"],
+    # Session + range strategies
+    "ORB_LONDON_OPEN":         ["M15", "H1", "M5"],
+    "ASIAN_RANGE_BREAKOUT":    ["M15", "H4", "M5"],
+    "EMA_PULLBACK_TREND":      ["M15", "H4", "M5"],
+    "VOLUME_PROFILE_FTMO":     ["M15", "H4", "M5"],
+    "MACRO_NEWS_SNIPER":       ["M15", "H1", "M5"],
+    "PEPIJN_PYRAMID":          ["H4", "H1", "M5"],
+    # Single-TF strategies
+    "RSI":                     ["M15"],
+    "MovingAverage":           ["M15"],
+    "TREND_RSI_PULLBACK":      ["M15"],
+    "JUAN_SWING_FIB":          ["M15"],
+    "PAUL_COT_FUNDAMENTAL":    ["M15"],
+}
+
+def _get_strategy_timeframes_list(strategy_name: str) -> List[str]:
+    """Return the correct timeframes to capture for NanoGPT analysis."""
+    return _MTF_STRATEGIES.get(strategy_name, ["M15"])
+
+
+# ===== CORRELATION MANAGER HELPER =====================================
 def get_current_open_positions_mt5() -> List[Dict]:
     """
     Recupere positions ouvertes depuis MT5 Bridge pour correlation manager
     """
     try:
         response = requests.post(
-            'http://localhost:5000/get_positions',
+            f'{_app_settings.bridge_url}/get_positions',
             json={},
             timeout=5
         )
@@ -95,26 +135,34 @@ secrets_path = ROOT_DIR.parent / 'secrets.env'
 if secrets_path.exists():
     load_dotenv(secrets_path)
     logging.info(f"✅ Loaded secrets from file: {secrets_path}")
-elif os.getenv('MT5_LOGIN'):
+elif _app_settings.mt5_login:
     # Environment variables already loaded (e.g., by Docker env_file)
-    logging.info("✅ MT5 credentials loaded from environment variables")
+    logging.info("✅ MT5 credentials loaded from centralized application settings")
 else:
-    logging.warning(f"⚠️ secrets.env not found at: {secrets_path} and no MT5_LOGIN in environment")
+    logging.warning(f"⚠️ secrets.env not found at: {secrets_path} and no MT5 login configured")
 
 # MongoDB connection with short timeout for quick failure
-mongo_url = os.environ['MONGO_URL']
+from config.settings import get_settings as get_app_settings
+from api.routes.live_trading_routes import (
+    get_live_strategy_options as canonical_get_live_strategy_options,
+    _merge_enabled_strategies as canonical_merge_enabled_strategies,
+)
+from api.routes.strategy_routes import list_strategies as canonical_list_strategies
+
+_app_settings = get_app_settings()
+mongo_url = _app_settings.mongodb_url
 client = AsyncIOMotorClient(
     mongo_url,
     serverSelectionTimeoutMS=2000,  # 2 seconds timeout
     connectTimeoutMS=2000,
     socketTimeoutMS=2000
 )
-db = client[os.environ['DB_NAME']]
+db = client[_app_settings.mongodb_database]
 
 # Background sync configuration
 try:
-    POSITION_SYNC_INTERVAL = max(5.0, float(os.environ.get("POSITION_SYNC_INTERVAL", "15")))
-except ValueError:
+    POSITION_SYNC_INTERVAL = max(5.0, float(_app_settings.position_sync_interval))
+except (TypeError, ValueError):
     POSITION_SYNC_INTERVAL = 15.0
 position_sync_service: Optional[PositionSyncService] = None
 
@@ -1532,7 +1580,7 @@ async def run_backtest_mt5(config: BacktestConfig):
     """Run backtest using REAL MT5 data from FTMO via Bridge (synchronous)"""
     import requests
     
-    bridge_url = "http://localhost:5000"
+    bridge_url = _app_settings.bridge_url
     try:
         health = requests.get(f"{bridge_url}/health", timeout=3)
         if health.status_code != 200:
@@ -2255,8 +2303,8 @@ async def get_live_trading_status():
                     mt5_connected = True
                     account_info = {
                         "balance": db_status.get("account_balance", 10000.0),
-                        "server": db_status.get("server", os.getenv("MT5_SERVER", "FTMO-Server")),
-                        "account": db_status.get("account", int(os.getenv("MT5_LOGIN", "0"))),
+                        "server": db_status.get("server", _app_settings.mt5_server or "FTMO-Server"),
+                        "account": db_status.get("account", int((_app_settings.mt5_login or "0") or "0")),
                         "profit": db_status.get("total_pnl", 0.0)
                     }
     except Exception as e:
@@ -2329,9 +2377,9 @@ async def load_mt5_credentials_from_db():
         
         # If no credentials in database, try to load from environment variables
         if not has_db_credentials:
-            env_login = os.getenv("MT5_LOGIN")
-            env_password = os.getenv("MT5_PASSWORD")
-            env_server = os.getenv("MT5_SERVER")
+            env_login = _app_settings.mt5_login
+            env_password = _app_settings.mt5_password
+            env_server = _app_settings.mt5_server
             
             if env_login and env_password and env_server:
                 logger.info("=" * 80)
@@ -2464,7 +2512,7 @@ async def startup_event():
     
     # 🔧 AUTO-START: Activer la stratégie SMC_ICT_LIQUIDITY par défaut
     try:
-        await db.live_strategies.update_one({}, {'$set': {'SMC_ICT_LIQUIDITY': True}}, upsert=True)
+        await db.live_strategies.update_one({}, {'$set': {'enabled_strategies.SMC_ICT_LIQUIDITY': True}}, upsert=True)
         logger.info("✅ Stratégie SMC_ICT_LIQUIDITY activée")
     except Exception as e:
         logger.error(f"❌ Erreur activation stratégie: {e}")
@@ -3491,7 +3539,8 @@ async def live_trading_loop():
                                     "indicators_snapshot": {},
                                     "has_position": False,
                                     "position_count": 0,
-                                    "error_message": "No market data available"
+                                    "error_message": "No market data available",
+                                    "timeframes": _get_strategy_timeframes_list(strategy_name),
                                 }
                                 await save_signal_log_upsert(error_log)
                             except:
@@ -3527,7 +3576,8 @@ async def live_trading_loop():
                                     "indicators_snapshot": {},
                                     "has_position": False,
                                     "position_count": 0,
-                                    "error_message": "Indicators calculation failed"
+                                    "error_message": "Indicators calculation failed",
+                                    "timeframes": _get_strategy_timeframes_list(strategy_name),
                                 }
                                 await save_signal_log_upsert(error_log)
                             except:
@@ -3606,7 +3656,8 @@ async def live_trading_loop():
                                     "error_message": f"Historical signal - candle from {signal_candle_time.strftime('%Y-%m-%d %H:%M:%S')}",
                                     "signal_candle_time": signal_candle_time.isoformat(),
                                     "detection_time": current_time_utc.isoformat(),
-                                    "age_minutes": round(time_since_signal_candle/60, 2)
+                                    "age_minutes": round(time_since_signal_candle/60, 2),
+                                    "timeframes": _get_strategy_timeframes_list(strategy_name),
                                 }
                                 await save_signal_log_upsert(lookahead_log)
                             except Exception as e:
@@ -3689,12 +3740,14 @@ async def live_trading_loop():
                                     "timestamp": datetime.now(timezone.utc).isoformat(),
                                     "strategy_name": strategy_name,
                                     "symbol": trading_symbol,
+                                    "timeframe": default_timeframe,
                                     "signal": signal,
                                     "is_validated": False,
                                     "validation_reason": news_reason,
                                     "current_price": float(df.iloc[current_index]['close']),
                                     "signal_executed": False,
-                                    "reason": f"BLOQUÉ PAR NEWS: {news_reason}"
+                                    "reason": f"BLOQUÉ PAR NEWS: {news_reason}",
+                                    "timeframes": _get_strategy_timeframes_list(strategy_name),
                                 }
                                 await save_signal_log_upsert(news_block_log)
                             except:
@@ -3722,13 +3775,16 @@ async def live_trading_loop():
                             "timestamp": datetime.now(timezone.utc).isoformat(),
                             "strategy_name": strategy_name,
                             "symbol": trading_symbol,
+                            "timeframe": default_timeframe,
                             "signal": signal,
                             "is_validated": is_valid_signal,
                             "validation_reason": validation_reason,
                             "current_price": float(current_price),
                             "indicators_snapshot": {},
                             "signal_executed": False,
-                            "reason": validation_reason
+                            "reason": validation_reason,
+                            # ✅ Fix: include strategy-specific timeframes for correct chart display in NanoGPT
+                            "timeframes": _get_strategy_timeframes_list(strategy_name),
                         }
                         
                         # Ajouter les indicateurs pour analyse
@@ -3804,7 +3860,8 @@ async def live_trading_loop():
                                         "indicators_snapshot": indicators_snapshot,
                                         "has_position": False,
                                         "position_count": 0,
-                                        "error_message": "All indicators returned None/NaN - Check MT5 custom indicators installation or Python fallback implementations"
+                                        "error_message": "All indicators returned None/NaN - Check MT5 custom indicators installation or Python fallback implementations",
+                                        "timeframes": _get_strategy_timeframes_list(strategy_name),
                                     }
                                     try:
                                         await save_signal_log_upsert(error_log)
@@ -3830,7 +3887,8 @@ async def live_trading_loop():
                             "indicators_snapshot": indicators_snapshot,
                             "has_position": has_position,
                             "position_count": len(positions),
-                            "error_message": None
+                            "error_message": None,
+                            "timeframes": _get_strategy_timeframes_list(strategy_name),
                         }
                         
                         # Execute trades based on signal
@@ -5691,68 +5749,49 @@ class SignalLog(BaseModel):
 
 @api_router.get("/live/strategies")
 async def get_live_strategies():
-    """Get enabled strategies for live trading"""
+    """Get enabled strategies for live trading."""
     config = await db.live_strategies.find_one({}, {"_id": 0})
-    
-    # Liste complète des stratégies (pour ajouter les nouvelles automatiquement)
-    all_strategies = [
-        "VolumeProfile_FTMO",
-        "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_BEST", "SMC_ICT_LIQUIDITY",
-        "ORB", "Swing", "MovingAverage", "RSI", "MACD",
-        "SupportResistance", "PriceAction", "SupplyDemand", "Scalping", "Fibonacci"
-    ]
-    
-    # Si config existe, ajouter les nouvelles stratégies manquantes
-    if config and "enabled_strategies" in config:
-        existing = config["enabled_strategies"]
-        updated = False
-        for strat in all_strategies:
-            if strat not in existing:
-                existing[strat] = False
-                updated = True
-        if updated:
-            await db.live_strategies.update_one({}, {"$set": {"enabled_strategies": existing}})
-        return {"enabled_strategies": existing}
-    
-    if not config:
-        # Default enabled strategies
-        default = {
-            "VolumeProfile_FTMO": False,
-            "SMC_ICT": True,
-            "SMC_ICT_BOOST": False,
-            "SMC_ICT_BEST": False,
-            "SMC_ICT_LIQUIDITY": False,
-            "ORB": True,
-            "Swing": True,
-            "MovingAverage": False,
-            "RSI": True,
-            "MACD": False,
-            "SupportResistance": True,
-            "PriceAction": True,
-            "SupplyDemand": True,
-            "Scalping": False,
-            "Fibonacci": False
-        }
+
+    saved = None
+    if isinstance(config, dict):
+        if isinstance(config.get("enabled_strategies"), dict):
+            saved = config["enabled_strategies"]
+        else:
+            legacy_flat = {
+                key: value
+                for key, value in config.items()
+                if key != "updated_at" and isinstance(value, bool)
+            }
+            if legacy_flat:
+                saved = legacy_flat
+
+    merged = canonical_merge_enabled_strategies(saved)
+
+    if not config or config.get("enabled_strategies") != merged:
         await db.live_strategies.update_one(
             {},
-            {"$set": {"enabled_strategies": default, "updated_at": datetime.now(timezone.utc).isoformat()}},
+            {"$set": {"enabled_strategies": merged, "updated_at": datetime.now(timezone.utc).isoformat()}},
             upsert=True
         )
-        return {"enabled_strategies": default}
-    return config
+
+    return {
+        "enabled_strategies": merged,
+        "strategies": canonical_get_live_strategy_options(),
+    }
 
 @api_router.post("/live/strategies")
 async def save_live_strategies(config: LiveStrategiesModel):
-    """Save enabled strategies for live trading"""
+    """Save enabled strategies for live trading."""
+    strategies = canonical_merge_enabled_strategies(config.enabled_strategies)
     await db.live_strategies.update_one(
         {},
         {"$set": {
-            "enabled_strategies": config.enabled_strategies,
+            "enabled_strategies": strategies,
             "updated_at": datetime.now(timezone.utc).isoformat()
         }},
         upsert=True
     )
-    return {"success": True, "message": "Strategies saved successfully"}
+    return {"success": True, "enabled_strategies": strategies}
 
 @api_router.get("/live/pairs")
 async def get_live_pairs():
@@ -5919,7 +5958,7 @@ async def send_signal_to_telegram(signal_log: Dict[str, Any]):
     if not telegram_service.is_configured():
         raise HTTPException(
             status_code=400,
-            detail="Telegram not configured. Please set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in environment variables."
+            detail="Telegram is not configured in application settings."
         )
     
     try:
@@ -7415,35 +7454,8 @@ async def save_backtest_config(config: BacktestConfig):
 # Strategies endpoints
 @api_router.get("/strategies")
 async def get_strategies():
-    """Get list of available strategies with their allowed timeframes"""
-    strategies_data = [
-        {"name": "VolumeProfile_FTMO", "description": "Volume Profile FTMO - Optimisé FTMO 10k (68% WR, Max 3 trades, -4% daily limit)"},
-        {"name": "SMC_ICT", "description": "Smart Money Concepts / Inner Circle Trader Strategy"},
-        {"name": "SMC_ICT_BOOST", "description": "SMC/ICT BOOST - Version Optimisée avec Confirmations Avancées"},
-        {"name": "SMC_ICT_BEST", "description": "SMC/ICT BEST - Version Professionnelle (Multi-TF, TP Partiels, RR≥2.5)"},
-        {"name": "ORB", "description": "Opening Range Breakout Strategy"},
-        {"name": "Swing", "description": "Swing Trading Strategy"},
-        {"name": "MovingAverage", "description": "Moving Average Crossover Strategy"},
-        {"name": "RSI", "description": "RSI Overbought/Oversold Strategy"},
-        {"name": "MACD", "description": "MACD Crossover Strategy"},
-        {"name": "SupportResistance", "description": "Support/Resistance Bounce Strategy"},
-        {"name": "PriceAction", "description": "Price Action Pattern Strategy"},
-        {"name": "SupplyDemand", "description": "Supply/Demand Zone Strategy"},
-        {"name": "Scalping", "description": "High-Frequency Scalping Strategy"},
-        {"name": "Fibonacci", "description": "Fibonacci Retracement Strategy"}
-    ]
-    
-    # Add fixed timeframes for SMC_ICT_LIQUIDITY
-    strategies = []
-    for strategy in strategies_data:
-        strategy_info = strategy.copy()
-        strategy_info["allowed_timeframes"] = ["M15"]
-        strategy_info["default_timeframe"] = "M15"
-        strategy_info["fixed_timeframe"] = True
-        strategy_info["mtf_info"] = {"htf": "H4", "ltf": "M5", "main": "M15"}
-        strategies.append(strategy_info)
-    
-    return strategies
+    """Get the canonical list of available strategies with metadata."""
+    return await canonical_list_strategies()
 
 
 # ============================================================================

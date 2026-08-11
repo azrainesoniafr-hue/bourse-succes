@@ -45,38 +45,40 @@ const Dashboard = () => {
         axios.get(`${API}/live/status`),
         axios.get(`${API}/live/performance`)
       ]);
-      
-      // Update status with real-time MT5 balance if connected
+
       const status = statusRes.data;
-      
-      // Try to get real balance from MT5 if connected
+
+      // Try to get real balance from MT5 (auto-reconnects if not connected)
+      let balanceSource = "live_status";
+      let balanceValue = status?.account_balance ?? 10000;
       try {
-        const balanceRes = await axios.get(`${API}/mt5/balance`);
-        if (balanceRes.data.success && balanceRes.data.balance) {
-          status.account_balance = balanceRes.data.balance;
+        const balanceRes = await axios.get(`${API}/mt5/balance`, { timeout: 8000 });
+        if (balanceRes.data.success && balanceRes.data.balance != null && !balanceRes.data.is_mock) {
+          balanceValue = balanceRes.data.balance;
+          balanceSource = "mt5";
         }
       } catch (balanceError) {
-        // Balance endpoint might not exist or MT5 not connected, use status balance
-        console.debug("Using balance from live status:", status.account_balance);
+        console.debug("MT5 balance unavailable:", balanceError.message);
       }
-      
-      setLiveStatus(status);
-      
-      // Extract performance data - handle both object and array responses
+
+      // Attach the best balance we have to the status object
+      status.account_balance = balanceValue;
+      status._balanceSource = balanceSource;
+
+      // Extract performance data
       const perfData = perfRes.data;
       if (perfData && perfData.statistics) {
-        // Backend returns { success: true, statistics: [...] }
         setPerformance(Array.isArray(perfData.statistics) ? perfData.statistics : []);
       } else if (Array.isArray(perfData)) {
-        // Direct array response
         setPerformance(perfData);
       } else {
-        // No valid data
         setPerformance([]);
       }
+
+      setLiveStatus(status);
     } catch (error) {
       console.error("Error fetching dashboard data:", error);
-      setPerformance([]); // Ensure it's always an array on error
+      setPerformance([]);
     } finally {
       setLoading(false);
     }
@@ -89,11 +91,13 @@ const Dashboard = () => {
   const balanceChangePercent = formatFixed((balanceChange / initialBalance) * 100, 2, "0.00");
   const balanceChangeDisplay = balanceChange >= 0 ? `+${balanceChangePercent}%` : `${balanceChangePercent}%`;
   const totalPnl = numOr(liveStatus?.total_pnl, 0);
+  const isRealBalance = liveStatus?._balanceSource === "mt5";
 
   const statCards = [
     {
       title: "Account Balance",
       value: `$${formatFixed(currentBalance, 2, "0.00")}`,
+      subtitle: isRealBalance ? "Live MT5" : "Fallback (MT5 not connected)",
       icon: DollarSign,
       color: balanceChange >= 0 ? "emerald" : "red",
       change: balanceChangeDisplay
@@ -176,11 +180,16 @@ const Dashboard = () => {
                   <div className="flex items-start justify-between">
                     <div className="space-y-2">
                       <p className="text-sm text-gray-400 font-medium">{stat.title}</p>
+                      {stat.subtitle && (
+                        <p className={`text-xs font-medium ${stat.subtitle.includes("not") ? "text-red-400" : "text-emerald-400"}`}>
+                          {stat.subtitle}
+                        </p>
+                      )}
                       <p className="text-3xl font-bold text-white">{stat.value}</p>
                       {stat.change && (
                         <p className={`text-sm ${
-                          stat.change.startsWith('+') ? 'text-emerald-400' : 
-                          stat.change.startsWith('-') ? 'text-red-400' : 
+                          stat.change.startsWith('+') ? 'text-emerald-400' :
+                          stat.change.startsWith('-') ? 'text-red-400' :
                           'text-gray-400'
                         }`}>
                           {stat.change}

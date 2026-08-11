@@ -14,8 +14,6 @@ import { toast } from "sonner";
 import {
   PlayCircle,
   RefreshCw,
-  ChevronDown,
-  X,
   Shield,
   BarChart2,
   Loader2,
@@ -55,6 +53,7 @@ import ValidationChart from "@/components/ValidationChart";
 import {
   runValidations,
   stopValidations,
+  getValidationOptions,
   getStatus,
   getResults,
   getLeaderboard,
@@ -62,19 +61,6 @@ import {
 } from "@/api/strategyValidationApi";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-const STRATEGIES = [
-  "TRADING_SASHA", "QNN_REGIME", "SILVER_BULLET", "TJR_STRATEGY",
-  "SMC_ICT_BEST", "SMC_ICT_LIQUIDITY", "ICT_KILLZONE_JUDAS", "ASIAN_RANGE",
-  "EMA_PULLBACK", "LIQUIDITY_SWEEP", "VWAP_REVERSAL", "ORB_LONDON_OPEN",
-  "MACRO_NEWS_SNIPER", "MOMENTUM_CROSS_ASSET", "RSI_STRATEGY", "MOVING_AVERAGE",
-  "VOLUME_PROFILE",
-];
-
-const SYMBOLS = [
-  "EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY",
-  "XAUUSD", "XAGUSD", "US30.cash", "US100.cash", "AUDUSD",
-];
 
 function fmt(val, digits = 2, fallback = "—") {
   const n = Number(val);
@@ -100,6 +86,8 @@ export default function StrategyValidation() {
   const [loadingRun, setLoadingRun]   = useState(false);
   const [loadingStop, setLoadingStop] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
+  const [strategyOptions, setStrategyOptions] = useState([]);
+  const [symbolOptions, setSymbolOptions] = useState([]);
   const [filterStrategy, setFilterStrategy] = useState("all");
   const [filterSymbol, setFilterSymbol]     = useState("all");
   const [filterApproved, setFilterApproved] = useState("all");
@@ -118,6 +106,16 @@ export default function StrategyValidation() {
   const elapsedRef = useRef(null);                    // interval id for elapsed counter
 
   // ── Data fetching ─────────────────────────────────────────────────────────
+
+  const fetchValidationOptions = useCallback(async () => {
+    try {
+      const res = await getValidationOptions();
+      setStrategyOptions(res.data.strategies ?? []);
+      setSymbolOptions(res.data.symbols ?? []);
+    } catch {
+      /* silently ignore */
+    }
+  }, []);
 
   const fetchLeaderboard = useCallback(async () => {
     try {
@@ -184,6 +182,7 @@ export default function StrategyValidation() {
 
   // Initial load
   useEffect(() => {
+    fetchValidationOptions();
     fetchLeaderboard();
     fetchResults();
     fetchProgress();
@@ -191,12 +190,12 @@ export default function StrategyValidation() {
       clearTimeout(pollRef.current);
       clearInterval(elapsedRef.current);
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetchValidationOptions, fetchLeaderboard, fetchResults, fetchProgress]);
 
   // Re-fetch results when filters change
   useEffect(() => {
     fetchResults();
-  }, [filterStrategy, filterSymbol, filterApproved]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetchResults]);
 
   // Auto-refresh results table every 15s while validation is running
   useEffect(() => {
@@ -285,6 +284,10 @@ export default function StrategyValidation() {
 
   // ── Progress helpers ──────────────────────────────────────────────────────
 
+  const strategyNames = strategyOptions.map((s) => s.name);
+  const symbolNames = symbolOptions;
+  const hasValidationOptions = strategyNames.length > 0 && symbolNames.length > 0;
+
   const progressPct =
     progress && progress.total > 0
       ? Math.round((progress.done / progress.total) * 100)
@@ -344,7 +347,7 @@ export default function StrategyValidation() {
           )}
           <Button
             onClick={handleRunAll}
-            disabled={loadingRun || progress?.running}
+            disabled={loadingRun || progress?.running || !hasValidationOptions}
             className="bg-cyan-600 hover:bg-cyan-700 text-white"
           >
             <PlayCircle className="w-4 h-4 mr-2" />
@@ -360,13 +363,18 @@ export default function StrategyValidation() {
             Run validation for a specific strategy (or symbol):
           </p>
           <div className="flex flex-wrap gap-3 items-center">
+            {!hasValidationOptions && (
+              <span className="text-xs text-amber-400">
+                Loading validation strategy options…
+              </span>
+            )}
             <Select value={selectedStrategy} onValueChange={setSelectedStrategy}>
               <SelectTrigger className="w-56 border-slate-600 bg-slate-800 text-slate-300">
                 <SelectValue placeholder="Strategy" />
               </SelectTrigger>
               <SelectContent className="bg-slate-800 border-slate-700">
                 <SelectItem value="all">All Strategies</SelectItem>
-                {STRATEGIES.map((s) => (
+                {strategyNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
                 ))}
               </SelectContent>
@@ -378,7 +386,7 @@ export default function StrategyValidation() {
               </SelectTrigger>
               <SelectContent className="bg-slate-800 border-slate-700">
                 <SelectItem value="all">All Symbols</SelectItem>
-                {SYMBOLS.map((s) => (
+                {symbolNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
                 ))}
               </SelectContent>
@@ -386,7 +394,7 @@ export default function StrategyValidation() {
 
             <Button
               onClick={handleRunSelected}
-              disabled={loadingRun || progress?.running || (selectedStrategy === "all" && selectedSymbol === "all")}
+              disabled={loadingRun || progress?.running || !hasValidationOptions || (selectedStrategy === "all" && selectedSymbol === "all")}
               className="bg-violet-600 hover:bg-violet-700 text-white"
             >
               <Play className="w-4 h-4 mr-2" />
@@ -396,9 +404,9 @@ export default function StrategyValidation() {
               {selectedStrategy !== "all" && selectedSymbol !== "all"
                 ? `→ 1 test: ${selectedStrategy} × ${selectedSymbol}`
                 : selectedStrategy !== "all"
-                ? `→ ${SYMBOLS.length} tests: ${selectedStrategy} × all symbols`
+                ? `→ ${symbolNames.length} tests: ${selectedStrategy} × all symbols`
                 : selectedSymbol !== "all"
-                ? `→ ${STRATEGIES.length} tests: all strategies × ${selectedSymbol}`
+                ? `→ ${strategyNames.length} tests: all strategies × ${selectedSymbol}`
                 : "Select a strategy or symbol"}
             </span>
           </div>
@@ -503,7 +511,7 @@ export default function StrategyValidation() {
               </SelectTrigger>
               <SelectContent className="bg-slate-800 border-slate-700">
                 <SelectItem value="all">All Strategies</SelectItem>
-                {STRATEGIES.map((s) => (
+                {strategyNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
                 ))}
               </SelectContent>
@@ -515,7 +523,7 @@ export default function StrategyValidation() {
               </SelectTrigger>
               <SelectContent className="bg-slate-800 border-slate-700">
                 <SelectItem value="all">All Symbols</SelectItem>
-                {SYMBOLS.map((s) => (
+                {symbolNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
                 ))}
               </SelectContent>

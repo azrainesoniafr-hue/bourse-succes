@@ -8,13 +8,16 @@ from datetime import datetime
 
 class LiveTradingStatusResponse(BaseModel):
     """Live trading status response."""
-    is_running: bool
-    active_strategies: List[str]
-    active_symbols: List[str]
-    open_positions: int
-    total_pnl: float
-    mt5_connected: bool
-    account_balance: Optional[float] = None
+    is_running:         bool        = False
+    active_strategies:   List[str]   = []
+    active_symbols:     List[str]   = []
+    open_positions:     int         = 0
+    total_pnl:          float       = 0.0
+    mt5_connected:      bool        = False
+    connection_type:    Optional[str] = None
+    server:             Optional[str] = None
+    mt5_message:        Optional[str] = None
+    account_balance:    Optional[float] = None
 
 
 class StartLiveTradingRequest(BaseModel):

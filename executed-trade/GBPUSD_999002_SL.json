@@ -1,0 +1,73 @@
+{
+  "trade": {
+    "ticket": 999002,
+    "symbol": "GBPUSD",
+    "action": "BUY",
+    "volume": 0.05,
+    "entry": 0,
+    "exit": 0,
+    "sl": 0,
+    "tp": 0,
+    "profit": -15.0,
+    "pips": "0.0",
+    "rr": "N/A",
+    "strategy": "SMC_ICT"
+  },
+  "h4_analysis": {
+    "direction": "N/A",
+    "confluence": 0,
+    "opposing": 0,
+    "opposing_ratio": 0,
+    "zones": [
+      "—",
+      "—"
+    ],
+    "last_bos": "N/A",
+    "structure": "N/A"
+  },
+  "m15_analysis": {
+    "confluence": 0,
+    "opposing": 0,
+    "opposing_ratio": 0.0,
+    "zones": [
+      "—",
+      "—",
+      "—"
+    ],
+    "ob_range": {
+      "low": "N/A",
+      "high": "N/A"
+    },
+    "fvg_range": {
+      "low": "N/A",
+      "high": "N/A"
+    },
+    "sweep": "N/A",
+    "eqh_eql": "N/A",
+    "last_bos": "N/A"
+  },
+  "m5_analysis": {
+    "pattern": "N/A",
+    "mss": "N/A",
+    "momentum": "N/A",
+    "entry_candle": "N/A"
+  },
+  "gates": {
+    "gate1_score": 5,
+    "gate2_score": 10,
+    "gate3_score": 5,
+    "total_score": 20
+  },
+  "result": {
+    "outcome": "SL",
+    "profit": -15.0,
+    "pips": "0.0",
+    "main_reason": "Weak H4 structure — direction uncertain",
+    "risk_factors": "Opposing ratio 0% (threshold below 30%) | Gate3: 5/10"
+  },
+  "timestamps": {
+    "executed_at": "1700010000",
+    "closed_at": "1700013600",
+    "duration": "N/A"
+  }
+}

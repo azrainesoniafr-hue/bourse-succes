@@ -51,6 +51,8 @@ __pycache__/
 *pyc*
 venv/
 .venv/
+backend/venv/
+backend/.venv/
 
 # Development tools
 chainlit.md
@@ -98,6 +100,9 @@ PERFORMANCE_REPORT*.txt
 
 # Secrets
 secrets.env
+
+# Kilo Code worktree caches (125M+)
+.kilo/worktrees/
 
 # Upload/analysis staging folders
 **/anythingllm_upload/

@@ -49,26 +49,6 @@ DEFAULT_TRADING_PAIRS = [
     "XAUUSD", "XAGUSD", "US100.cash", "US500.cash"
 ]
 
-# Strategy names
-AVAILABLE_STRATEGIES = [
-    "VolumeProfile_FTMO",
-    "SMC_ICT",
-    "SMC_ICT_BOOST",
-    "SMC_ICT_BEST",
-    "SMC_ICT_LIQUIDITY",
-    "ICT_KILLZONE_JUDAS",
-    "MovingAverage",
-    "RSI",
-    "MACD",
-    "SupportResistance",
-    "PriceAction",
-    "SupplyDemand",
-    "Scalping",
-    "Fibonacci",
-    "ORB",
-    "Swing"
-]
-
 # Risk management defaults
 DEFAULT_STOP_LOSS_ATR_MULTIPLIER = 1.2
 DEFAULT_TAKE_PROFIT_ATR_MULTIPLIER = 3.0

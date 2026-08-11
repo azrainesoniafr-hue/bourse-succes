@@ -15,7 +15,12 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from config.logging_config import get_logger
 from database.connection import get_database
-from strategy_validation.validation_engine import get_validation_engine, ValidationEngine
+from strategy_validation.validation_engine import (
+    get_validation_engine,
+    ValidationEngine,
+    get_validation_strategy_options,
+    get_validation_symbols,
+)
 from database.repositories.validation_repository import ValidationRepository
 
 logger = get_logger("validation_routes")
@@ -81,6 +86,16 @@ async def _run_all_bg(engine, db, strategies=None, symbols=None) -> None:
         await engine.run_all(db, strategies=strategies, symbols=symbols)
     except Exception as e:
         logger.error(f"[validation_routes] Background run failed: {e}")
+
+
+# ── GET /options ─────────────────────────────────────────────────────────────
+
+@router.get("/options", summary="Available validation strategies and symbols")
+async def get_validation_options():
+    return {
+        "strategies": get_validation_strategy_options(),
+        "symbols": get_validation_symbols(),
+    }
 
 
 # ── GET /status ──────────────────────────────────────────────────────────────

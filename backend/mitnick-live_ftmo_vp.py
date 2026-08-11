@@ -25,6 +25,8 @@ from typing import Dict, List, Optional, Tuple
 from threading import Thread, Event
 import signal
 
+from config.settings import get_settings
+
 # Configuration logging
 logging.basicConfig(
     level=logging.INFO,
@@ -47,7 +49,7 @@ DAILY_LOSS_LIMIT = -4.0  # -4% = stop pour aujourd'hui
 TOTAL_LOSS_LIMIT = -8.0  # -8% = stop définitif
 
 # MT5 Bridge
-MT5_BRIDGE_URL = "http://localhost:5000"
+MT5_BRIDGE_URL = get_settings().bridge_url
 
 # Intervalles
 CHECK_INTERVAL = 60  # Vérifier chaque minute

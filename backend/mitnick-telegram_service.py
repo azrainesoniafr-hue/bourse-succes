@@ -3,25 +3,27 @@ Telegram Service for Trading Bot
 Sends formatted trading signals to Telegram with rich formatting
 """
 
-import os
 import requests
 import logging
 from typing import Dict, Optional, Any
 from datetime import datetime
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
 
 class TelegramService:
     def __init__(self):
-        self.bot_token = os.getenv('TELEGRAM_BOT_TOKEN', '')
+        self.settings = get_settings()
+        self.bot_token = self.settings.telegram_bot_token
         # Group IDs are negative numbers, convert to int for proper handling
-        chat_id_str = os.getenv('TELEGRAM_CHAT_ID', '')
+        chat_id_str = self.settings.telegram_chat_id
         try:
             self.chat_id = int(chat_id_str) if chat_id_str else None
         except ValueError:
             logger.error(f"Invalid TELEGRAM_CHAT_ID format: {chat_id_str}")
             self.chat_id = None
-        self.base_url = f"https://api.telegram.org/bot{self.bot_token}"
+        self.base_url = self.settings.telegram_api_base
         
     def is_configured(self) -> bool:
         """Check if Telegram credentials are configured"""

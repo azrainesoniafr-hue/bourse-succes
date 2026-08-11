@@ -18,7 +18,7 @@ Before running `STANDARD-LAUNCH.bat`, ensure:
 ```
 ✓ Open MetaTrader 5
 ✓ Login to your FTMO Demo account
-✓ Account: 1512652037
+✓ Account: 1513742183
 ✓ Server: FTMO-Demo
 ✓ Keep MT5 window open during trading
 ```
@@ -33,8 +33,8 @@ Before running `STANDARD-LAUNCH.bat`, ensure:
 ### 3. Credentials Configured
 Your `secrets.env` is already set:
 ```bash
-MT5_LOGIN=1512652037
-MT5_PASSWORD=G@!rh@?KW2
+MT5_LOGIN=1513742183
+MT5_PASSWORD=T1LGeh$k*gBMu
 MT5_SERVER=FTMO-Demo
 ```
 
@@ -89,7 +89,7 @@ http://localhost:3000
 {
   "status": "healthy",
   "mt5_connected": true,
-  "account": 1512652037,
+  "account": 1513742183,
   "server": "FTMO-Demo"
 }
 ```
@@ -266,7 +266,7 @@ cat backend/logs/trading_bot.log
 # The MT5 Bridge window shows real-time logs
 # Look for:
 [OK] MT5 initialized
-[OK] Logged in as 1512652037
+[OK] Logged in as 1513742183
 ```
 
 ### API Documentation
@@ -355,7 +355,7 @@ docker-compose down
 1. **MT5 Bridge Service window shows:**
    ```
    [OK] MT5 initialized
-   [OK] Logged in as 1512652037 on FTMO-Demo
+   [OK] Logged in as 1513742183 on FTMO-Demo
    Uvicorn running on http://0.0.0.0:5000
    ```
 
@@ -388,8 +388,8 @@ docker-compose down
 # ✅ Add to .gitignore (already done)
 
 # The file contains:
-MT5_LOGIN=1512652037          # Your account number
-MT5_PASSWORD=G@!rh@?KW2    # Your password
+MT5_LOGIN=1513742183          # Your account number
+MT5_PASSWORD=T1LGeh$k*gBMu    # Your password
 TELEGRAM_BOT_TOKEN=...        # Your bot token
 ```
 

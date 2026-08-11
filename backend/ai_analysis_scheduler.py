@@ -13,7 +13,6 @@ Flux :
                                              → send Telegram summary
 """
 
-import os
 import json
 import time
 import logging
@@ -24,16 +23,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, Optional
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
+_settings = get_settings()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 PROJECT_ROOT      = Path(__file__).parent.parent
 EXECUTED_TRADE_DIR = PROJECT_ROOT / "executed-trade"
 EXECUTED_TRADE_DIR.mkdir(exist_ok=True)
 
-_TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw")
-_TG_CHAT  = os.environ.get("TELEGRAM_CHAT_ID",  "-1002724439915")
-_TG_URL   = f"https://api.telegram.org/bot{_TG_TOKEN}/sendMessage"
+
+def _telegram_message_url() -> Optional[str]:
+    if not _settings.telegram_notifications_enabled:
+        return None
+    return f"{_settings.telegram_api_base}/sendMessage"
+
 
 _DELAY_SECONDS = 5  # délai avant de lancer l'analyse
 
@@ -159,11 +164,8 @@ def _update_mongodb(analysis: Dict, ai_result: Dict) -> None:
     """Met à jour le document trade dans MongoDB avec le champ ai_analysis."""
     try:
         from pymongo import MongoClient  # type: ignore
-        import os
-        mongo_url = os.environ.get("MONGODB_URL", "mongodb://localhost:27017")
-        db_name   = os.environ.get("MONGODB_DATABASE", "msi_meta5_db")
-        client    = MongoClient(mongo_url, serverSelectionTimeoutMS=3000)
-        db        = client[db_name]
+        client = MongoClient(_settings.mongodb_url, serverSelectionTimeoutMS=3000)
+        db = client[_settings.mongodb_database]
 
         ta   = ai_result.get("trading_analysis", {})
         ca   = ai_result.get("code_analysis", {})
@@ -222,6 +224,11 @@ def _background_worker(analysis: Dict) -> None:
 
     # Send Telegram summary
     message = _build_ai_telegram_message(analysis, ai_result)
+    url = _telegram_message_url()
+    if not url:
+        logger.debug("AI Telegram summary skipped — notifications disabled by configuration")
+        return
+
     try:
         # Build new event loop for this thread (not the main asyncio loop)
         loop = asyncio.new_event_loop()
@@ -231,12 +238,12 @@ def _background_worker(analysis: Dict) -> None:
             timeout = aiohttp.ClientTimeout(total=15)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 payload = {
-                    "chat_id":    _TG_CHAT,
-                    "text":       message,
+                    "chat_id": _settings.telegram_chat_id,
+                    "text": message,
                     "parse_mode": "HTML",
                     "disable_web_page_preview": True,
                 }
-                async with session.post(_TG_URL, json=payload) as resp:
+                async with session.post(url, json=payload) as resp:
                     if resp.status == 200:
                         logger.info(f"📨 AI Telegram summary sent for {symbol} #{ticket}")
                     else:

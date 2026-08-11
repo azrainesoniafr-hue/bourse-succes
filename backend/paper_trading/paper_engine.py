@@ -53,31 +53,54 @@ def _next_ticket() -> int:
 # ── Symbol specifications for paper trading ───────────────────────────────────
 # (pip_size, pip_value_per_lot_usd)
 #
-# Forex standard : 1 lot = 100 000 units, pip = 0.0001, pip_val = $10
-# JPY pairs      : 1 lot = 100 000 units, pip = 0.01,   pip_val = dynamic ≈$6.5
-# XAUUSD (gold)  : 1 lot = 100 oz,        pip = 0.01,   pip_val = $1
-#   → 100 oz × $0.01/point = $1 per pip per lot
-# XAGUSD (silver): 1 lot = 5000 oz,        pip = 0.001,  pip_val = $5
-#   → 5000 oz × $0.001/point = $5 per pip per lot
-# US30.cash      : 1 lot = 1 contract,     pip = 1.0,    pip_val = $1
-# US100.cash     : 1 lot = 1 contract,     pip = 1.0,    pip_val = $1
-# BTCUSD         : 1 lot = 1 BTC,          pip = 1.0,    pip_val = $1
+# Standard lot = 100 000 units of base currency.
+#
+# Pip value derivation:
+#   - XXXUSD (EUR/USD, GBP/USD, AUD/USD, NZD/USD, USD/CHF):
+#       1 pip = 0.0001 × 100 000 = $10.00
+#   - USDJPY, GBPJPY, EURJPY, AUDJPY:
+#       pip_value = 1000 / USDJPY rate (dynamic, ≈ $6.5 at USDJPY=155)
+#   - USDCAD, USD/CHF:
+#       quote currency ≠ USD → pip_value = $10.00 (same as EURUSD)
+#       1 pip = 0.0001 × 100 000 × quote_USD ≈ $10
+#   - XAUUSD (gold): 1 lot = 100 oz, pip = 0.01, pip_value = $1.00
+#       100 oz × $0.01/point = $1/pip/lot
+#   - XAGUSD (silver): 1 lot = 5000 oz, pip = 0.001, pip_value = $5.00
+#       5000 oz × $0.001/point = $5/pip/lot
+#   - USOIL.cash (WTI crude oil): 1 lot = 1000 barrels, pip = 0.01, pip_value = $10.00
+#       1000 bbl × $0.01/point = $10/pip/lot  (like US30 index)
+#   - UKOIL.cash (Brent crude oil): same specs as USOIL.cash
+#   - US30/US100/US500 (indices): 1 lot = 1 contract, pip = 1.0, pip_value = $1.00
+#   - BTCUSD (crypto): 1 lot = 1 BTC, pip = 1.0, pip_value = $1.00
 
 SYMBOL_SPECS: Dict[str, tuple] = {
-    "EURUSD":     (0.0001,  10.0),
-    "GBPUSD":     (0.0001,  10.0),
-    "AUDUSD":     (0.0001,  10.0),
-    "NZDUSD":     (0.0001,  10.0),
-    "USDJPY":     (0.01,    0.0),     # dynamic: filled at runtime
+    # ── XXX/USD pairs (quote = USD → pip_value = $10) ──────────────
+    "EURUSD":     (0.0001, 10.0),
+    "GBPUSD":     (0.0001, 10.0),
+    "AUDUSD":     (0.0001, 10.0),
+    "NZDUSD":     (0.0001, 10.0),
+    "USDCAD":     (0.0001, 10.0),   # quote ≈ USD, pip_value ≈ $10
+    "USDCHF":     (0.0001, 10.0),   # quote ≈ USD, pip_value ≈ $10
+    # ── XXX/JPY pairs (quote = JPY → pip_value = 1000 / USDJPY ≈ $6.5) ─
+    "USDJPY":     (0.01,    0.0),   # 0 = dynamic: 1000 / USDJPY rate
     "GBPJPY":     (0.01,    0.0),
     "EURJPY":     (0.01,    0.0),
-    "XAUUSD":     (0.01,    1.0),    # 100 oz × $0.01/pip = $1/lot
-    "XAGUSD":     (0.001,   5.0),    # 5000 oz × $0.001/pip = $5/lot
-    "US30.cash":  (1.0,     1.0),
-    "US30":       (1.0,     1.0),
-    "US100.cash": (1.0,     1.0),
-    "US100":      (1.0,     1.0),
-    "BTCUSD":     (1.0,     1.0),
+    "AUDJPY":     (0.01,    0.0),
+    "NZDJPY":     (0.01,    0.0),
+    # ── Commodities ─────────────────────────────────────────────────
+    "XAUUSD":     (0.01,    1.0),   # 100 oz × $0.01 = $1/pip/lot
+    "XAGUSD":     (0.001,   5.0),   # 5000 oz × $0.001 = $5/pip/lot
+    "USOIL.cash": (0.01,   10.0),   # 1000 bbl × $0.01 = $10/pip/lot
+    "UKOIL.cash": (0.01,   10.0),   # 1000 bbl × $0.01 = $10/pip/lot
+    # ── Indices ──────────────────────────────────────────────────
+    "US30.cash":  (1.0,    1.0),
+    "US30":       (1.0,    1.0),
+    "US100.cash": (1.0,    1.0),
+    "US100":      (1.0,    1.0),
+    "US500.cash": (1.0,    1.0),
+    "US500":      (1.0,    1.0),
+    # ── Crypto ──────────────────────────────────────────────────
+    "BTCUSD":     (1.0,    1.0),
 }
 
 _DEFAULT_SPEC = (0.0001, 10.0)
@@ -95,7 +118,13 @@ def update_usdjpy_rate(rate: float) -> None:
 
 
 def _get_spec(symbol: str) -> tuple:
-    """Return (pip_size, pip_value_per_lot) for a symbol."""
+    """Return (pip_size, pip_value_per_lot) for a symbol.
+
+    Symbol matching order:
+      1. Exact match in SYMBOL_SPECS
+      2. Prefix match (e.g. "US30.cash" → "US30.cash")
+      3. JPY / JPY-pattern fallback
+    """
     s = symbol.upper().replace(" ", "")
     if s in SYMBOL_SPECS:
         return SYMBOL_SPECS[s]
@@ -103,7 +132,7 @@ def _get_spec(symbol: str) -> tuple:
         if s.startswith(key) or key.startswith(s):
             return spec
     if "JPY" in s:
-        return (0.01, 0.0)
+        return (0.01, 0.0)  # dynamic: 1000 / USDJPY rate
     return _DEFAULT_SPEC
 
 
@@ -195,10 +224,89 @@ class PaperTradingEngine:
             "created_at":       datetime.now(timezone.utc).isoformat(),
             "is_running":       False,
             "is_paper":         True,
+            # Extended fields (used by bulk-create)
+            "risk_amount":      round(initial_balance * risk_pct / 100, 2),
+            "max_daily_loss":   round(initial_balance * 5 / 100, 2),
+            "max_drawdown":     round(initial_balance * 10 / 100, 2),
+            "status":           "active",
         }
         await db[self.COL_ACCOUNTS].insert_one(doc)
         logger.info(f"[PAPER] Account created: {account_id} (${initial_balance:.2f}) symbols={symbols}")
         return doc
+
+    async def get_account_by_strategy(self, db, strategy: str) -> Optional[Dict]:
+        """Find a paper account by strategy name (is_paper=True)."""
+        if db is None:
+            return None
+        return await db[self.COL_ACCOUNTS].find_one(
+            {"strategy": strategy, "is_paper": True},
+            {"_id": 0}
+        )
+
+    async def bulk_create_accounts(
+        self,
+        db,
+        strategies: List[str],
+        initial_balance: float = 10_000.0,
+        risk_pct: float = 1.0,
+        symbols: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Create paper accounts for multiple strategies.
+        Skips strategies that already have a paper account.
+        Returns a summary dict: { created, already_existed, errors, error_details }
+        """
+        if db is None:
+            raise RuntimeError("Database not connected")
+
+        created: List[str] = []
+        already_existed: List[str] = []
+        errors: List[str] = []
+        error_details: Dict[str, str] = {}
+
+        for strategy in strategies:
+            try:
+                existing = await self.get_account_by_strategy(db, strategy)
+                if existing:
+                    already_existed.append(strategy)
+                    logger.info(f"[PAPER] Bulk skip (already exists): {strategy}")
+                    continue
+
+                account_id = f"PAPER_{strategy}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
+                doc = {
+                    "account_id":       account_id,
+                    "strategy":         strategy,
+                    "initial_balance":  initial_balance,
+                    "balance":          initial_balance,
+                    "equity":           initial_balance,
+                    "symbols":          symbols or ["EURUSD"],
+                    "risk_pct":         risk_pct,
+                    "created_at":       datetime.now(timezone.utc).isoformat(),
+                    "is_running":       False,
+                    "is_paper":         True,
+                    "risk_amount":      round(initial_balance * risk_pct / 100, 2),
+                    "max_daily_loss":   round(initial_balance * 5 / 100, 2),
+                    "max_drawdown":     round(initial_balance * 10 / 100, 2),
+                    "status":           "active",
+                }
+                await db[self.COL_ACCOUNTS].insert_one(doc)
+                created.append(strategy)
+                logger.info(f"[PAPER] Bulk created: {strategy} → {account_id} on {symbols}")
+
+            except Exception as e:
+                errors.append(strategy)
+                error_details[strategy] = str(e)
+                logger.error(f"[PAPER] Bulk create error for {strategy}: {e}")
+
+        return {
+            "created": created,
+            "already_existed": already_existed,
+            "errors": errors,
+            "error_details": error_details,
+            "total": len(strategies),
+            "initial_balance": initial_balance,
+            "risk_pct": risk_pct,
+        }
 
     async def get_account(self, db, account_id: str) -> Optional[Dict]:
         if db is None:
@@ -253,6 +361,20 @@ class PaperTradingEngine:
             update["symbols"] = symbols
         if risk_pct is not None:
             update["risk_pct"] = risk_pct
+            # Always recalculate risk_amount on initial_balance (fixed fraction).
+            # This prevents risk from eroding with losses (FTMO model).
+            try:
+                acc = await self.get_account(db, account_id)
+                if acc:
+                    initial = acc.get("initial_balance", 10_000.0)
+                    update["risk_amount"] = round(initial * risk_pct / 100, 2)
+                    logger.info(
+                        f"[PAPER] set_running: risk_pct={risk_pct}% "
+                        f"→ risk_amount=${update['risk_amount']} "
+                        f"(fixed fraction of initial_balance=${initial})"
+                    )
+            except Exception as e:
+                logger.warning(f"[PAPER] set_running: could not recalculate risk_amount: {e}")
         await db[self.COL_ACCOUNTS].update_one(
             {"account_id": account_id},
             {"$set": update},

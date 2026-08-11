@@ -1,0 +1,3 @@
+[BASELINE] RSI x EURUSD
+  -> 4 trades, hash=ea27420e6be7
+[BASELINE] VolumeProfile_FTMO x GBPJPY

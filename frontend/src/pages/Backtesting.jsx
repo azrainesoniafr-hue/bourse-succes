@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
-import { Play, Download, BarChart3, Calendar, DollarSign, Activity } from "lucide-react";
+import { Play, Download, BarChart3, Calendar, DollarSign, Activity, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -46,11 +46,15 @@ const Backtesting = () => {
   });
   const [loading, setLoading] = useState(false);
   const [availableTimeframes, setAvailableTimeframes] = useState(["M5", "M15", "M30", "H1", "H4", "D1"]);
+  const [activeJob, setActiveJob] = useState(null);
+  const pollRef = useRef(null);
+  const saveTimeoutRef = useRef(null);
 
-  useEffect(() => {
-    loadConfig();
-    fetchStrategies();
-    fetchResults();
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearTimeout(pollRef.current);
+      pollRef.current = null;
+    }
   }, []);
 
   const loadConfig = async () => {
@@ -91,14 +95,14 @@ const Backtesting = () => {
     }
   };
 
-  const fetchResults = async () => {
+  const fetchResults = useCallback(async () => {
     try {
       const response = await axios.get(`${API}/backtest/results`);
       setResults(response.data);
     } catch (error) {
       console.error("Error fetching results:", error);
     }
-  };
+  }, []);
 
   const saveConfig = async (newConfig = null) => {
     try {
@@ -112,9 +116,63 @@ const Backtesting = () => {
   const updateConfig = async (updates) => {
     const newConfig = {...config, ...updates};
     setConfig(newConfig);
-    // Auto-save after a short delay to avoid too many requests
-    setTimeout(() => saveConfig(newConfig), 500);
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+    }
+    saveTimeoutRef.current = setTimeout(() => saveConfig(newConfig), 500);
   };
+
+  const fetchResultById = useCallback(async (resultId) => {
+    const response = await axios.get(`${API}/backtest/result/${resultId}`);
+    return response.data;
+  }, []);
+
+  const pollJobUntilDone = useCallback(async (jobId, jobType) => {
+    stopPolling();
+
+    const pollOnce = async () => {
+      try {
+        const response = await axios.get(`${API}/backtest/job/${jobId}`);
+        const job = response.data?.job;
+        if (!job) {
+          throw new Error("Job status unavailable");
+        }
+
+        setActiveJob(job);
+
+        if (job.status === "completed") {
+          stopPolling();
+          const resultId = job.result_id;
+          if (resultId) {
+            const finalResult = await fetchResultById(resultId);
+            setResults((prev) => [finalResult, ...prev.filter((r) => r.id !== finalResult.id)]);
+          } else {
+            await fetchResults();
+          }
+          toast.success(jobType === "walk_forward" ? "Walk-Forward completed!" : "Backtest completed!");
+          setLoading(false);
+          setActiveJob(null);
+          return;
+        }
+
+        if (job.status === "failed") {
+          stopPolling();
+          toast.error(job.error || "Backtest job failed");
+          setLoading(false);
+          setActiveJob(job);
+          return;
+        }
+
+        pollRef.current = setTimeout(pollOnce, 2000);
+      } catch (error) {
+        stopPolling();
+        toast.error("Failed to poll backtest job: " + (error.response?.data?.detail || error.message));
+        setLoading(false);
+      }
+    };
+
+    pollRef.current = setTimeout(pollOnce, 1000);
+  }, [fetchResultById, fetchResults, stopPolling]);
 
   const runBacktest = async () => {
     if (!config.strategy_name) {
@@ -126,34 +184,15 @@ const Backtesting = () => {
     await saveConfig();
 
     setLoading(true);
+    setActiveJob({ status: "pending", type: "backtest" });
     try {
       const response = await axios.post(`${API}/backtest/run`, config);
-      const initialCount = results.length;
-      toast.success("Backtest started successfully! Waiting for results...");
-      
-      // Poll for results every 2 seconds for up to 30 seconds
-      let attempts = 0;
-      const maxAttempts = 15;
-      const pollInterval = setInterval(async () => {
-        attempts++;
-        try {
-          const newResponse = await axios.get(`${API}/backtest/results`);
-          setResults(newResponse.data);
-          
-          // Check if we have new results
-          if (newResponse.data && newResponse.data.length > initialCount) {
-            clearInterval(pollInterval);
-            toast.success("Backtest completed!");
-            setLoading(false);
-          } else if (attempts >= maxAttempts) {
-            clearInterval(pollInterval);
-            toast.info("Backtest is still running. Results will appear when ready.");
-            setLoading(false);
-          }
-        } catch (err) {
-          console.error("Error polling results:", err);
-        }
-      }, 2000);
+      const jobId = response.data?.job_id;
+      if (!jobId) {
+        throw new Error("Missing job_id in backtest response");
+      }
+      toast.success("Backtest started successfully! Waiting for completion...");
+      await pollJobUntilDone(jobId, response.data?.job_type || "backtest");
     } catch (error) {
       console.error("Error running backtest:", error);
       toast.error("Failed to start backtest: " + (error.response?.data?.detail || error.message));
@@ -171,10 +210,10 @@ const Backtesting = () => {
     await saveConfig();
 
     setLoading(true);
+    setActiveJob({ status: "pending", type: "walk_forward" });
     try {
       toast.info("Starting Walk-Forward Backtest (MTF: H4→M15→M5)...");
-      
-      // Préparer la configuration avec valeurs par défaut pour Walk-Forward
+
       const walkForwardConfig = {
         strategy_name: config.strategy_name,
         symbol: config.symbol,
@@ -184,22 +223,13 @@ const Backtesting = () => {
         initial_capital: parseFloat(config.initial_capital) || 100000,
         risk_per_trade: parseFloat(config.risk_per_trade) || 1.0
       };
-      
-      console.log("📤 Sending Walk-Forward config:", walkForwardConfig);
-      
+
       const response = await axios.post(`${API}/backtest/walk-forward`, walkForwardConfig);
-      
-      if (response.data.success) {
-        toast.success("Walk-Forward Backtest completed!");
-        
-        // Refresh results
-        const newResponse = await axios.get(`${API}/backtest/results`);
-        setResults(newResponse.data);
-        
-        setLoading(false);
-      } else {
-        throw new Error(response.data.error || "Unknown error");
+      const jobId = response.data?.job_id;
+      if (!jobId) {
+        throw new Error("Missing job_id in walk-forward response");
       }
+      await pollJobUntilDone(jobId, response.data?.job_type || "walk_forward");
     } catch (error) {
       console.error("Error running Walk-Forward backtest:", error);
       toast.error("Failed to run Walk-Forward: " + (error.response?.data?.detail || error.message));
@@ -207,7 +237,7 @@ const Backtesting = () => {
     }
   };
 
-  const allSymbols = ["EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "XAUUSD", "XAGUSD", "EURJPY", "US30.cash"];
+  const allSymbols = ["EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "XAUUSD", "XAGUSD", "EURJPY", "US30.cash", "USOIL.cash", "UKOIL.cash"];
   
   // Filter symbols based on selected strategy's supported_symbols
   const getAvailableSymbols = () => {

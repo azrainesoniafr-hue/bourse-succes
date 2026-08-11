@@ -33,7 +33,7 @@ const formatFixed = (value, digits = 2, fallback = "0") => {
   return n === null ? fallback : n.toFixed(digits);
 };
 
-const SYMBOLS = ["EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "XAUUSD", "XAGUSD", "EURJPY", "US30.cash"];
+const SYMBOLS = ["EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "XAUUSD", "XAGUSD", "EURJPY", "US30.cash", "USOIL.cash", "UKOIL.cash"];
 
 // ──────────────────────────────────────────────
 // GRID SEARCH TAB

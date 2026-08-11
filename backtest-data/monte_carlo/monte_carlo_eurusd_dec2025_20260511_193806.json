@@ -1,0 +1,30 @@
+{
+  "strategy": "FTMO_SMC_ICT_BEST",
+  "symbol": "EURUSD",
+  "period": "2025-12-01 to 2025-12-31",
+  "n_iterations": 10000,
+  "n_trades_real": 44,
+  "initial_capital": 100000.0,
+  "capital_final": {
+    "p5": 89585.24,
+    "p50": 102079.07,
+    "p95": 116931.92,
+    "mean": 102511.96,
+    "return_pct_p50": 2.08
+  },
+  "max_drawdown": {
+    "p5": -14.05,
+    "p50": -7.09,
+    "p95": -3.7,
+    "mean": -7.75
+  },
+  "sharpe_annualized": {
+    "p5": -3.67,
+    "p50": 0.51,
+    "p95": 4.39,
+    "mean": 0.44
+  },
+  "ruin_prob_pct": 0.0,
+  "verdict": "🔴 FRAGILE — backtest sur-optimisé ou stratégie non robuste",
+  "timestamp": "2026-05-11T19:38:06.393134"
+}

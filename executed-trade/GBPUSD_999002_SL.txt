@@ -1,0 +1,50 @@
+======================================================================
+❌ TRADE LOSS — GBPUSD
+======================================================================
+
+Ticket : #999002
+Action : BUY | 0.05 lots | R:R N/A
+Open   : 1700010000
+Close  : 1700013600
+Duration: N/A
+
+── RESULT ──────────────────────────────────────────
+Entry  : 0.00000  →  Exit: 0.00000
+SL     : 0.00000  |  TP : 0.00000
+P&L    : -15.00$  |  Pips: 0.0
+
+── H4 TIMEFRAME ────────────────────────────────────
+Direction   : N/A
+Confluence  : 0 signals
+Opposing    : 0 (0%)
+Zones       : — | —
+Last BOS    : N/A
+Structure   : N/A
+
+── M15 TIMEFRAME ───────────────────────────────────
+Confluence  : 0 signals
+Opposing    : 0 (0%)
+Zones       : — | — | —
+OB Range    : [N/A — N/A]
+FVG Range   : [N/A — N/A]
+Sweep       : N/A  |  EQH/EQL: N/A
+Last BOS    : N/A
+
+── M5 TIMEFRAME ────────────────────────────────────
+Pattern     : N/A
+MSS         : N/A
+Momentum    : N/A
+Entry candle: N/A
+
+── GATE ANALYSIS ───────────────────────────────────
+Gate 1 (H4 Structure)  : ❌ FAIL | 5/10
+Gate 2 (M15 Opposing)  : ✅ PASS | 10/10
+Gate 3 (M5 Pattern)    : ❌ FAIL | 5/10
+Overall Gate Score     : 20/30
+
+── WHY THIS TRADE LOST ─────────────────────────────
+Main reason : Weak H4 structure — direction uncertain
+Risk factors: Opposing ratio 0% (threshold below 30%) | Gate3: 5/10
+Opposing ratio: 0% (threshold: <30%)
+
+======================================================================
