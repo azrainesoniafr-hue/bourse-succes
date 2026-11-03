@@ -153,8 +153,8 @@ class MT5BridgeClient:
             return Tick(result)
         return None
 
-    async def positions_get(self, symbol: Optional[str] = None) -> tuple:
-        """Get open positions."""
+    async def positions_get(self, symbol: Optional[str] = None) -> Optional[tuple]:
+        """Get open positions. None on failure (like MT5): callers must not read it as 'no position'."""
         result = await self._post('/get_positions', {"symbol": symbol or ""})
         if result.get("success"):
             positions = result.get("positions", [])
@@ -164,8 +164,12 @@ class MT5BridgeClient:
                     for key, value in data.items():
                         setattr(self, key, value)
             return tuple(Position(p) for p in positions)
-        return tuple()
-    
+        return None
+
+    async def close_position(self, ticket: int) -> Dict[str, Any]:
+        """Close a position by ticket."""
+        return await self._post('/mt5/close_position', {"ticket": ticket})
+
     async def copy_rates_from_pos(
         self, 
         symbol: str, 
@@ -198,6 +202,19 @@ class MT5BridgeClient:
         #   action (int), type (int 0=BUY 1=SELL), type_filling, type_time, etc.
         
         type_val = request.get("type", 0)
+        # SL/TP modification: must not fall through to a market order (type defaults to BUY).
+        if request.get("action") == 2:
+            result = await self._post('/mt5/modify_position', {
+                "ticket": request.get("position"),
+                "sl": request.get("sl", 0.0),
+                "tp": request.get("tp", 0.0),
+            })
+            class ModifyResult:
+                def __init__(self, data):
+                    self.retcode = data.get("retcode", 10009 if data.get("success") else 10013)
+                    self.comment = data.get("error", "")
+            return ModifyResult(result)
+
         # Map numeric type to string: 0=BUY, 1=SELL
         if "order_type" in request:
             order_type_str = request["order_type"]

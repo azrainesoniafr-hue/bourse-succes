@@ -111,3 +111,5 @@ secrets.env
 # Dev artifacts
 structure.txt
 files_list.txt
+# Local router config (may hold API keys)
+config.json

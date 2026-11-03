@@ -1,5 +1,9 @@
 #!/usr/bin/env python
 """Script pour analyser et corriger les positions MT5"""
+import os, sys
+if os.getenv("DRY_RUN", "true").strip().lower() != "false":
+    sys.exit("DRY_RUN=true: this script sends real orders to MT5. Set DRY_RUN=false to run it.")
+
 import sys
 sys.stdout.reconfigure(encoding='utf-8')
 import MetaTrader5 as mt5

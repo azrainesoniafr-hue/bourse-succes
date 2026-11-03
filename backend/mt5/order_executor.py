@@ -28,7 +28,19 @@ class MT5OrderExecutor:
     def __init__(self, mt5_connection):
         self.mt5 = mt5_connection
         self._settings = get_settings()
-    
+
+    def _dry_run_block(self, what: str) -> Optional[Dict[str, Any]]:
+        """Result to return instead of touching MT5 when DRY_RUN is on, else None."""
+        if not self._settings.dry_run:
+            return None
+        logger.warning(f"🧪 DRY_RUN: not sent to MT5 — {what}")
+        return {
+            "success": False,
+            "dry_run": True,
+            "error": f"DRY_RUN=true: not sent to MT5 ({what})",
+            "retcode": 10017,  # TRADE_RETCODE_TRADE_DISABLED
+        }
+
     def _validate_order_request(self, request: Dict[str, Any]) -> tuple[bool, Optional[str]]:
         """
         Validate order request parameters.
@@ -55,7 +67,18 @@ class MT5OrderExecutor:
             return False, f"Invalid stop loss: {request['sl']}"
         if "tp" in request and request["tp"] < 0:
             return False, f"Invalid take profit: {request['tp']}"
-        
+
+        # A new entry must carry a stop on the protective side of the price.
+        if "position" not in request:
+            sl, tp, price = request.get("sl", 0), request.get("tp", 0), request["price"]
+            is_buy = request["type"] == OrderAction.BUY.value
+            if sl <= 0:
+                return False, "New entry without stop loss refused"
+            if (is_buy and sl >= price) or (not is_buy and sl <= price):
+                return False, f"Stop loss {sl} on the wrong side of price {price}"
+            if tp > 0 and ((is_buy and tp <= price) or (not is_buy and tp >= price)):
+                return False, f"Take profit {tp} on the wrong side of price {price}"
+
         return True, None
     
     async def execute_order(
@@ -89,18 +112,20 @@ class MT5OrderExecutor:
         """
         # Build order request
         order_action = OrderAction.BUY.value if action == OrderType.BUY else OrderAction.SELL.value
-        
-        # Round volume to 0.01 step (standard MT5 lot step)
+
+        # Never bump a refused size (0) up to the minimum lot: that would bypass the risk cap.
+        if not volume or volume <= 0:
+            return {"success": False, "error": f"Invalid volume: {volume}", "retcode": 10014}
         volume = round(max(0.01, volume), 2)
-        
+
         request = {
             "action": 1,  # TRADE_ACTION_DEAL (market order)
             "symbol": symbol,
             "volume": volume,
             "type": order_action,
             "price": price,
-            "sl": sl,
-            "tp": tp,
+            "sl": sl or 0.0,
+            "tp": tp or 0.0,
             "deviation": deviation,
             "magic": magic,
             "comment": comment,
@@ -117,7 +142,11 @@ class MT5OrderExecutor:
                 "error": error,
                 "retcode": 10013  # Invalid request
             }
-        
+
+        blocked = self._dry_run_block(f"{action.value} {volume} {symbol} @ {price} SL={sl} TP={tp}")
+        if blocked:
+            return blocked
+
         try:
             # Execute order
             if self.mt5.is_bridge_mode:
@@ -179,27 +208,32 @@ class MT5OrderExecutor:
         Returns:
             Result dictionary
         """
-        # Get current price
+        blocked = self._dry_run_block(f"close position {ticket} {symbol}")
+        if blocked:
+            return blocked
+
+        # Target the ticket explicitly: an opposite market order without it opens a
+        # hedge instead of closing on a hedging account (FTMO).
         if self.mt5.is_bridge_mode:
-            tick = await self.mt5.mt5.symbol_info_tick(symbol)
-        else:
-            tick = self.mt5.mt5.symbol_info_tick(symbol)
-        
+            return await self.mt5.mt5.close_position(ticket)
+
+        tick = self.mt5.mt5.symbol_info_tick(symbol)
         if tick is None:
             return {"success": False, "error": "Cannot get current price"}
-        
-        # Determine close action (opposite of position)
-        close_action = OrderType.SELL if position_type == 0 else OrderType.BUY
-        close_price = tick.bid if position_type == 0 else tick.ask
-        
-        # Execute close order
-        return await self.execute_order(
-            symbol=symbol,
-            action=close_action,
-            volume=volume,
-            price=close_price,
-            comment=f"Close position {ticket}"
-        )
+
+        result = self.mt5.mt5.order_send({
+            "action": 1,  # TRADE_ACTION_DEAL
+            "position": ticket,
+            "symbol": symbol,
+            "volume": volume,
+            "type": OrderAction.SELL.value if position_type == 0 else OrderAction.BUY.value,
+            "price": tick.bid if position_type == 0 else tick.ask,
+            "deviation": 10,
+            "comment": f"Close position {ticket}",
+        })
+        if result is None or result.retcode != 10009:
+            return {"success": False, "error": f"Close rejected: {getattr(result, 'retcode', None)}"}
+        return {"success": True, "ticket": ticket, "retcode": result.retcode}
     
     async def modify_position(
         self,
@@ -218,11 +252,15 @@ class MT5OrderExecutor:
         Returns:
             Result dictionary
         """
+        blocked = self._dry_run_block(f"modify position {ticket} SL={sl} TP={tp}")
+        if blocked:
+            return blocked
+
         request = {
             "action": 2,  # TRADE_ACTION_SLTP
             "position": ticket,
         }
-        
+
         if sl is not None:
             request["sl"] = sl
         if tp is not None:

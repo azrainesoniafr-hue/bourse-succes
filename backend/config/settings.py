@@ -52,11 +52,13 @@ class Settings(BaseSettings):
 
     # Trading Configuration
     use_real_mt5: bool = False
+    # Safe by default: no order, close or SL/TP change reaches MT5 unless DRY_RUN=false.
+    dry_run: bool = True
     live_trading_enabled: bool = False
     position_sync_interval: float = 15.0
     allow_readonly_bridge_healthcheck: bool = False
     allow_mock_mt5: bool = False
-    allow_mock_backtesting_data: bool = True
+    allow_mock_backtesting_data: bool = False
     allow_unvalidated_strategies: bool = False
 
     # Risk Management (B11: default centralized in config/risk_config.py — value unchanged)

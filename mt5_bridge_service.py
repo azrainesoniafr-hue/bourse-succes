@@ -55,6 +55,35 @@ except ImportError:
     MT5_AVAILABLE = False
     logger.error("[ERROR] MetaTrader5 module not found. Install with: pip install MetaTrader5")
 
+# Safe by default: nothing reaches MT5 unless DRY_RUN=false is set explicitly.
+DRY_RUN = os.getenv("DRY_RUN", "true").strip().lower() != "false"
+MAX_LOTS_PER_ORDER = 10.0  # same absolute cap as backend/trading/risk_manager.py
+logger.warning(f"[SAFETY] DRY_RUN={DRY_RUN}")
+
+
+def _dry_run_response(what: str) -> Dict[str, Any]:
+    logger.warning(f"[DRY_RUN] not sent to MT5: {what}")
+    return {
+        "success": False,
+        "dry_run": True,
+        "retcode": 10017,  # TRADE_RETCODE_TRADE_DISABLED
+        "error": f"DRY_RUN=true: not sent to MT5 ({what})",
+        "comment": "DRY_RUN",
+    }
+
+
+def _check_entry(volume: Any, sl: Any) -> None:
+    """Refuse a new entry without a stop or with an abnormal size."""
+    try:
+        lots = float(volume)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail=f"Invalid volume: {volume}")
+    if not 0 < lots <= MAX_LOTS_PER_ORDER:
+        raise HTTPException(status_code=400, detail=f"Volume out of range: {volume}")
+    if not sl or float(sl) <= 0:
+        raise HTTPException(status_code=400, detail="New entry without stop loss refused")
+
+
 # Global MT5 connection state
 _mt5_connected = False
 _mt5_lock = asyncio.Lock()
@@ -723,6 +752,10 @@ async def get_symbol_info(request: SymbolRequest):
 @app.post("/mt5/order_send")
 async def send_order(request: MT5OrderRequest):
     """Send an order to MT5"""
+    _check_entry(request.volume, request.sl)
+    if DRY_RUN:
+        return _dry_run_response(f"{request.order_type} {request.volume} {request.symbol} SL={request.sl}")
+
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
     
@@ -815,6 +848,8 @@ async def send_order(request: MT5OrderRequest):
             "success": True,
             "order": result.order if hasattr(result, 'order') else 0,
             "deal": result.deal if hasattr(result, 'deal') else 0,
+            "volume": float(result.volume) if hasattr(result, 'volume') else 0.0,
+            "price": float(result.price) if hasattr(result, 'price') else 0.0,
             "retcode": retcode,
             "comment": result.comment if hasattr(result, 'comment') else ""
         }
@@ -830,6 +865,12 @@ async def send_order(request: MT5OrderRequest):
 @app.post("/mt5/trade")
 async def place_trade(request: Dict[str, Any]):
     """Simplified trade endpoint for live trading scripts"""
+    _check_entry(request.get('lot_size', 0.01), request.get('sl'))
+    if DRY_RUN:
+        return _dry_run_response(
+            f"{request.get('type', 'BUY')} {request.get('lot_size', 0.01)} {request.get('symbol')} SL={request.get('sl')}"
+        )
+
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
     
@@ -991,6 +1032,9 @@ async def get_positions_filtered(request: Optional[SymbolRequest] = None):
 @app.post("/mt5/close_position")
 async def close_position(request: ClosePositionRequest):
     """Close an open position by ticket"""
+    if DRY_RUN:
+        return _dry_run_response(f"close position {request.ticket}")
+
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
     
@@ -1097,6 +1141,9 @@ async def close_position(request: ClosePositionRequest):
 @app.post("/mt5/modify_position")
 async def modify_position(request: ModifyPositionRequest):
     """Modify SL/TP of an open position (used by trailing SL logic)."""
+    if DRY_RUN:
+        return _dry_run_response(f"modify position {request.ticket} SL={request.sl} TP={request.tp}")
+
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
     if not _mt5_connected:
@@ -1116,8 +1163,9 @@ async def modify_position(request: ModifyPositionRequest):
             "action":   mt5.TRADE_ACTION_SLTP,
             "position": ticket,
             "symbol":   symbol,
-            "sl":       request.sl,
-            "tp":       request.tp,
+            # 0 means "remove the level" for MT5: a caller sending only SL must keep its TP.
+            "sl":       request.sl or positions[0].sl,
+            "tp":       request.tp or positions[0].tp,
         }
         result = mt5.order_send(modify_req)
         if result is None:
