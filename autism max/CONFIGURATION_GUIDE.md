@@ -21,8 +21,8 @@ Your system uses **3 configuration files** with different purposes:
 
 ```bash
 # Telegram Configuration
-TELEGRAM_BOT_TOKEN=8322078416:AAHNLNYoPZ3zykHfnaUOQl_hek0-LNusJRw
-TELEGRAM_CHAT_ID=-1003874287465
+TELEGRAM_BOT_TOKEN=<TELEGRAM_BOT_TOKEN>
+TELEGRAM_CHAT_ID=<TELEGRAM_CHAT_ID>
 
 # MT5 Configuration
 MT5_LOGIN=1513742183

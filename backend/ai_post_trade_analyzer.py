@@ -16,11 +16,13 @@ import logging
 import requests
 from typing import Dict, Any, Optional
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
 
 # ── AnythingLLM config ────────────────────────────────────────────────────────
 ANYTHINGLLM_BASE = "http://127.0.0.1:3001"
-ANYTHINGLLM_API_KEY = "YQ98YWA-EFNMXPD-J3YJR1G-Y313RNQ"
+ANYTHINGLLM_API_KEY = get_settings().anythingllm_api_key  # from backend/.env
 
 WORKSPACE_TRADING = "mon-espace-de-travail"   # slug reel AnythingLLM "Trading Analysis"
 WORKSPACE_CODE    = "code-analysis"            # slug reel AnythingLLM "Code Analysis"

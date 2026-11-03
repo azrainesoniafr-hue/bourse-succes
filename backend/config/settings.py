@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_file: Optional[str] = None
 
+    # AnythingLLM (post-trade analysis)
+    anythingllm_api_key: str = ""
+
     @property
     def cors_origins(self) -> list[str]:
         origins = [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
