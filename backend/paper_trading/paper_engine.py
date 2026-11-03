@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
+from backtesting.engine import commission_per_lot  # single source for costs
+
 # ── Constants ─────────────────────────────────────────────────────────────────
 COMMISSION_PER_LOT = 7.0   # USD, round-trip
 TICKET_OFFSET      = 900_000  # paper tickets start here to avoid MT5 collision
@@ -415,7 +417,7 @@ class PaperTradingEngine:
         metadata = signal.get("signal_metadata", {}) or {}
         reasons  = signal.get("signal_reasons", []) or []
 
-        commission_open = round(COMMISSION_PER_LOT * volume / 2, 2)
+        commission_open = round(commission_per_lot(symbol) * volume / 2, 2)
         now_iso = datetime.now(timezone.utc).isoformat()
 
         doc = {
@@ -494,7 +496,7 @@ class PaperTradingEngine:
         volume   = pos["volume"]
         strategy = pos.get("strategy", "UNKNOWN")
 
-        commission_close = round(COMMISSION_PER_LOT * volume / 2, 2)
+        commission_close = round(commission_per_lot(symbol) * volume / 2, 2)
         gross_profit     = _calc_profit(entry, exit_price, action, volume, symbol)
         pips             = _calc_pips(entry, exit_price, action, symbol)
         net_profit       = round(gross_profit - commission_close, 2)

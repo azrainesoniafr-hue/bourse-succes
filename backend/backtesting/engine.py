@@ -33,32 +33,36 @@ logger = get_logger("backtest_engine")
 # REALISTIC EXECUTION PARAMETERS
 # ═══════════════════════════════════════════════════════════════════════════
 
+# Measured 2026-11-03 on the FTMO account through the bridge: pip values from trade_tick_value,
+# spreads from the 90th percentile of the last 5000 M15 bars (MT5 stores the lowest spread of
+# each bar, so news spikes are not captured). Slippage is still an assumption: no fill data yet.
 SYMBOL_EXECUTION: Dict[str, Dict[str, float]] = {
-    "EURUSD":    {"spread_pips": 1.0,  "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
-    "GBPUSD":    {"spread_pips": 1.2,  "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
-    "AUDUSD":    {"spread_pips": 1.2,  "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
-    "NZDUSD":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
-    "USDJPY":    {"spread_pips": 1.0,  "slippage_pips": 0.3, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
-    "EURJPY":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
-    "GBPJPY":    {"spread_pips": 2.0,  "slippage_pips": 0.5, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
-    "XAUUSD":    {"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
-    "XAGUSD":    {"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.01,   "pip_value_per_lot": 50.0},
-    "US30.cash": {"spread_pips": 2.0,  "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
-    "US100.cash":{"spread_pips": 2.0,  "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
-    "US500.cash":{"spread_pips": 1.0,  "slippage_pips": 0.5, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
-    # Scanned live: the default spec (pip 0.0001, $10) would inflate their P&L about 100 times.
-    "USDCAD":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 7.3},
-    "USDCHF":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 11.0},
-    "AUDJPY":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
-    "USOIL.cash":{"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
-    "UKOIL.cash":{"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
-    "BTCUSD":    {"spread_pips": 30.0, "slippage_pips": 10.0, "pip_size": 1.0,   "pip_value_per_lot": 1.0},
+    "EURUSD":    {"spread_pips": 0.3, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "GBPUSD":    {"spread_pips": 0.5, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "AUDUSD":    {"spread_pips": 0.3, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "NZDUSD":    {"spread_pips": 0.6, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 10.0},  # no bar history: estimate
+    "USDCAD":    {"spread_pips": 0.5, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 7.14},
+    "USDCHF":    {"spread_pips": 0.6, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 12.18},
+    "USDJPY":    {"spread_pips": 0.4, "slippage_pips": 0.3, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "EURJPY":    {"spread_pips": 1.1, "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "GBPJPY":    {"spread_pips": 1.9, "slippage_pips": 0.5, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "AUDJPY":    {"spread_pips": 1.0, "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "XAUUSD":    {"spread_pips": 4.5, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "XAGUSD":    {"spread_pips": 5.1, "slippage_pips": 1.0, "pip_size": 0.01,   "pip_value_per_lot": 50.0},
+    "US30.cash": {"spread_pips": 2.5, "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "US100.cash":{"spread_pips": 1.7, "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "US500.cash":{"spread_pips": 0.6, "slippage_pips": 0.5, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "USOIL.cash":{"spread_pips": 0.8, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "UKOIL.cash":{"spread_pips": 0.7, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "BTCUSD":    {"spread_pips": 1.0, "slippage_pips": 2.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
 }
 
 DEFAULT_EXECUTION = {"spread_pips": 1.5, "slippage_pips": 0.5, "pip_size": 0.0001, "pip_value_per_lot": 10.0}
 
-# Round-trip commission, same figure as paper_trading/paper_engine.py. Cash indices assumed free.
-COMMISSION_PER_LOT = 7.0
+# Round-trip commission. Measured on one real forex deal (0.01 lot: -0.03 per side, rounded).
+# Metals, oil and crypto have no deal on the account yet: same figure assumed.
+# Cash indices assumed free (third-party sources agree, no deal to confirm).
+COMMISSION_PER_LOT = 6.0
 
 
 def commission_per_lot(symbol: str) -> float:
