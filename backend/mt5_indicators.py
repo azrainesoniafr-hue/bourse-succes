@@ -4,6 +4,8 @@ Utilise l'API MetaTrader5 pour calculer les indicateurs techniques
 """
 import os
 import logging
+
+logger = logging.getLogger(__name__)
 from typing import Optional, List, Tuple, Dict, Any
 import numpy as np
 

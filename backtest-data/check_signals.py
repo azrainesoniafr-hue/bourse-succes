@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 import sys
+from datetime import datetime
 sys.stdout.reconfigure(encoding='utf-8')
 from pymongo import MongoClient
 client = MongoClient('mongodb://localhost:27017/')
