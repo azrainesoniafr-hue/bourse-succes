@@ -79,21 +79,23 @@ class TradeExecutor:
             _sig_val = getattr(signal.signal, "value", str(signal.signal)).upper()
             order_type = OrderType.BUY if _sig_val == "BUY" else OrderType.SELL
             
-            # Calculate proper lot size from risk manager
-            # FIX 3: Pass df_h4 for volatility regime adjustment
-            volume = 0.01  # default fallback
-            if self.risk_manager and signal.stop_loss and signal.entry_price:
-                try:
-                    sl_distance = abs(signal.entry_price - signal.stop_loss)
-                    if sl_distance > 0:
-                        volume = await self.risk_manager.calculate_position_size(
-                            symbol=symbol,
-                            stop_loss_distance=sl_distance,
-                            df_h4=df_h4,  # FIX 3: Volatility regime filter
-                        )
-                        logger.info(f"Risk-based lot size for {symbol}: {volume}")
-                except Exception as e:
-                    logger.warning(f"Position sizing failed, using 0.01: {e}")
+            # No stop or no risk-based size means unknown risk: refuse rather than guess a lot.
+            sl_distance = abs((signal.entry_price or 0) - (signal.stop_loss or 0))
+            if not (self.risk_manager and signal.stop_loss and signal.entry_price and sl_distance > 0):
+                return {"success": False, "error": f"Refused {symbol}: no valid SL or risk manager"}
+            try:
+                # FIX 3: Pass df_h4 for volatility regime adjustment
+                volume = await self.risk_manager.calculate_position_size(
+                    symbol=symbol,
+                    stop_loss_distance=sl_distance,
+                    df_h4=df_h4,
+                )
+            except Exception as e:
+                logger.error(f"Position sizing failed for {symbol}: {e}")
+                return {"success": False, "error": f"Refused {symbol}: position sizing failed ({e})"}
+            if volume <= 0:
+                return {"success": False, "error": f"Refused {symbol}: risk cap exceeded at minimum lot"}
+            logger.info(f"Risk-based lot size for {symbol}: {volume}")
 
             # Sentiment filter (Tâche 1): reduce size on moderate disagreement
             if volume_multiplier != 1.0:
@@ -120,7 +122,7 @@ class TradeExecutor:
 
             # B10: theoretical vs real fill — slippage is only measurable if the
             # broker-reported fill price is persisted alongside the signal price.
-            fill_price = result.get("price")
+            fill_price = result.get("price") or None  # 0.0 = not reported, not a fill at zero
             theoretical_price = signal.entry_price
             slippage = None
             if (

@@ -8,6 +8,18 @@ from config.logging_config import get_logger
 logger = get_logger("position_manager")
 
 
+class PositionsUnavailableError(RuntimeError):
+    """Open positions could not be read: an empty list would wrongly mean 'no exposure'."""
+
+
+class PositionsUnavailableError(RuntimeError):
+    """Open positions could not be read: an empty list would wrongly mean 'no exposure'."""
+
+
+class PositionsUnavailableError(RuntimeError):
+    """Open positions could not be read: an empty list would wrongly mean 'no exposure'."""
+
+
 class PositionManager:
     """
     Manages position synchronization and monitoring.
@@ -21,7 +33,8 @@ class PositionManager:
     async def get_open_positions(
         self, 
         symbol: Optional[str] = None,
-        force_refresh: bool = False
+        force_refresh: bool = False,
+        strict: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Get open positions, optionally filtered by symbol.
@@ -29,12 +42,20 @@ class PositionManager:
         Args:
             symbol: Filter by symbol (None for all)
             force_refresh: Force refresh from MT5 (bypass cache)
+            strict: Raise PositionsUnavailableError on failure instead of returning []
+                    (required by any decision that opens risk or infers a close)
+            strict: Raise PositionsUnavailableError on failure instead of returning []
+                    (required by any decision that opens risk or infers a close)
+            strict: Raise PositionsUnavailableError on failure instead of returning []
+                    (required by any decision that opens risk or infers a close)
             
         Returns:
             List of position dictionaries
         """
         if not self.mt5.is_connected:
             logger.warning("Cannot get positions: MT5 not connected")
+            if strict:
+                raise PositionsUnavailableError("MT5 not connected")
             return []
         
         try:
@@ -46,6 +67,8 @@ class PositionManager:
             
             if positions_tuple is None:
                 logger.warning("Failed to retrieve positions from MT5")
+                if strict:
+                    raise PositionsUnavailableError("MT5 returned no position data")
                 return []
             
             # Convert to list of dictionaries
@@ -75,6 +98,8 @@ class PositionManager:
             
         except Exception as e:
             logger.error(f"Error getting positions: {e}")
+            if strict:
+                raise PositionsUnavailableError(str(e)) from e
             return []
     
     async def get_position_by_ticket(self, ticket: int) -> Optional[Dict[str, Any]]:

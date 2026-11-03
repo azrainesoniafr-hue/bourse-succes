@@ -1007,7 +1007,7 @@ class PaperPositionMonitor:
                 f" regime_mult={regime_mult} max_lots={max_lots} → final={final_vol}"
             )
             return final_vol
-        except Exception:
+        except Exception as e:
             logger.warning(
                 f"[PAPER] _calc_volume EXCEPTION — falling back to min lot 0.01 "
                 f"for symbol={getattr(signal, 'symbol', current_symbol)}: {e}"

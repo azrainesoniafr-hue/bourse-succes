@@ -21,7 +21,7 @@ from strategies.strategy_factory import StrategyFactory
 from strategies.base_strategy import Signal, BaseStrategy
 from mt5.connection_manager import get_mt5_connection, MT5ConnectionManager
 from mt5.order_executor import MT5OrderExecutor
-from mt5.position_manager import PositionManager
+from mt5.position_manager import PositionManager, PositionsUnavailableError
 from database.repositories import SignalRepository, TradeRepository
 from .signal_validator import SignalValidator
 from .risk_manager import RiskManager
@@ -640,15 +640,18 @@ class LiveTradingEngine:
         
         # ── Check if a position already exists on this symbol ────────
         try:
-            existing_positions = await self.position_manager.get_open_positions()
+            existing_positions = await self.position_manager.get_open_positions(strict=True)
             symbol_positions = [p for p in existing_positions if p.get("symbol") == symbol]
             if symbol_positions:
                 reason = f"Position already open on {symbol} (ticket: {symbol_positions[0].get('ticket')})"
                 logger.info(f"⏭️ Skipping: {reason}")
                 await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
                 return False
-        except Exception as e:
-            logger.warning(f"Could not check existing positions: {e}")
+        except PositionsUnavailableError as e:
+            reason = f"Open positions unavailable ({e}): blocked by precaution"
+            logger.warning(f"⛔ {reason}")
+            await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+            return False
 
         # ── Economic calendar / news filter (±15 min high-impact) ────
         if self.economic_calendar:
@@ -977,8 +980,9 @@ class LiveTradingEngine:
         Detects closed positions and logs them to 'executed trade' folder.
         """
         try:
-            positions = await self.position_manager.get_open_positions()
-            
+            # strict: a failed read must not look like every tracked position closed
+            positions = await self.position_manager.get_open_positions(strict=True)
+
             # Log position summary
             if positions:
                 total_pnl = sum(p.get('profit', 0.0) for p in positions)
@@ -1054,7 +1058,7 @@ class LiveTradingEngine:
                     import aiohttp
                     timeout = aiohttp.ClientTimeout(total=10)
                     async with aiohttp.ClientSession(timeout=timeout) as session:
-                        url = f"http://host.docker.internal:5000/mt5/history_deals"
+                        url = f"{self.settings.bridge_url.rstrip('/')}/mt5/history_deals"
                         async with session.post(url, json={"position_ticket": ticket}) as resp:
                             if resp.status == 200:
                                 data = await resp.json()

@@ -196,6 +196,7 @@ async def start_grid_search(
         return {"success": False, "error": "Not enough candle data", "task_id": task_id}
 
     async def _run():
+        from optimization.grid_search import GridSearchOptimizer
         optimizer = GridSearchOptimizer(mongo_db=db)
         await optimizer.run_optimization(
             symbol=request.symbol,

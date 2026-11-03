@@ -17,6 +17,9 @@ FTMO 10K SAFETY:
   - Max 3 trades per hour, 8 per day
   - Max 2 simultaneous positions
 """
+import json
+import math
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone, timedelta
 
@@ -32,7 +35,7 @@ from config.risk_config import (
     FTMO_MAX_TOTAL_DD_PCT,
 )
 from mt5.connection_manager import MT5ConnectionManager
-from mt5.position_manager import PositionManager
+from mt5.position_manager import PositionManager, PositionsUnavailableError
 
 # Import volatility regime filter
 try:
@@ -45,6 +48,9 @@ except ImportError:
     def get_regime_label(df): return "NORMAL_VOL"
 
 logger = get_logger("risk_manager")
+
+# Kill-switch references must outlive a restart: otherwise each restart resets drawdown to 0.
+RISK_STATE_PATH = Path(__file__).resolve().parent.parent / "logs" / "risk_state.json"
 
 # ── Adaptive risk constants (B11: centralized in config/risk_config.py) ──
 RISK_NORMAL_PCT   = M15_RISK_NORMAL_PCT      # 1 % of balance when account is in profit
@@ -70,7 +76,7 @@ MIN_SL_PIPS = {
     "GBPJPY": 25, "AUDUSD": 15, "NZDUSD": 15,
     "USDCAD": 15, "USDCHF": 15, "AUDJPY": 20,
     "XAUUSD": 50, "XAGUSD": 30,
-    "USOIL.cash": 60, "UKOIL.cash": 60,
+    "USOIL": 60, "UKOIL": 60,  # looked up without the .cash suffix
     "US30.cash": 50, "US30": 50, "US100.cash": 50, "US100": 50,
     "BTCUSD": 200,
 }
@@ -146,6 +152,49 @@ class RiskManager:
         
         # Anti-spam: trade timestamp history
         self._trade_timestamps: List[datetime] = []
+        self._state_login: Optional[Any] = None
+        self._load_risk_state()
+
+    # ── Persistence of the kill-switch references ─────────────────────
+    def _load_risk_state(self) -> None:
+        try:
+            state = json.loads(RISK_STATE_PATH.read_text(encoding="utf-8"))
+            self._state_login = state.get("login")
+            self._initial_balance = state.get("initial_balance")
+            self._day_start_balance = state.get("day_start_balance")
+            self._day_start_date = state.get("day_start_date")
+            self._trade_timestamps = [datetime.fromisoformat(t) for t in state.get("trades", [])]
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            logger.error(f"Risk state unreadable ({RISK_STATE_PATH}): {e}")
+
+    def _save_risk_state(self) -> None:
+        try:
+            RISK_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = RISK_STATE_PATH.with_suffix(".tmp")
+            tmp.write_text(json.dumps({
+                "login": self._state_login,
+                "initial_balance": self._initial_balance,
+                "day_start_balance": self._day_start_balance,
+                "day_start_date": self._day_start_date,
+                "trades": [t.isoformat() for t in self._trade_timestamps],
+            }), encoding="utf-8")
+            tmp.replace(RISK_STATE_PATH)
+        except Exception as e:
+            logger.error(f"Risk state not saved: {e}")
+
+    def _sync_account(self, account_info: Any) -> None:
+        """References belong to one account: a different login starts from a clean slate."""
+        login = getattr(account_info, "login", None)
+        if login is not None and login != self._state_login:
+            if self._state_login is not None:
+                logger.warning(f"Account changed ({self._state_login} → {login}): risk references reset")
+            self._state_login = login
+            self._initial_balance = None
+            self._day_start_balance = None
+            self._day_start_date = None
+            self._trade_timestamps = []
     
     def set_risk_per_trade(self, risk_percentage: float) -> None:
         """Set base risk per trade percentage (will be overridden by adaptive logic)."""
@@ -165,13 +214,15 @@ class RiskManager:
                 account_info = self.mt5_conn.mt5.account_info()
 
             if account_info is None:
-                return self.risk_per_trade, "default", 10_000
+                return self.risk_per_trade, "default", 0.0  # no balance = no size
 
-            balance = float(getattr(account_info, "balance", 10_000))
+            self._sync_account(account_info)
+            balance = float(getattr(account_info, "balance", 0.0))
 
             # Capture initial balance on first call
             if self._initial_balance is None:
                 self._initial_balance = balance
+                self._save_risk_state()
                 logger.info(f"💰 Initial balance captured: {balance:.2f}")
 
             # Decide risk mode
@@ -192,8 +243,8 @@ class RiskManager:
             return risk_pct, mode, balance
 
         except Exception as e:
-            logger.warning(f"Adaptive risk error: {e}, using default {self.risk_per_trade}%")
-            return self.risk_per_trade, "default", 10_000
+            logger.warning(f"Adaptive risk error: {e}: no balance, no size")
+            return self.risk_per_trade, "default", 0.0
 
     # ── B9: FTMO drawdown kill-switch ─────────────────────────────────
     async def check_drawdown_limits(self) -> Dict[str, Any]:
@@ -235,8 +286,10 @@ class RiskManager:
                 }
 
             # Capture initial balance (shared with adaptive risk)
+            self._sync_account(account_info)
             if self._initial_balance is None:
                 self._initial_balance = balance
+                self._save_risk_state()
                 logger.info(f"💰 Initial balance captured: {balance:.2f}")
 
             # Capture day-start reference on first check of each UTC day
@@ -244,6 +297,7 @@ class RiskManager:
             if self._day_start_date != today:
                 self._day_start_date = today
                 self._day_start_balance = balance
+                self._save_risk_state()
                 logger.info(f"📅 Day-start balance captured: {balance:.2f} ({today} UTC)")
 
             # ── Daily drawdown (equity-based, FTMO-style) ──
@@ -328,9 +382,12 @@ class RiskManager:
                 'reason': freq_reason
             }
         
-        # Get current positions
-        positions = await self.position_manager.get_open_positions()
-        
+        # Get current positions (unknown exposure must block, not read as zero)
+        try:
+            positions = await self.position_manager.get_open_positions(strict=True)
+        except PositionsUnavailableError as e:
+            return {'allowed': False, 'reason': f"Open positions unavailable ({e}): blocked by precaution"}
+
         # ── Check max positions limit ──
         if len(positions) >= self.max_positions:
             return {
@@ -404,18 +461,11 @@ class RiskManager:
             
             return result
             
-        except ImportError:
-            logger.warning("correlation_manager not available, skipping correlation check")
-            return {
-                'allowed': True,
-                'reason': '',
-                'risk_level': 'UNKNOWN'
-            }
         except Exception as e:
             logger.error(f"Error checking correlation: {e}")
             return {
-                'allowed': True,  # Fail open to avoid blocking trades
-                'reason': '',
+                'allowed': False,
+                'reason': f"Correlation check failed ({e}): blocked by precaution",
                 'risk_level': 'UNKNOWN'
             }
     
@@ -529,6 +579,7 @@ class RiskManager:
     def record_trade(self):
         """Record a trade timestamp for frequency limiting."""
         self._trade_timestamps.append(datetime.now(timezone.utc))
+        self._save_risk_state()
 
     async def calculate_position_size(
         self,
@@ -569,10 +620,14 @@ class RiskManager:
         # ── Get adaptive risk % and current balance ──
         risk_pct, mode, balance = await self._get_adaptive_risk()
         
+        if balance <= 0:
+            logger.error(f"🚫 No account balance for {symbol}: size refused")
+            return 0.0
+
         # ── Validate SL distance ──
-        if stop_loss_distance <= 0:
-            logger.warning(f"⚠️ Invalid SL distance {stop_loss_distance} for {symbol}, using 0.01 lots")
-            return 0.01
+        if not math.isfinite(stop_loss_distance) or stop_loss_distance <= 0:
+            logger.error(f"🚫 Invalid SL distance {stop_loss_distance} for {symbol}: size refused")
+            return 0.0
         
         # ── Get tick_value and tick_size from MT5 (or fallback) ──
         sym_info = await self._get_symbol_info(symbol)
@@ -618,11 +673,10 @@ class RiskManager:
         # ── Calculate lot size: lots = risk$ / (sl_ticks × tick_value) ──
         risk_per_lot = sl_ticks * tick_value
         
-        if risk_per_lot > 0:
-            lot_size = risk_amount / risk_per_lot
-        else:
-            logger.warning(f"⚠️ risk_per_lot=0 for {symbol}, using 0.01 lots")
-            lot_size = 0.01
+        if risk_per_lot <= 0:
+            logger.error(f"🚫 risk_per_lot=0 for {symbol}: size refused")
+            return 0.0
+        lot_size = risk_amount / risk_per_lot
         
         # ── FIX 3: Apply Volatility Regime Multiplier ──
         regime_mult = get_regime_multiplier(df_h4)
@@ -671,6 +725,14 @@ class RiskManager:
         # Recalculate final actual risk for logging
         actual_risk_usd = sl_ticks * tick_value * lot_size
         actual_risk_pct = (actual_risk_usd / balance) * 100 if balance > 0 else 0
+
+        # Minimum lot still above the cap: the broker's minimum must not override the risk limit.
+        if actual_risk_pct > MAX_RISK_PCT * 1.05:
+            logger.warning(
+                f"🚫 {symbol}: {lot_size:.2f} lots would risk {actual_risk_pct:.2f}% "
+                f"(cap {MAX_RISK_PCT}%): trade refused"
+            )
+            return 0.0
         sl_pips_display = (sl_ticks * tick_size) / pip_size if pip_size > 0 else sl_ticks
         
         logger.info(
