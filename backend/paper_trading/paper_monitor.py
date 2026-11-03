@@ -768,7 +768,8 @@ class PaperPositionMonitor:
                             continue
                         volume_multiplier = sentiment["volume_multiplier"]
                     except Exception as e:
-                        logger.warning(f"Sentiment filter error: {e} — trade autorisé (fail-open)")
+                        logger.warning(f"Sentiment filter error: {e} — trade bloqué par précaution")
+                        continue
 
                     volume   = self._calc_volume(account, signal, extra_kwargs.get("df_h4"), current_symbol=symbol, actual_entry=actual_entry)
                     if volume_multiplier != 1.0:

@@ -231,7 +231,9 @@ class SentimentFilter:
             self._log_decision(strategy_name, symbol, direction, result)
             return result
         except Exception as e:
-            logger.warning("Sentiment filter error (%s) — ALLOW par défaut", e)
+            logger.warning("Sentiment filter error (%s) — BLOCK par précaution", e)
+            result["decision"] = BLOCK
+            result["volume_multiplier"] = 0.0
             result["reason"] = f"error: {e}"
             return result
 

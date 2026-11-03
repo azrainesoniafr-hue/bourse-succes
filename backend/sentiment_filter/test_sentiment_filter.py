@@ -121,12 +121,13 @@ class TestDecision(unittest.TestCase):
         self.assertEqual(r["decision"], ALLOW)
         self.assertIn("basket", r["reason"])
 
-    def test_fail_open_on_provider_error(self):
+    def test_fail_closed_on_provider_error(self):
         provider = AsyncMock()
         provider.get_symbol_headlines = AsyncMock(side_effect=RuntimeError("boom"))
         f = SentimentFilter(scorer=FakeScorer({}), provider=provider)
         r = run(f.evaluate("EURUSD", "SELL", "RSI"))
-        self.assertEqual(r["decision"], ALLOW)
+        self.assertEqual(r["decision"], BLOCK)
+        self.assertEqual(r["volume_multiplier"], 0.0)
         self.assertIn("error", r["reason"])
 
     def test_disabled_allows(self):

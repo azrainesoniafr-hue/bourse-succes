@@ -264,12 +264,12 @@ class EconomicCalendar:
             
             # Cache validation
             if not self.last_update:
-                return True, "✅ No calendar data loaded - allowing trade"
+                return False, "⛔ No calendar data loaded - blocked by precaution"
             
             cache_age_hours = (now - self.last_update).total_seconds() / 3600
             if cache_age_hours > 2:
                 logger.warning(f"⚠️ Calendar cache is stale ({cache_age_hours:.1f}h old)")
-                return True, "⚠️ Stale calendar data - allowing trade"
+                return False, f"⛔ Stale calendar data ({cache_age_hours:.1f}h) - blocked by precaution"
             
             # Extract currencies from symbol
             currencies = self._extract_currencies(symbol)
@@ -330,8 +330,7 @@ class EconomicCalendar:
             
         except Exception as e:
             logger.error(f"❌ Error checking calendar: {e}")
-            # Fail-safe: allow trade if error
-            return True, f"⚠️ Calendar check error - allowing trade"
+            return False, "⛔ Calendar check error - blocked by precaution"
     
     def _extract_currencies(self, symbol: str) -> List[str]:
         """

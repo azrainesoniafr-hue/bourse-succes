@@ -24,6 +24,10 @@ from sentiment_filter.config import SENTIMENT_CONFIG
 logger = get_logger("sentiment.news")
 
 
+class NewsUnavailableError(RuntimeError):
+    """The feed cannot tell whether news exist: callers must not read it as neutral."""
+
+
 class NewsProvider:
     """Récupère et met en cache les headlines pertinents par symbole."""
 
@@ -39,8 +43,9 @@ class NewsProvider:
         url = SENTIMENT_CONFIG["news_api_url"]
         params = {"lang": SENTIMENT_CONFIG["news_lang"]}
         api_key = SENTIMENT_CONFIG.get("news_api_key")
-        if api_key:
-            params["api_key"] = api_key
+        if not api_key:
+            return await self._fetch_rss()
+        params["api_key"] = api_key
         timeout_s = float(SENTIMENT_CONFIG["news_http_timeout_s"])
 
         try:
@@ -59,6 +64,36 @@ class NewsProvider:
             return await asyncio.to_thread(self._fetch_raw_sync, url, params, timeout_s)
         except Exception as e:
             logger.warning("News fetch error: %s", e)
+            return []
+
+    async def _fetch_rss(self) -> List[Dict[str, Any]]:
+        """All configured feeds; a feed that fails is skipped, none left means unavailable."""
+        timeout_s = float(SENTIMENT_CONFIG["news_http_timeout_s"])
+        results = await asyncio.gather(*(
+            asyncio.to_thread(self._read_rss_sync, url, timeout_s)
+            for url in SENTIMENT_CONFIG["news_rss_urls"]
+        ))
+        return [article for feed in results for article in feed]
+
+    @staticmethod
+    def _read_rss_sync(url: str, timeout_s: float) -> List[Dict[str, Any]]:
+        import re
+        import urllib.request
+        import xml.etree.ElementTree as ET
+
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; sentiment-filter/1.0)"})
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                root = ET.fromstring(resp.read(5_000_000))
+            return [
+                {
+                    "title": (item.findtext("title") or "").strip(),
+                    "body": re.sub(r"<[^>]+>", " ", item.findtext("description") or "").strip(),
+                }
+                for item in root.iter("item")
+            ]
+        except Exception as e:
+            logger.warning("RSS feed error (%s): %s", url, e)
             return []
 
     @staticmethod
@@ -93,8 +128,10 @@ class NewsProvider:
                 self._cache["articles"] = articles
                 self._cache["fetched_at"] = now
                 logger.info("News rafraîchies : %d articles", len(articles))
-            # en cas d'échec on CONSERVE l'ancien cache (même expiré) plutôt
-            # que de retomber à zéro info.
+            # Failed refresh: keep a recent cache, but a dead feed is not "no news".
+            age = time.time() - float(self._cache["fetched_at"])
+            if not self._cache["articles"] or age > ttl * 4:
+                raise NewsUnavailableError(f"news feed down (cache age {age:.0f}s)")
             return list(self._cache["articles"])
 
     # ── Filtrage par symbole ────────────────────────────────────────────

@@ -14,6 +14,12 @@ SENTIMENT_CONFIG = {
     # une clé optionnelle peut être collée ici (PAS dans .env).
     "news_api_url": "https://min-api.cryptocompare.com/data/v2/news/",
     "news_api_key": None,           # str ou None
+    # Sans clé, CryptoCompare répond 401 (constaté 2026-11-03) : flux RSS publics, axés forex.
+    "news_rss_urls": [
+        "https://www.fxstreet.com/rss/news",
+        "https://investinglive.com/feed/news",
+        "https://www.investing.com/rss/forex.rss",
+    ],
     "news_lang": "EN",
     "news_cache_ttl_s": 1800,       # refresh des news toutes les 30 min
     "news_max_articles_per_symbol": 20,
