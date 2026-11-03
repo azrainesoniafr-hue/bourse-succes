@@ -26,6 +26,8 @@ import pandas as pd
 
 from config.settings import get_settings
 
+from config.risk_config import M15_RISK_DRAWDOWN_PCT
+
 logger = logging.getLogger(__name__)
 _settings = get_settings()
 
@@ -151,6 +153,7 @@ class PaperPositionMonitor:
         self._db                  = None
         self._mt5_conn            = None
         self._processed_signals:  Set[str]               = set()
+        self._last_analyzed_bar:  Dict[Any, Any]         = {}
         self._last_signal_check:  float                  = 0.0
 
     def set_dependencies(self, db, mt5_conn) -> None:
@@ -372,7 +375,7 @@ class PaperPositionMonitor:
         from strategies.strategy_factory import StrategyFactory
 
         runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
-        extra_kwargs: Dict[str, Any] = {"current_time": datetime.now(timezone.utc)}
+        extra_kwargs: Dict[str, Any] = {"wall_clock_utc": datetime.now(timezone.utc)}
 
         for kwarg_name, timeframe_name in runtime_spec.get("timeframes", {}).items():
             df_extra = await self._get_cached_candles_for_runtime(symbol, timeframe_name, candle_cache)
@@ -563,6 +566,13 @@ class PaperPositionMonitor:
                         )
                         continue
 
+                    # One analysis per closed bar, like the validation. Re-running each
+                    # minute burned daily caps on the same setup.
+                    bar_key = (account_id, strategy_name, symbol)
+                    if self._last_analyzed_bar.get(bar_key) == df_m15.index[-1]:
+                        continue
+                    self._last_analyzed_bar[bar_key] = df_m15.index[-1]
+
                     # Build indicators dict expected by strategies that use the
                     # legacy analyze(df, index, indicators, **kwargs) signature
                     # (e.g. TRADING_SASHA).  Strategies with the newer signature
@@ -632,6 +642,9 @@ class PaperPositionMonitor:
                         )
                         continue
 
+                    # Bar stamp like live and validation. True UTC here cut 2 h of M5 bars
+                    # from strategies filtering on current_time (bars are broker server time).
+                    extra_kwargs["current_time"] = df_m15.index[-1]
                     signal = strategy.analyze(**market_data, **extra_kwargs)
 
                     # Ensure signal.symbol is set for correct _calc_volume() pip lookup
@@ -698,10 +711,18 @@ class PaperPositionMonitor:
                     if len(self._processed_signals) > 500:
                         self._processed_signals.clear()
 
-                    # Fill price: prefer signal.entry_price (set by strategy), fall back to M15 close
-                    market_close = float(df_m15["close"].iloc[-1])
-                    sig_entry    = signal.entry_price or 0
-                    actual_entry = sig_entry if sig_entry > 0 else market_close
+                    # Fill at the live price: ask for a BUY, bid for a SELL. signal.entry_price is
+                    # a bar close or a theoretical level (Fib, FVG) that the market may not be at.
+                    tick = await self._get_tick(symbol)
+                    if not tick:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price, False,
+                            f"Rejected: no live price for {symbol}", reasons,
+                            timeframes=sig_timeframes,
+                        )
+                        continue
+                    actual_entry = float(tick["ask"] if sig_value == "BUY" else tick["bid"])
                     sl_price = signal.stop_loss or 0
                     tp_price = signal.take_profit or 0
 
@@ -931,6 +952,8 @@ class PaperPositionMonitor:
 
             balance   = current_balance
             risk_pct  = account.get("risk_pct", 1.0) / 100
+            if balance < sizing_balance:  # owner policy: 0.5 % in drawdown, same as live
+                risk_pct = min(risk_pct, M15_RISK_DRAWDOWN_PCT / 100)
             risk_usd  = sizing_balance * risk_pct  # FIX: fixed fraction on initial balance
 
             # Use actual fill price for sl_dist when provided, else signal entry
@@ -987,14 +1010,16 @@ class PaperPositionMonitor:
                 from strategies.implementations.volatility_regime_filter import (
                     get_regime_multiplier,
                 )
-                regime_mult = get_regime_multiplier(df_h4)
+                # Owner policy caps risk at 1 %: the regime may reduce a trade, never enlarge it.
+                regime_mult = min(get_regime_multiplier(df_h4), 1.0)
                 raw_vol    = raw_vol * regime_mult
             except Exception:
                 pass
 
             # Per-symbol max lot cap
             sym_upper = symbol.upper().replace(" ", "")
-            max_lots  = self._MAX_LOTS_BY_SYMBOL.get(sym_upper, self._MAX_LOTS_FOREX)
+            caps      = {k.upper(): v for k, v in self._MAX_LOTS_BY_SYMBOL.items()}
+            max_lots  = caps.get(sym_upper, self._MAX_LOTS_FOREX)
             max_lots  = min(max_lots, self._MAX_LOTS_GLOBAL)
 
             final_vol = max(0.01, min(round(raw_vol, 2), max_lots))
@@ -1139,8 +1164,8 @@ class PaperPositionMonitor:
             df["ma_slow"]  = df["sma_50"]
 
             delta     = df["close"].diff()
-            gain      = delta.where(delta > 0, 0).rolling(14).mean()
-            loss      = (-delta.where(delta < 0, 0)).rolling(14).mean()
+            gain      = delta.where(delta > 0, 0.0).ewm(com=13, adjust=False).mean()  # same RSI as live
+            loss      = (-delta.where(delta < 0, 0.0)).ewm(com=13, adjust=False).mean()
             rs        = gain / loss.replace(0, 1e-10)
             df["rsi"] = 100 - (100 / (1 + rs))
 

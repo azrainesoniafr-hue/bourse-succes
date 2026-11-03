@@ -112,6 +112,7 @@ class LiveTradingEngine:
             position_repo: Position repository for checking existing positions
         """
         self.mt5_conn = mt5_connection
+        self._last_analyzed_bar: Dict[Any, Any] = {}
         self.signal_repo = signal_repo
         self.trade_repo = trade_repo
         self.position_repo = position_repo
@@ -424,7 +425,9 @@ class LiveTradingEngine:
     ) -> Dict[str, Any]:
         runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
         extra_kwargs: Dict[str, Any] = {
-            "current_time": candle_time or datetime.now(timezone.utc)
+            "current_time": candle_time or datetime.now(timezone.utc),
+            # Bar stamps are broker server time; news calendars are true UTC.
+            "wall_clock_utc": datetime.now(timezone.utc),
         }
 
         for kwarg_name, tf_name in runtime_spec.get("timeframes", {}).items():
@@ -556,6 +559,14 @@ class LiveTradingEngine:
                         if df_main is None or len(df_main) < 2:
                             continue
                         candle_time = df_main.index[-2]   # last closed bar
+
+                        # One analysis per closed bar, like the validation that approved it.
+                        # Re-running each minute burned daily caps on the same setup.
+                        bar_key = (symbol, strategy.get_name(), tf)
+                        if self._last_analyzed_bar.get(bar_key) == candle_time:
+                            continue
+                        self._last_analyzed_bar[bar_key] = candle_time
+
                         if hasattr(candle_time, 'timestamp'):
                             candle_time_for_kwargs = candle_time
                         else:
@@ -573,6 +584,7 @@ class LiveTradingEngine:
 
                         signal = strategy.analyze(
                             df=df_main.iloc[:-1],      # closed bars only (anti look-ahead B3)
+                            symbol=symbol,
                             index=len(df_main) - 2,    # last closed bar == iloc[-1] of sliced df
                             indicators=market_data.get("indicators", {}),
                             **extra_kwargs

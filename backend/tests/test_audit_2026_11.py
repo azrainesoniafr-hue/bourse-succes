@@ -631,3 +631,88 @@ def test_provider_judges_relevance_on_the_title():
     ]
     assert NewsProvider().get_headlines(articles, "EURUSD") == ["Euro firm on PMI"]
     assert NewsProvider().get_headlines(articles, "US100.cash") == ["Nasdaq drops"]
+
+
+# ── Whole-repo pass, 2026-11-04 ──────────────────────────────────────────────
+
+@pytest.mark.parametrize("symbol,per_price_unit", [
+    ("USOIL.cash", 100.0), ("UKOIL.cash", 100.0), ("EURUSD", 100_000.0),
+    ("XAUUSD", 100.0), ("US100.cash", 1.0), ("usoil.CASH", 100.0),
+])
+def test_paper_pnl_per_price_unit_per_lot(symbol, per_price_unit):
+    from paper_trading.paper_engine import _pip_size, _pip_value_per_lot
+    assert _pip_value_per_lot(symbol) / _pip_size(symbol) == pytest.approx(per_price_unit)
+
+
+def test_paper_oil_lot_cap_is_found_despite_the_suffix_case():
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    caps = {k.upper(): v for k, v in M._MAX_LOTS_BY_SYMBOL.items()}
+    assert caps["USOIL.CASH"] == 0.2
+
+
+def _paper_volume(balance, atr_ratio_low=False):
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    n = 130
+    rng = [0.010] * n
+    if atr_ratio_low:
+        rng = [0.010] * (n - 20) + [0.001] * 20  # current ATR far below its mean: LOW_VOL
+    h4 = pd.DataFrame({
+        "open": [1.10] * n, "close": [1.10] * n,
+        "high": [1.10 + r / 2 for r in rng], "low": [1.10 - r / 2 for r in rng],
+    })
+    account = {"initial_balance": 10_000.0, "balance": balance, "risk_pct": 1.0}
+    sig = SimpleNamespace(symbol="EURUSD", entry_price=1.10, stop_loss=1.09)  # 100 pips, $10/pip
+    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    return M._calc_volume(me, account, sig, h4, current_symbol="EURUSD", actual_entry=1.10)
+
+
+def test_paper_risk_is_one_percent_and_half_in_drawdown():
+    assert _paper_volume(10_000.0) == pytest.approx(0.10)
+    assert _paper_volume(9_000.0) == pytest.approx(0.05)
+
+
+def test_low_volatility_never_raises_the_risk():
+    from strategies.implementations.volatility_regime_filter import get_regime_multiplier
+    assert _paper_volume(10_000.0, atr_ratio_low=True) == pytest.approx(0.10)
+    n = 130
+    rng = [0.010] * (n - 20) + [0.001] * 20
+    h4 = pd.DataFrame({"open": [1.1] * n, "close": [1.1] * n,
+                       "high": [1.1 + r / 2 for r in rng], "low": [1.1 - r / 2 for r in rng]})
+    assert get_regime_multiplier(h4) == 1.25  # the filter still reports it, sizing ignores it
+
+
+def test_every_engine_tells_the_strategy_its_symbol():
+    import inspect
+    from trading.live_trading_engine import LiveTradingEngine
+    assert "symbol=strategy.symbol" in inspect.getsource(StrategyValidator._simulate)
+    assert "symbol=strategy.symbol" in inspect.getsource(BacktestEngine._simulate_trading)
+    assert "symbol=symbol" in inspect.getsource(LiveTradingEngine._check_signals)
+
+
+def test_choon_uses_the_right_pip_when_told_the_symbol():
+    from strategies.implementations.choon_scalp_strategy import _pip_size
+    assert _pip_size("XAUUSD") == 0.1 and _pip_size("") == 0.0001
+
+
+def test_strategies_accept_the_runtime_kwargs():
+    import inspect
+    import strategies.implementations  # noqa: F401
+    from strategies.strategy_factory import StrategyFactory
+    assert StrategyFactory._strategy_registry
+    for name, cls in StrategyFactory._strategy_registry.items():
+        params = inspect.signature(cls.analyze).parameters
+        assert any(p.kind is p.VAR_KEYWORD for p in params.values()), name
+
+
+def test_news_sniper_prefers_the_true_clock():
+    import inspect
+    from strategies.implementations.macro_news_sniper_strategy import MacroNewsSniperStrategy as S
+    assert 'kwargs.get("wall_clock_utc")' in inspect.getsource(S.analyze)
+
+
+def test_rsi_is_the_same_in_every_engine():
+    import inspect
+    from paper_trading.paper_monitor import PaperPositionMonitor
+    from strategy_validation.data_loader import CSVDataLoader as Loader
+    for src in (inspect.getsource(BacktestEngine), inspect.getsource(Loader), inspect.getsource(PaperPositionMonitor)):
+        assert "ewm(com=13, adjust=False)" in src

@@ -69,8 +69,8 @@ def _next_ticket() -> int:
 #       100 oz × $0.01/point = $1/pip/lot
 #   - XAGUSD (silver): 1 lot = 5000 oz, pip = 0.001, pip_value = $5.00
 #       5000 oz × $0.001/point = $5/pip/lot
-#   - USOIL.cash (WTI crude oil): 1 lot = 1000 barrels, pip = 0.01, pip_value = $10.00
-#       1000 bbl × $0.01/point = $10/pip/lot  (like US30 index)
+#   - USOIL.cash (WTI crude oil): 1 lot = 100 barrels (measured on the account), pip = 0.01
+#       100 bbl × $0.01/point = $1/pip/lot
 #   - UKOIL.cash (Brent crude oil): same specs as USOIL.cash
 #   - US30/US100/US500 (indices): 1 lot = 1 contract, pip = 1.0, pip_value = $1.00
 #   - BTCUSD (crypto): 1 lot = 1 BTC, pip = 1.0, pip_value = $1.00
@@ -81,8 +81,8 @@ SYMBOL_SPECS: Dict[str, tuple] = {
     "GBPUSD":     (0.0001, 10.0),
     "AUDUSD":     (0.0001, 10.0),
     "NZDUSD":     (0.0001, 10.0),
-    "USDCAD":     (0.0001, 10.0),   # quote ≈ USD, pip_value ≈ $10
-    "USDCHF":     (0.0001, 10.0),   # quote ≈ USD, pip_value ≈ $10
+    "USDCAD":     (0.0001, 7.14),   # measured on the account, moves with the rate
+    "USDCHF":     (0.0001, 12.18),  # measured on the account, moves with the rate
     # ── XXX/JPY pairs (quote = JPY → pip_value = 1000 / USDJPY ≈ $6.5) ─
     "USDJPY":     (0.01,    0.0),   # 0 = dynamic: 1000 / USDJPY rate
     "GBPJPY":     (0.01,    0.0),
@@ -92,8 +92,8 @@ SYMBOL_SPECS: Dict[str, tuple] = {
     # ── Commodities ─────────────────────────────────────────────────
     "XAUUSD":     (0.01,    1.0),   # 100 oz × $0.01 = $1/pip/lot
     "XAGUSD":     (0.001,   5.0),   # 5000 oz × $0.001 = $5/pip/lot
-    "USOIL.cash": (0.01,   10.0),   # 1000 bbl × $0.01 = $10/pip/lot
-    "UKOIL.cash": (0.01,   10.0),   # 1000 bbl × $0.01 = $10/pip/lot
+    "USOIL.cash": (0.01,    1.0),   # 100 bbl × $0.01 = $1/pip/lot
+    "UKOIL.cash": (0.01,    1.0),   # 100 bbl × $0.01 = $1/pip/lot
     # ── Indices ──────────────────────────────────────────────────
     "US30.cash":  (1.0,    1.0),
     "US30":       (1.0,    1.0),
@@ -106,6 +106,7 @@ SYMBOL_SPECS: Dict[str, tuple] = {
 }
 
 _DEFAULT_SPEC = (0.0001, 10.0)
+_SPECS_BY_UPPER = {k.upper(): v for k, v in SYMBOL_SPECS.items()}
 
 # Cached USDJPY rate for JPY cross-pair pip_value calculations.
 # All JPY pairs share the same pip_value = 1000 / USDJPY_rate.
@@ -128,9 +129,9 @@ def _get_spec(symbol: str) -> tuple:
       3. JPY / JPY-pattern fallback
     """
     s = symbol.upper().replace(" ", "")
-    if s in SYMBOL_SPECS:
-        return SYMBOL_SPECS[s]
-    for key, spec in SYMBOL_SPECS.items():
+    if s in _SPECS_BY_UPPER:
+        return _SPECS_BY_UPPER[s]
+    for key, spec in _SPECS_BY_UPPER.items():
         if s.startswith(key) or key.startswith(s):
             return spec
     if "JPY" in s:
@@ -468,10 +469,9 @@ class PaperTradingEngine:
         """
         Close a paper position.  Returns the closed trade dict or None.
 
-        entry_price comes from the stored position — it is the mid price at open.
-        exit_price is the real market price (bid for BUY, ask for SELL) already
-        inclusive of spread. P&L is computed from (exit_price - entry) so spread
-        cost is borne once at entry (via commission in open_position), not again here.
+        entry_price comes from the stored position: ask for a BUY, bid for a SELL.
+        exit_price is the real market price (bid for BUY, ask for SELL), so the spread
+        is in (exit_price - entry). Commission is charged on top.
         """
         if db is None:
             return None
@@ -513,7 +513,7 @@ class PaperTradingEngine:
             "commission":      round(pos.get("commission", 0) + commission_close, 2),
             "profit":          net_profit,
             "pips":            pips,
-            "result":          "TP" if reason.upper() == "TP" else "SL",
+            "result":          reason.upper(),
             "close_reason":    reason,
             "deal_reason":     deal_reason,
             "closed_at":       now_iso,
@@ -643,7 +643,7 @@ class PaperTradingEngine:
         win_rate       = round(len(wins) / total * 100, 1) if total else 0.0
         gross_win      = sum(t["profit"] for t in wins)
         gross_loss     = abs(sum(t["profit"] for t in losses))
-        profit_factor  = round(gross_win / gross_loss, 2) if gross_loss else 0.0
+        profit_factor  = round(gross_win / gross_loss, 2) if gross_loss else (999.0 if gross_win else 0.0)
         total_pnl      = round(sum(t["profit"] for t in trades), 2)
 
         # Max drawdown (forward chronological — peak-to-trough)
@@ -651,7 +651,7 @@ class PaperTradingEngine:
         peak    = initial
         max_dd  = 0.0
         running = initial
-        for t in trades:  # forward chronological order
+        for t in reversed(trades):  # get_trade_history sorts newest first
             running += t.get("profit", 0)
             if running > peak:
                 peak = running

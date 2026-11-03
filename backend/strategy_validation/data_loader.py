@@ -354,8 +354,8 @@ class CSVDataLoader:
 
         # RSI (14)
         delta = df["close"].diff()
-        gain = delta.where(delta > 0, 0.0).rolling(14).mean()
-        loss = (-delta.where(delta < 0, 0.0)).rolling(14).mean()
+        gain = delta.where(delta > 0, 0.0).ewm(com=13, adjust=False).mean()  # same RSI as live
+        loss = (-delta.where(delta < 0, 0.0)).ewm(com=13, adjust=False).mean()
         rs = gain / loss.replace(0.0, 1e-10)
         df["rsi"] = 100.0 - (100.0 / (1.0 + rs))
 

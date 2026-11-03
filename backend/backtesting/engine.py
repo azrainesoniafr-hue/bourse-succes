@@ -390,8 +390,8 @@ class BacktestEngine:
 
             # RSI (14)
             delta = df['close'].diff()
-            gain = delta.where(delta > 0, 0).rolling(14).mean()
-            loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
+            gain = delta.where(delta > 0, 0.0).ewm(com=13, adjust=False).mean()  # same RSI as live
+            loss = (-delta.where(delta < 0, 0.0)).ewm(com=13, adjust=False).mean()
             rs = gain / loss.replace(0, 1e-10)
             df['rsi'] = 100 - (100 / (1 + rs))
 
@@ -599,6 +599,7 @@ class BacktestEngine:
             try:
                 signal_result = strategy.analyze(
                     df=df_slice,
+                    symbol=strategy.symbol,
                     index=i,
                     indicators=bar_indicators,
                     **kwargs,

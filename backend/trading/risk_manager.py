@@ -679,7 +679,8 @@ class RiskManager:
         lot_size = risk_amount / risk_per_lot
         
         # ── FIX 3: Apply Volatility Regime Multiplier ──
-        regime_mult = get_regime_multiplier(df_h4)
+        # Owner policy caps risk at 1 %: the regime may reduce a trade, never enlarge it.
+        regime_mult = min(get_regime_multiplier(df_h4), 1.0)
         regime_label = get_regime_label(df_h4)
         lot_size_pre_regime = lot_size
         lot_size = lot_size * regime_mult

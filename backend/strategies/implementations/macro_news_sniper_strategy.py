@@ -240,7 +240,8 @@ class MacroNewsSniperStrategy(BaseStrategy):
             return StrategySignal(signal=Signal.HOLD, confidence=conf,
                                   reasons=reasons, metadata={})
 
-        now_utc = current_time or datetime.now(timezone.utc)
+        # News times are true UTC; current_time is a bar stamp in broker server time.
+        now_utc = kwargs.get("wall_clock_utc") or current_time or datetime.now(timezone.utc)
         if now_utc.tzinfo is None:
             now_utc = now_utc.replace(tzinfo=timezone.utc)
         reasons: List[str] = []

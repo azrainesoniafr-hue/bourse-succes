@@ -748,6 +748,7 @@ class StrategyValidator:
             try:
                 sig = strategy.analyze(
                     df=df_slice,
+                    symbol=strategy.symbol,
                     index=i,
                     indicators=bar_indicators,
                     **kwargs,
