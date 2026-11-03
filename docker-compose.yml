@@ -51,6 +51,7 @@ services:
       - ./backend/logs:/app/logs
       - ./backtest-data:/backtest-data:ro
       - ./FTMO_SMC_ICT_BEST.py:/app/FTMO_SMC_ICT_BEST.py:ro
+      - hf_cache:/root/.cache/huggingface  # FinBERT weights survive recreation
     command: uvicorn server:app --host 0.0.0.0 --port 8000
 
   frontend:
@@ -76,6 +77,7 @@ services:
 
 volumes:
   mongodb_data:
+  hf_cache:
   frontend_node_modules:
 
 networks:

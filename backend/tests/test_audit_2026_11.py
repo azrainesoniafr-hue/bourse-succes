@@ -310,13 +310,13 @@ def test_gap_through_stop_fills_at_open():
 def test_commission_is_charged_once_per_round_trip():
     cfg = config(enable_spread=False, enable_slippage=False)
     trade, pnl = engine()._close_position_realistic(long_position(), 1.1100, pd.Timestamp("2024-01-09"), "take_profit", cfg)
-    assert trade.commission_cost == pytest.approx(7.0)
-    assert pnl == pytest.approx(100 * 10.0 - 7.0)
-    assert commission_per_lot("US100.cash") == 0.0 and commission_per_lot("USOIL.cash") == 7.0
+    assert trade.commission_cost == pytest.approx(6.0)
+    assert pnl == pytest.approx(100 * 10.0 - 6.0)
+    assert commission_per_lot("US100.cash") == 0.0 and commission_per_lot("USOIL.cash") == 6.0
 
 
 def test_spread_cost_is_reported_in_dollars():
-    assert engine()._apply_spread(1.1, "buy", "EURUSD", True)[1] == pytest.approx(5.0)  # 0.5 pip × $10
+    assert engine()._apply_spread(1.1, "buy", "EURUSD", True)[1] == pytest.approx(1.5)  # 0.15 pip × $10
 
 
 def test_slippage_is_reproducible_with_a_seed():
@@ -388,3 +388,172 @@ def test_qnn_validation_model_is_separate_from_live():
     assert "val:T" not in q._MODEL_CACHE and "T" in q._MODEL_CACHE
     q._MODEL_CACHE.clear()
     q._FULL_H4_CTX.clear()
+
+
+# ── Decisions of 2026-11-03 ───────────────────────────────────────────────────
+
+def demo_mt5(mode=0):
+    return SimpleNamespace(account_info=lambda: SimpleNamespace(trade_mode=mode), ACCOUNT_TRADE_MODE_DEMO=0)
+
+
+def test_bridge_arms_a_demo_account_only(bridge):
+    bridge.mt5 = demo_mt5(mode=2)  # real account
+    assert run(bridge.set_arming(bridge.ArmRequest(armed=True)))["success"] is False
+    assert bridge._orders_blocked() is True
+
+    bridge.mt5 = demo_mt5(mode=0)
+    assert run(bridge.set_arming(bridge.ArmRequest(armed=True)))["success"] is True
+    assert bridge._orders_blocked() is False
+
+    run(bridge.set_arming(bridge.ArmRequest(armed=False)))
+    assert bridge._orders_blocked() is True
+
+
+def test_bridge_blocks_again_when_account_changes_or_arming_expires(bridge):
+    bridge.mt5 = demo_mt5(mode=0)
+    run(bridge.set_arming(bridge.ArmRequest(armed=True)))
+    bridge.mt5 = demo_mt5(mode=2)  # terminal switched to a real account after arming
+    assert bridge._orders_blocked() is True
+
+    bridge.mt5 = demo_mt5(mode=0)
+    bridge._demo_armed_until = 0.0  # TTL elapsed: the trading loop stopped renewing
+    assert bridge._orders_blocked() is True
+
+
+def live_engine(arming_result):
+    from trading.live_trading_engine import LiveTradingEngine
+
+    calls = []
+
+    class Fake(FakeBridge):
+        async def set_arming(self, armed):
+            calls.append(armed)
+            return arming_result
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine.mt5_conn = conn(Fake())
+    engine.settings = SimpleNamespace(dry_run=True)
+    engine.order_executor = executor(engine.mt5_conn.mt5, dry_run=True)
+    engine.order_executor.mt5 = engine.mt5_conn
+    engine._last_status_message = None
+    return engine, calls
+
+
+def test_start_arms_orders_and_stop_disarms():
+    engine, calls = live_engine({"success": True})
+    assert run(engine._set_order_arming(True)) is True
+    result = run(engine.order_executor.execute_order(**ENTRY))
+    assert result["success"] is True and len(engine.mt5_conn.mt5.sent) == 1
+
+    run(engine._set_order_arming(False))
+    assert run(engine.order_executor.execute_order(**ENTRY))["dry_run"] is True
+    assert len(engine.mt5_conn.mt5.sent) == 1 and calls == [True, False]
+
+
+def test_refused_arming_keeps_orders_blocked():
+    engine, _ = live_engine({"success": False, "error": "Not a demo account"})
+    assert run(engine._set_order_arming(True)) is False
+    assert "demo" in engine._last_status_message
+    assert run(engine.order_executor.execute_order(**ENTRY))["dry_run"] is True
+    assert engine.mt5_conn.mt5.sent == []
+
+
+def test_d1_risk_is_one_percent_then_half_in_drawdown(tmp_path, monkeypatch):
+    import d1_signal_engine as d1
+    monkeypatch.setattr(d1, "D1_RISK_STATE", tmp_path / "state.json")
+    assert d1.d1_risk_fraction(10_000.0) == 0.01
+    assert d1.d1_risk_fraction(10_500.0) == 0.01
+    assert d1.d1_risk_fraction(9_999.0) == 0.005
+    (tmp_path / "state.json").write_text("corrupt")
+    assert d1.d1_risk_fraction(10_000.0) == 0.005
+
+
+def test_sentiment_blocks_when_the_feed_is_down():
+    from sentiment_filter.filter import SentimentFilter
+    from sentiment_filter.news_provider import NewsProvider, NewsUnavailableError
+
+    provider = NewsProvider()
+
+    async def dead():
+        return []
+
+    provider._fetch_raw = dead
+    with pytest.raises(NewsUnavailableError):
+        run(provider._get_articles())
+    result = run(SentimentFilter(provider=provider).evaluate("EURUSD", "BUY", "RSI"))
+    assert result["decision"] == "BLOCK" and result["volume_multiplier"] == 0.0
+
+
+def calendar():
+    path = Path(__file__).resolve().parents[1] / "mitnick-economic_calendar.py"
+    spec = importlib.util.spec_from_file_location("calendar_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_calendar_blocks_without_fresh_data(monkeypatch):
+    from datetime import datetime as real, timedelta, timezone
+
+    module = calendar()
+
+    class Tuesday(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real(2026, 11, 3, 12, 0, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(module, "datetime", Tuesday)
+    cal = module.EconomicCalendar.__new__(module.EconomicCalendar)
+    cal.last_update = None
+    assert cal.can_trade_now("EURUSD")[0] is False
+    cal.last_update = Tuesday.now() - timedelta(hours=3)
+    assert cal.can_trade_now("EURUSD")[0] is False
+
+
+def test_deflated_sharpe_rewards_edge_and_punishes_many_trials():
+    import numpy as np
+    from strategy_validation.performance_calculator import deflated_sharpe
+
+    rng = np.random.default_rng(1)
+    noise = rng.normal(0.0, 1.0, 1000)
+    edge = rng.normal(0.4, 1.0, 1000)
+    assert deflated_sharpe(noise, 190) < 0.5
+    assert deflated_sharpe(edge, 190) > 0.95
+    weak = rng.normal(0.08, 1.0, 1000)
+    assert deflated_sharpe(weak, 190) < deflated_sharpe(weak, 2)
+    assert deflated_sharpe(edge[:10], 190) == 0.0  # too few trades to say anything
+
+
+def test_trial_count_matches_the_validation_universe():
+    from strategy_validation.validation_engine import STRATEGIES, SYMBOLS
+    from strategy_validation.validator import N_VALIDATION_TRIALS
+    assert N_VALIDATION_TRIALS == len(STRATEGIES) * len(SYMBOLS)
+
+
+def test_validator_sizes_like_the_live_policy():
+    import inspect
+    from config.risk_config import D1_DRAWDOWN_RISK_FRACTION, D1_MAX_RISK_FRACTION, M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
+    assert (M15_RISK_NORMAL_PCT, M15_RISK_DRAWDOWN_PCT) == (1.0, 0.5)
+    assert (D1_MAX_RISK_FRACTION, D1_DRAWDOWN_RISK_FRACTION) == (0.01, 0.005)
+    assert "M15_RISK_DRAWDOWN_PCT" in inspect.getsource(StrategyValidator._simulate)
+
+
+def test_rss_feed_is_parsed_and_a_dead_feed_is_skipped(monkeypatch):
+    import io
+    import urllib.request
+    from sentiment_filter.news_provider import NewsProvider
+
+    xml = b"<rss><channel><item><title>ECB holds</title><description>&lt;p&gt;Euro firm&lt;/p&gt;</description></item></channel></rss>"
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: (
+        (_ for _ in ()).throw(OSError("down")) if "dead" in req.full_url else Resp(xml)
+    ))
+    assert NewsProvider._read_rss_sync("https://dead.example", 1) == []
+    assert NewsProvider._read_rss_sync("https://ok.example", 1) == [{"title": "ECB holds", "body": "Euro firm"}]

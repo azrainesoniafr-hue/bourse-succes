@@ -21,6 +21,7 @@ import numpy as np
 
 from strategies.strategy_factory import StrategyFactory
 from strategies.base_strategy import BaseStrategy
+from config.risk_config import M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
 from backtesting.engine import (
     DEFAULT_EXECUTION,
     SYMBOL_EXECUTION,
@@ -33,6 +34,7 @@ from .performance_calculator import (
     compute_metrics,
     run_permutation_test,
     compute_sharpe,
+    deflated_sharpe,
     N_PERMUTATIONS_DEFAULT,
 )
 
@@ -59,7 +61,9 @@ _DEFAULT_SPEC = _to_spec(DEFAULT_EXECUTION)
 # Approval thresholds
 THRESHOLD_IS_SHARPE = 0.5     # In-sample Sharpe must exceed this
 THRESHOLD_IS_PVALUE = 0.05    # IS bootstrap p-value (full period → high power)
-THRESHOLD_WF_PVALUE = 0.15    # WF bootstrap p-value (per-window → fewer trades → more noise)
+THRESHOLD_WF_PVALUE = 0.05    # bootstrap p-value on all OOS trades pooled
+THRESHOLD_DEFLATED_SHARPE = 0.95  # survives the number of strategy × symbol pairs tried
+N_VALIDATION_TRIALS = 190     # validation_engine: 19 strategies × 10 symbols
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
@@ -70,7 +74,7 @@ WF_TEST_MONTHS = 1
 
 # Simulation parameters
 INITIAL_CAPITAL = 10_000.0
-RISK_PCT = 0.5      # 0.5% per trade
+RISK_PCT = 0.5      # strategy parameter only: sizing follows the live policy, see _simulate
 WARMUP_BARS = 50    # Skip first N bars for indicator warm-up
 COOLDOWN_BARS = 16  # Bars between trades (≈4 h for M15)
 
@@ -176,11 +180,14 @@ class StrategyValidator:
         logger.info(f"[Validator] Test 4 — WF Permutation: {strategy_name} {symbol}")
         wf_perm_pvalue = self._wf_permutation(wf_result["oos_returns_list"])
 
+        dsr = deflated_sharpe(is_metrics["trade_returns"], N_VALIDATION_TRIALS)
+
         approved = (
             is_metrics["sharpe"] >= THRESHOLD_IS_SHARPE
             and is_perm["p_value"] < THRESHOLD_IS_PVALUE
             and wf_result["pass_rate"] >= THRESHOLD_WF_PASS_RATE
             and wf_perm_pvalue < THRESHOLD_WF_PVALUE
+            and dsr >= THRESHOLD_DEFLATED_SHARPE
         )
 
         result = {
@@ -198,6 +205,7 @@ class StrategyValidator:
                 "walk_forward_sharpe": wf_result["wf_sharpe"],
                 "walk_forward_pass_rate": wf_result["pass_rate"],
                 "walk_forward_p_value": wf_perm_pvalue,
+                "deflated_sharpe": dsr,
                 "max_drawdown": is_metrics["max_drawdown"],
                 "approved": approved,
                 "leaderboard_rank": None,
@@ -781,7 +789,9 @@ class StrategyValidator:
             if sl_dist < pip * 2:
                 continue
 
-            risk_amount = capital * (RISK_PCT / 100.0)
+            # Same policy as trading/risk_manager.py: 1 %, 0.5 % once below the starting capital.
+            risk_pct = M15_RISK_NORMAL_PCT if capital >= INITIAL_CAPITAL else M15_RISK_DRAWDOWN_PCT
+            risk_amount = capital * (risk_pct / 100.0)
             sl_pips = sl_dist / pip
             lots = risk_amount / max(sl_pips * pv, 1e-10)
             lots = max(0.01, min(lots, 2.0))
@@ -982,33 +992,14 @@ class StrategyValidator:
         n_permutations: int = N_PERMUTATIONS_DEFAULT,
     ) -> float:
         """
-        Bootstrap significance test on each OOS window, return median p-value.
-        p_value per window = fraction of bootstrapped Sharpes <= 0.
-        Returns median across all OOS windows.
-        If no OOS data, return 1.0 (fail).
+        Bootstrap significance test on all OOS trades pooled.
+        p_value = fraction of bootstrapped Sharpes <= 0. No OOS trade returns 1.0 (fail).
 
-        Bootstrap (with replacement) is used instead of shuffling because
-        Sharpe ratio is invariant to permutation of returns.
+        Pooled, not a median of per-window p-values: a month holds too few trades for its
+        own p-value to mean anything, which is what the old 0.15 threshold compensated for.
         """
-        if not oos_returns_list:
-            return 1.0
-
-        p_values = []
-        rng = np.random.default_rng(99)
-        for returns in oos_returns_list:
-            arr = np.asarray(returns, dtype=float)
-            arr = arr[np.isfinite(arr)]
-            if len(arr) < 2:
-                p_values.append(1.0)
-                continue
-            n = len(arr)
-            bootstrap_sharpes = np.empty(n_permutations)
-            for k in range(n_permutations):
-                sample = arr[rng.integers(0, n, size=n)]
-                bootstrap_sharpes[k] = compute_sharpe(sample)
-            p_values.append(float(np.mean(bootstrap_sharpes <= 0)))
-
-        return round(float(np.median(p_values)), 4)
+        pooled = [r for returns in oos_returns_list for r in returns]
+        return run_permutation_test(pooled, n_permutations, rng_seed=99)["p_value"]
 
     # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -1029,6 +1020,7 @@ class StrategyValidator:
                 "walk_forward_sharpe": 0.0,
                 "walk_forward_pass_rate": 0.0,
                 "walk_forward_p_value": 1.0,
+                "deflated_sharpe": 0.0,
                 "max_drawdown": 0.0,
                 "approved": False,
                 "leaderboard_rank": None,

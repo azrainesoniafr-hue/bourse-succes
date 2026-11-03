@@ -6,6 +6,7 @@ profit factor, and permutation p-value computation.
 All inputs/outputs are plain Python / numpy — no external dependencies.
 """
 from typing import List, Dict, Any, Optional
+from statistics import NormalDist
 import math
 import numpy as np
 
@@ -98,6 +99,34 @@ def run_permutation_test(
         "permuted_mean": round(float(bootstrap_sharpes.mean()), 4),
         "permuted_std": round(float(bootstrap_sharpes.std()), 4),
     }
+
+
+def deflated_sharpe(returns: List[float], n_trials: int) -> float:
+    """
+    Deflated Sharpe Ratio (Bailey & Lopez de Prado): probability that the per-trade Sharpe
+    beats the best result expected from n_trials strategies with no edge, given sample size,
+    skew and fat tails. Spread across trials is approximated by the null variance of one
+    Sharpe estimate, 1/(n-1), since each validation only sees its own trades.
+    """
+    arr = np.asarray(returns, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    n = len(arr)
+    if n < 30 or n_trials < 2:
+        return 0.0
+    std = arr.std(ddof=1)
+    if std == 0.0:
+        return 0.0
+    sr = arr.mean() / std
+    z = (arr - arr.mean()) / std
+    skew, kurtosis = float(np.mean(z ** 3)), float(np.mean(z ** 4))
+    nd = NormalDist()
+    gamma = 0.5772156649
+    e_max = math.sqrt(1 / (n - 1)) * (
+        (1 - gamma) * nd.inv_cdf(1 - 1 / n_trials)
+        + gamma * nd.inv_cdf(1 - 1 / (n_trials * math.e))
+    )
+    se = math.sqrt(max(1 - skew * sr + (kurtosis - 1) / 4 * sr * sr, 1e-12) / (n - 1))
+    return round(nd.cdf((sr - e_max) / se), 4)
 
 
 def compute_metrics(
