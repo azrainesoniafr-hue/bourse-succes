@@ -376,17 +376,22 @@ async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str,
 
         entry = pending_store[pending_id]
 
-        # Write status immediately so frontend polling can detect "confirmed"
-        entry["status"] = "confirmed"
-
         if not confirmed:
-            # User clicked NON — cancel
+            # User clicked NON. Kept in the store so frontend polling reads "rejected".
             entry["status"] = "rejected"
-            pending_store.pop(pending_id, None)
             await edit_message(
                 chat_id, message_id,
                 "❌ <b>Analyse annulée</b>\n\nL'analyse NanoGPT a été annulée.",
             )
+            return
+
+        # Write status immediately so frontend polling can detect "confirmed"
+        entry["status"] = "confirmed"
+
+        if not settings.nano_gpt_api_key:
+            entry["status"] = "error"
+            entry["analysis_data"] = {"error": "NANO_GPT_API_KEY manquante"}
+            await edit_message(chat_id, message_id, "❌ <b>NANO_GPT_API_KEY manquante</b> dans backend/.env")
             return
 
         # User clicked OUI — trigger analysis
@@ -595,7 +600,7 @@ Be brutally honest. If an indicator is wrong or mislabeled, call it out with spe
                     },
                     headers={
                         "Content-Type": "application/json",
-                        "Authorization": "Bearer sk-nano-8dacdf64-3366-42f6-a52c-ffdb126742dd",
+                        "Authorization": f"Bearer {settings.nano_gpt_api_key}",
                     },
                     timeout=aiohttp.ClientTimeout(total=120),
                 )
@@ -687,6 +692,11 @@ Be brutally honest. If an indicator is wrong or mislabeled, call it out with spe
 # UPDATE PROCESSOR
 # ──────────────────────────────────────────────
 
+def _is_owner_chat(chat_id) -> bool:
+    """The bot token leaked once: only the configured chat may spend the NanoGPT key."""
+    return str(chat_id) == str(settings.telegram_chat_id).strip()
+
+
 async def process_update(update: Dict):
     """Process a single Telegram update."""
     try:
@@ -694,6 +704,9 @@ async def process_update(update: Dict):
         if "message" in update:
             msg = update["message"]
             chat_id = msg["chat"]["id"]
+            if not _is_owner_chat(chat_id):
+                logger.warning("Telegram message ignored: chat is not the configured one")
+                return
             text = msg.get("text", "")
 
             if text.startswith("/start"):
@@ -706,6 +719,9 @@ async def process_update(update: Dict):
             cb = update["callback_query"]
             cb_id = cb["id"]
             chat_id = cb["message"]["chat"]["id"]
+            if not _is_owner_chat(chat_id):
+                logger.warning("Telegram callback ignored: chat is not the configured one")
+                return
             message_id = cb["message"]["message_id"]
             data = cb.get("data", "")
 

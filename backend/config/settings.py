@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     # AnythingLLM (post-trade analysis)
     anythingllm_api_key: str = ""
 
+    # NanoGPT (chart review requested from Telegram)
+    nano_gpt_api_key: str = ""
+
     @property
     def cors_origins(self) -> list[str]:
         origins = [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
