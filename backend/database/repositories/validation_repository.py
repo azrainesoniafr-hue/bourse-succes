@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 import logging
 
 from config.settings import get_settings
+from strategies.strategy_factory import StrategyFactory
 
 logger = logging.getLogger("validation_repository")
 
@@ -174,9 +175,16 @@ class ValidationRepository:
         record, unless configuration explicitly allows unvalidated strategies.
         """
         try:
+            # Validation saves the UI alias (RSI_STRATEGY), live asks with the
+            # registered name (RSI): without this an approval could never be found.
+            canonical = StrategyFactory.resolve_name(strategy_name)
+            names = {strategy_name, canonical} | {
+                alias for alias, target in StrategyFactory._ALIASES.items() if target == canonical
+            }
             doc = await self.collection.find_one(
-                {"strategy_name": strategy_name, "symbol": symbol},
+                {"strategy_name": {"$in": sorted(names)}, "symbol": symbol},
                 {"tests.approved": 1, "_id": 0},
+                sort=[("validated_at", -1)],
             )
             if doc is None:
                 if self.settings.allow_unvalidated_strategies:

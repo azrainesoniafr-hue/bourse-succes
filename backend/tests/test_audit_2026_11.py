@@ -716,3 +716,27 @@ def test_rsi_is_the_same_in_every_engine():
     from strategy_validation.data_loader import CSVDataLoader as Loader
     for src in (inspect.getsource(BacktestEngine), inspect.getsource(Loader), inspect.getsource(PaperPositionMonitor)):
         assert "ewm(com=13, adjust=False)" in src
+
+
+def test_approval_is_found_under_its_alias():
+    from database.repositories.validation_repository import ValidationRepository
+
+    class Coll:
+        async def find_one(self, query, projection=None, sort=None):
+            names = query["strategy_name"]["$in"]
+            return {"tests": {"approved": True}} if "RSI_STRATEGY" in names else None
+
+    repo = ValidationRepository.__new__(ValidationRepository)
+    repo.collection = Coll()
+    repo.settings = SimpleNamespace(allow_unvalidated_strategies=False)
+    assert asyncio.run(repo.is_strategy_approved("RSI", "EURUSD")) is True
+    assert asyncio.run(repo.is_strategy_approved("RSI_STRATEGY", "EURUSD")) is True
+    assert asyncio.run(repo.is_strategy_approved("TJR", "EURUSD")) is False
+
+
+def test_synthetic_walk_forward_is_refused():
+    from fastapi import HTTPException
+    from api.routes.backtest_routes import run_walk_forward_backtest
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(run_walk_forward_backtest(SimpleNamespace(), SimpleNamespace(), None))
+    assert e.value.status_code == 503

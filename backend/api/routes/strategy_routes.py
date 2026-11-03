@@ -39,7 +39,7 @@ STRATEGY_DETAILS = {
         "category": "Mean Reversion"
     },
     "SMC_ICT_BEST": {
-        "description": "Smart Money Concepts / ICT strategy with order blocks, FVG, BOS/CHoCH - optimized for FTMO (+115.1% backtest)",
+        "description": "Smart Money Concepts / ICT strategy with order blocks, FVG, BOS/CHoCH",
         "fixed_timeframe": "M15",
         "default_timeframe": "M15",
         "category": "Smart Money"
@@ -90,8 +90,7 @@ STRATEGY_DETAILS = {
         "category": "Volume Analysis"
     },
     "TRADING_SASHA": {
-        "description": "Optimized SMC/ICT strategy — Grid Search + Walk-Forward + Monte Carlo validated. "
-                       "Avg Sharpe 4.19, WR 50.7%, PF 2.52 across 11 symbols. Symbol-specific parameters.",
+        "description": "SMC/ICT strategy with symbol-specific parameters. H4 bias, M15 structure, M5 confirmation.",
         "fixed_timeframe": "M15",
         "default_timeframe": "M15",
         "allowed_timeframes": ["M15"],
@@ -120,7 +119,7 @@ STRATEGY_DETAILS = {
     },
     "TRIPLE_RSI_MEAN_REVERSION": {
         "description": "Triple RSI Mean Reversion — Quantitative long-only strategy. "
-                       "RSI(2)<10 + RSI(4)<30 + RSI(14)<45 + Price>SMA(200). ~91% WR backtested 1993-2024.",
+                       "RSI(2)<10 + RSI(4)<30 + RSI(14)<45 + Price>SMA(200).",
         "fixed_timeframe": "H4",
         "default_timeframe": "H4",
         "allowed_timeframes": ["H4"],
@@ -203,7 +202,7 @@ STRATEGY_DETAILS = {
         "category": "News Trading"
     },
     "STATISTICAL_ARBITRAGE": {
-        "description": "Statistical Arbitrage — Market-neutral basket mean-reversion. "
+        "description": "Statistical Arbitrage — Basket mean-reversion, one leg only (no hedge). "
                        "Rolling z-score across correlated baskets (Forex majors, Metals, Indices). "
                        "Signal when z > 2.0 → trade reversion. RR 1:2.",
         "fixed_timeframe": "H1",
@@ -220,7 +219,7 @@ STRATEGY_DETAILS = {
     "MOMENTUM_CROSS_ASSET": {
         "description": "Momentum Cross-Asset — Monthly 12-1 month momentum portfolio. "
                        "Ranks EURUSD/GBPUSD/USDJPY/XAUUSD/US100.cash/US30.cash. "
-                       "Long top-2, Short bottom-2. Rebalances 1st–5th of month. RR 3:1.",
+                       "Long top-2, Short bottom-2. Rebalances on day 1 at 00:00 server time. RR 3:1.",
         "fixed_timeframe": "D1",
         "default_timeframe": "D1",
         "allowed_timeframes": ["D1"],
@@ -251,7 +250,7 @@ STRATEGY_DETAILS = {
         "description": "Asian Range Breakout — London Open edition. "
                        "Asian session (00:00-08:00 UTC) builds a consolidation range. "
                        "London breaks one side to hunt stops. Enter on confirmed breakout + H4 trend alignment. "
-                       "WR ~62% historically. Max 4 signals/day. RR 2.5+.",
+                       " Max 4 signals/day. RR 2.5+.",
         "fixed_timeframe": "M15",
         "default_timeframe": "M15",
         "allowed_timeframes": ["M15"],
@@ -266,7 +265,7 @@ STRATEGY_DETAILS = {
     "EMA_PULLBACK_TREND": {
         "description": "EMA Pullback Trend — enters retracements to EMA20/EMA50 band during confirmed H4 trending. "
                        "Requires EMA20 > EMA50 > EMA200 stack + ADX > 22. "
-                       "M5 reversal candle confirms entry. WR ~55%, avg RR 3.5:1. Max 5 signals/day.",
+                       "M5 reversal candle confirms entry. Avg RR 3.5:1. Max 5 signals/day.",
         "fixed_timeframe": "M15",
         "default_timeframe": "M15",
         "allowed_timeframes": ["M15"],
@@ -281,7 +280,7 @@ STRATEGY_DETAILS = {
     "KILLZONE_ORDER_BLOCK": {
         "description": "ICT Killzone + Order Block — fires only during London (08-10 UTC) or NY (13-15 UTC) killzones "
                        "when price retests a valid M15 Order Block aligned with H4 EMA200. "
-                       "M5 displacement candle confirms institutional participation. WR ~58%, RR 2.5+. Max 2/day/symbol.",
+                       "M5 displacement candle confirms institutional participation. RR 2.5+. Max 2/day/symbol.",
         "fixed_timeframe": "M15",
         "default_timeframe": "M15",
         "allowed_timeframes": ["M15"],
@@ -296,7 +295,7 @@ STRATEGY_DETAILS = {
     "ICT_SILVER_BULLET": {
         "description": "ICT Silver Bullet — 3 precision 1-hour windows/day (London 10-11, NY AM 15-16, NY PM 19-20 UTC). "
                        "Liquidity sweep → M5 MSS → FVG retest entry. "
-                       "Prop firm traders' #1 strategy. WR 55-67%, RR 2.5:1. Max 4 signals/day.",
+                       "RR 2.5:1. Max 4 signals/day.",
         "fixed_timeframe": "M5",
         "default_timeframe": "M5",
         "allowed_timeframes": ["M5"],
@@ -337,7 +336,7 @@ STRATEGY_DETAILS = {
     },
     "ORB_LONDON_OPEN": {
         "description": "London Opening Range Breakout — builds the 07:00-07:15 UTC range on M5, "
-                       "enters on first M5 close outside. Documented WR 74.56%, PF 2.512 (backtest 114 trades on NQ). "
+                       "enters on first M5 close outside. "
                        "1 trade per day per symbol. TP = 150% of range. H4 EMA50 alignment filter.",
         "fixed_timeframe": "M5",
         "default_timeframe": "M5",
@@ -353,7 +352,7 @@ STRATEGY_DETAILS = {
     "LIQUIDITY_SWEEP_REVERSAL": {
         "description": "Liquidity Sweep Reversal — enters after institutional stop hunts at PDH/PDL, PWH/PWL, Equal H/L. "
                        "Wick ≥40% of candle range + close back inside level. "
-                       "M5 FVG trigger, SL beyond sweep extreme. WR ~58%, RR 3.0-4:1. Max 4/day.",
+                       "M5 FVG trigger, SL beyond sweep extreme. RR 3.0-4:1. Max 4/day.",
         "fixed_timeframe": "M15",
         "default_timeframe": "M15",
         "allowed_timeframes": ["M15"],
@@ -368,7 +367,7 @@ STRATEGY_DETAILS = {
     "VWAP_INSTITUTIONAL_REVERSAL": {
         "description": "VWAP Institutional Reversal — price at ±2σ of daily VWAP triggers mean reversion. "
                        "VWAP is the execution benchmark for institutions; ±2σ = institutional reaction zone. "
-                       "M5 rejection candle + H4 bias. TP = VWAP or ±1σ. WR ~60%, RR 2.0-3:1. Max 3/day.",
+                       "M5 rejection candle + H4 bias. TP = VWAP or ±1σ. RR 2.0-3:1. Max 3/day.",
         "fixed_timeframe": "M5",
         "default_timeframe": "M5",
         "allowed_timeframes": ["M5", "M15"],

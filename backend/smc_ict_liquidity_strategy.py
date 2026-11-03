@@ -1,6 +1,6 @@
 """
 SMC/ICT LIQUIDITY Strategy - SL OPTIMISÉ SUR ZONES DE LIQUIDITÉ
-Backtest: +461% sur 6 mois, +224% Avril-Mai 2025
+Chiffres de performance historiques retirés : non reproduits (voir Strategy Validation).
 
 CONCEPT:
 - SL placé sous/sur zones de liquidité (cluster des 3 lows/highs les plus extrêmes)
@@ -55,14 +55,11 @@ class SMC_ICT_LiquidityStrategy:
     """
     Stratégie SMC/ICT avec SL LIQUIDITY optimisé
     
-    Résultats backtest:
-    - 6 mois: +461% ($460,656)
-    - Avril-Mai 2025: +224% ($224,029)
     """
     
     def __init__(self):
         self.name = "SMC_ICT_LIQUIDITY"
-        self.description = "SL sur zones de liquidité (+461% backtest)"
+        self.description = "SL sur zones de liquidité"
         
         # Configs par symbole
         self.symbol_configs = SYMBOL_CONFIGS if STRATEGY_AVAILABLE else {}

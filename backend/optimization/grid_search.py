@@ -164,8 +164,20 @@ class GridSearchOptimizer:
         candles: List[Dict],
         symbol: str,
     ) -> Dict:
+        # CPU work: on the event loop it froze the API and the paper/live loops.
+        return await asyncio.to_thread(self._backtest_sync, params, candles, symbol)
+
+    def _backtest_sync(
+        self,
+        params: Dict,
+        candles: List[Dict],
+        symbol: str,
+    ) -> Dict:
         """
         Run a simplified bar-by-bar backtest with the given parameters.
+
+        Not a test of any bot strategy: always-in-market MA crossover, no costs,
+        pnl in price x 10000 for every symbol, fvg_min and ob_lookback unused.
 
         This is a simplified backtest that:
         1. Iterates through candles

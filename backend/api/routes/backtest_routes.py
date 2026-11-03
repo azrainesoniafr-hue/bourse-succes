@@ -448,19 +448,13 @@ async def run_walk_forward_backtest(
     """
     Run a dedicated walk-forward backtest job.
     """
-    try:
-        _get_walk_forward_runner()
-    except RuntimeError as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
-
-    job_id = str(uuid.uuid4())
-
-    await _persist_job(_build_job_doc(job_id, config, "walk_forward"), db)
-    background_tasks.add_task(run_walk_forward_background, job_id, config, db)
-
-    return BacktestJobResponse(
-        job_id=job_id,
-        status="pending",
-        message=f"Walk-forward backtest started for {config.strategy_name} on {config.symbol}",
-        job_type="walk_forward",
+    # BacktestWalkForward reads mt5_mock, which generates random prices, ignores the chosen
+    # strategy, has no costs and computes centred swings on the whole history (look-ahead).
+    # Its figures looked real and meant nothing. Walk-forward lives in Strategy Validation.
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Walk-forward désactivé ici : ce module tournait sur des prix synthétiques. "
+            "Utilise la page Strategy Validation, qui fait le walk-forward sur les données réelles."
+        ),
     )

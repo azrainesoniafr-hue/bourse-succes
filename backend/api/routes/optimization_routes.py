@@ -3,7 +3,7 @@ Optimization API routes: Grid Search, Walk-Forward, Monte Carlo, Performance Met
 """
 import asyncio
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 
 from fastapi import APIRouter, Depends, BackgroundTasks
@@ -69,10 +69,10 @@ async def get_performance_metrics(
     Get comprehensive performance metrics from signal_logs.
     """
     try:
-        cutoff = datetime.utcnow() - timedelta(days=period_days)
-        cutoff_ts = int(cutoff.timestamp())
+        # signal_logs.timestamp is an ISO string: an int filter never matched anything.
+        cutoff = datetime.now(timezone.utc) - timedelta(days=period_days)
 
-        query = {"timestamp": {"$gte": cutoff_ts}}
+        query = {"timestamp": {"$gte": cutoff.isoformat()}}
         if symbol:
             query["symbol"] = symbol
 
@@ -293,10 +293,9 @@ async def run_monte_carlo(
 ):
     """Run Monte Carlo simulation on historical trades."""
     try:
-        cutoff = datetime.utcnow() - timedelta(days=request.period_days)
-        cutoff_ts = int(cutoff.timestamp())
+        cutoff = datetime.now(timezone.utc) - timedelta(days=request.period_days)
 
-        query = {"timestamp": {"$gte": cutoff_ts}}
+        query = {"timestamp": {"$gte": cutoff.isoformat()}}
         if request.symbol:
             query["symbol"] = request.symbol
 
