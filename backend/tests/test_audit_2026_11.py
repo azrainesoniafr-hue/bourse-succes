@@ -1,0 +1,390 @@
+"""Regression tests for the 2026-11 audit: order safety, risk fail-closed, backtest biases.
+
+No network, no broker: everything talks to fakes that fail the test if an order goes out.
+"""
+import asyncio
+import importlib.util
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from backtesting.engine import BacktestConfig, BacktestEngine, commission_per_lot
+from backtesting.metrics import BacktestMetrics
+from mt5.order_executor import MT5OrderExecutor
+from mt5.position_manager import PositionManager, PositionsUnavailableError
+from strategy_validation.performance_calculator import compute_metrics
+from strategy_validation.validator import StrategyValidator
+from trading import risk_manager as rm
+from trading.trade_executor import TradeExecutor
+from utils.constants import OrderType
+
+
+def run(coro):
+    # Each test gets its own loop; restore one so later sync tests can still get_event_loop().
+    try:
+        return asyncio.run(coro)
+    finally:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
+
+class FakeBridge:
+    """Bridge-mode MT5 that records anything that would reach the broker."""
+
+    def __init__(self, positions=(), account=None):
+        self.sent = []
+        self.positions = positions
+        self.account = account
+
+    async def order_send(self, request):
+        self.sent.append(("order_send", request))
+        return SimpleNamespace(retcode=10009, order=1, deal=1, volume=request.get("volume"), price=1.1)
+
+    async def close_position(self, ticket):
+        self.sent.append(("close_position", ticket))
+        return {"success": True, "ticket": ticket}
+
+    async def positions_get(self, symbol=None):
+        return self.positions
+
+    async def account_info(self):
+        return self.account
+
+    async def symbol_info(self, symbol):
+        return None
+
+
+def conn(fake, connected=True):
+    return SimpleNamespace(mt5=fake, is_bridge_mode=True, is_connected=connected)
+
+
+def executor(fake, dry_run):
+    ex = MT5OrderExecutor(conn(fake))
+    ex._settings = SimpleNamespace(dry_run=dry_run)
+    return ex
+
+
+ENTRY = dict(symbol="EURUSD", action=OrderType.BUY, volume=0.1, price=1.10, sl=1.09, tp=1.12)
+
+
+# ── DRY_RUN ───────────────────────────────────────────────────────────────────
+
+def test_dry_run_is_the_default():
+    from config.settings import Settings
+    assert Settings.model_fields["dry_run"].default is True
+
+
+def test_dry_run_blocks_entry_close_and_modify():
+    fake = FakeBridge()
+    ex = executor(fake, dry_run=True)
+    results = [
+        run(ex.execute_order(**ENTRY)),
+        run(ex.close_position(ticket=7, symbol="EURUSD", volume=0.1, position_type=0)),
+        run(ex.modify_position(ticket=7, sl=1.09)),
+    ]
+    assert fake.sent == []
+    assert all(r["success"] is False and r["dry_run"] is True for r in results)
+
+
+def test_order_goes_out_only_with_dry_run_off():
+    fake = FakeBridge()
+    assert run(executor(fake, dry_run=False).execute_order(**ENTRY))["success"] is True
+    assert len(fake.sent) == 1
+
+
+# ── Order validation ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("override", [
+    {"sl": 0.0},                                      # no stop
+    {"sl": None},                                     # no stop
+    {"sl": 1.11},                                     # BUY stop above price
+    {"action": OrderType.SELL, "sl": 1.09, "tp": 1.08},  # SELL stop below price
+    {"tp": 1.05},                                     # BUY target below price
+    {"volume": 0.0},                                  # refused size must not become 0.01
+])
+def test_invalid_entries_never_reach_mt5(override):
+    fake = FakeBridge()
+    result = run(executor(fake, dry_run=False).execute_order(**{**ENTRY, **override}))
+    assert result["success"] is False
+    assert fake.sent == []
+
+
+def test_close_targets_the_ticket_instead_of_sending_an_opposite_order():
+    fake = FakeBridge()
+    run(executor(fake, dry_run=False).close_position(ticket=42, symbol="EURUSD", volume=0.1, position_type=0))
+    assert fake.sent == [("close_position", 42)]
+
+
+# ── Bridge gate (second layer, for scripts that skip the backend) ─────────────
+
+@pytest.fixture
+def bridge(monkeypatch):
+    path = Path(__file__).resolve().parents[2] / "mt5_bridge_service.py"
+    if not path.exists() or importlib.util.find_spec("fastapi") is None:
+        pytest.skip("bridge file not mounted")
+    monkeypatch.delenv("DRY_RUN", raising=False)
+    spec = importlib.util.spec_from_file_location("bridge_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Forbidden:
+        def __getattr__(self, name):
+            raise AssertionError(f"MT5 touched in DRY_RUN: {name}")
+
+    module.mt5 = Forbidden()
+    module.MT5_AVAILABLE = True
+    module._mt5_connected = True
+    return module
+
+
+def test_bridge_defaults_to_dry_run_on_every_write_route(bridge):
+    assert bridge.DRY_RUN is True
+    order = bridge.MT5OrderRequest(symbol="EURUSD", order_type="BUY", volume=0.1, sl=1.09)
+    for result in (
+        run(bridge.send_order(order)),
+        run(bridge.place_trade({"symbol": "EURUSD", "type": "BUY", "lot_size": 0.1, "sl": 1.09})),
+        run(bridge.close_position(bridge.ClosePositionRequest(ticket=1))),
+        run(bridge.modify_position(bridge.ModifyPositionRequest(ticket=1, sl=1.09))),
+    ):
+        assert result["dry_run"] is True and result["success"] is False
+
+
+@pytest.mark.parametrize("payload", [
+    {"symbol": "EURUSD", "lot_size": 0.1},             # no stop
+    {"symbol": "EURUSD", "lot_size": 500, "sl": 1.0},  # absurd size
+    {"symbol": "EURUSD", "lot_size": "x", "sl": 1.0},  # not a number
+])
+def test_bridge_refuses_unsafe_entries(bridge, payload):
+    with pytest.raises(bridge.HTTPException):
+        run(bridge.place_trade(payload))
+
+
+# ── Exposure unknown = blocked ────────────────────────────────────────────────
+
+def test_positions_failure_raises_in_strict_mode_only():
+    pm = PositionManager(conn(FakeBridge(positions=None)))
+    assert run(pm.get_open_positions()) == []
+    with pytest.raises(PositionsUnavailableError):
+        run(pm.get_open_positions(strict=True))
+
+
+@pytest.fixture
+def risk(tmp_path, monkeypatch):
+    monkeypatch.setattr(rm, "RISK_STATE_PATH", tmp_path / "risk_state.json")
+
+    def make(account=None, positions=()):
+        return rm.RiskManager(conn(FakeBridge(positions=positions, account=account)))
+
+    make.path = tmp_path / "risk_state.json"
+    return make
+
+
+ACCOUNT = SimpleNamespace(balance=10_000.0, equity=10_000.0, login=1)
+
+
+def test_new_position_blocked_when_exposure_unknown(risk):
+    result = run(risk(account=ACCOUNT, positions=None).check_new_position("EURUSD", "BUY"))
+    assert result["allowed"] is False and "unavailable" in result["reason"]
+
+
+def test_correlation_failure_blocks(risk, monkeypatch):
+    import correlation_manager as cm
+    monkeypatch.setattr(cm.correlation_manager, "can_open_position_advanced",
+                        lambda **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert risk(account=ACCOUNT)._check_correlation("EURUSD", "BUY", [])["allowed"] is False
+
+
+# ── Sizing ────────────────────────────────────────────────────────────────────
+
+def test_size_is_one_percent_of_balance(risk):
+    # 100 pips on EURUSD = $1000 per lot; 1 % of 10k = $100 -> 0.10 lot
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0100)) == pytest.approx(0.10)
+
+
+@pytest.mark.parametrize("distance", [0.0, -0.01, float("nan"), float("inf")])
+def test_invalid_stop_distance_gives_no_size(risk, distance):
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", distance)) == 0.0
+
+
+def test_no_account_gives_no_size(risk):
+    assert run(risk(account=None).calculate_position_size("EURUSD", 0.01)) == 0.0
+
+
+def test_minimum_lot_above_risk_cap_is_refused(risk):
+    small = SimpleNamespace(balance=100.0, equity=100.0, login=1)
+    # 0.01 lot with a 500 pip stop risks $5 = 5 % of a $100 account
+    assert run(risk(account=small).calculate_position_size("EURUSD", 0.05)) == 0.0
+
+
+def test_oil_minimum_stop_applies(risk):
+    assert risk(account=ACCOUNT)._get_min_sl_pips("USOIL.cash") == 60
+
+
+@pytest.mark.parametrize("signal", [
+    SimpleNamespace(signal="BUY", entry_price=1.10, stop_loss=None, take_profit=1.12, confidence=80),
+    SimpleNamespace(signal="BUY", entry_price=1.10, stop_loss=1.10, take_profit=1.12, confidence=80),
+])
+def test_executor_refuses_signal_without_real_stop(signal):
+    fake = FakeBridge()
+    risk_manager = SimpleNamespace(calculate_position_size=None)
+    ex = TradeExecutor(executor(fake, dry_run=False), None, risk_manager=risk_manager)
+    assert run(ex.execute_signal("EURUSD", "T", signal))["success"] is False
+    assert fake.sent == []
+
+
+def test_executor_refuses_when_sizing_fails_or_is_zero():
+    signal = SimpleNamespace(signal="BUY", entry_price=1.10, stop_loss=1.09, take_profit=1.12, confidence=80)
+
+    async def boom(**k):
+        raise RuntimeError("no specs")
+
+    async def zero(**k):
+        return 0.0
+
+    for sizing in (boom, zero):
+        fake = FakeBridge()
+        ex = TradeExecutor(executor(fake, dry_run=False), None,
+                           risk_manager=SimpleNamespace(calculate_position_size=sizing))
+        assert run(ex.execute_signal("EURUSD", "T", signal))["success"] is False
+        assert fake.sent == []
+
+
+# ── Kill-switch survives a restart ────────────────────────────────────────────
+
+def test_drawdown_references_survive_restart(risk):
+    run(risk(account=ACCOUNT).check_drawdown_limits())
+    after_loss = SimpleNamespace(balance=8_900.0, equity=8_900.0, login=1)
+    result = run(risk(account=after_loss).check_drawdown_limits())  # new instance = restart
+    assert result["allowed"] is False
+
+
+def test_other_account_does_not_inherit_references(risk):
+    run(risk(account=ACCOUNT).check_drawdown_limits())
+    other = SimpleNamespace(balance=5_000.0, equity=5_000.0, login=2)
+    assert run(risk(account=other).check_drawdown_limits())["allowed"] is True
+
+
+def test_trade_count_survives_restart(risk):
+    first = risk(account=ACCOUNT)
+    run(first.check_drawdown_limits())
+    for _ in range(rm.MAX_TRADES_PER_HOUR):
+        first.record_trade()
+    assert risk(account=ACCOUNT)._check_trade_frequency()[0] is False
+
+
+# ── Backtest engine ───────────────────────────────────────────────────────────
+
+def bars(rows, start="2024-01-08 10:00"):
+    index = pd.date_range(start, periods=len(rows), freq="15min", tz="UTC")
+    df = pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=index)
+    df["volume"] = 0
+    df["time"] = df.index
+    return df
+
+
+def engine():
+    return BacktestEngine(data_provider=None)
+
+
+def config(**k):
+    return BacktestConfig(strategy_name="X", symbol="EURUSD", timeframe="M15",
+                          start_date="2024-01-01", end_date="2024-12-31", **k)
+
+
+def long_position(**k):
+    return {"type": "buy", "entry_price": 1.1000, "entry_time": pd.Timestamp("2024-01-08"),
+            "lot_size": 1.0, "stop_loss": 1.0950, "take_profit": 1.1100, "risk_amount": 50.0,
+            "symbol": "EURUSD", "active_from": 0, **k}
+
+
+def test_gap_through_stop_fills_at_open():
+    bar = bars([(1.0900, 1.0920, 1.0890, 1.0910)]).iloc[0]
+    cfg = config(enable_spread=False, enable_slippage=False, enable_commission=False)
+    trade, pnl = engine()._check_exit_realistic(long_position(), bar, bar.name, cfg)
+    assert trade.exit_reason == "stop_loss"
+    assert pnl == pytest.approx(-100 * 10.0)  # 100 pips, not the 50 of the stop
+
+
+def test_commission_is_charged_once_per_round_trip():
+    cfg = config(enable_spread=False, enable_slippage=False)
+    trade, pnl = engine()._close_position_realistic(long_position(), 1.1100, pd.Timestamp("2024-01-09"), "take_profit", cfg)
+    assert trade.commission_cost == pytest.approx(7.0)
+    assert pnl == pytest.approx(100 * 10.0 - 7.0)
+    assert commission_per_lot("US100.cash") == 0.0 and commission_per_lot("USOIL.cash") == 7.0
+
+
+def test_spread_cost_is_reported_in_dollars():
+    assert engine()._apply_spread(1.1, "buy", "EURUSD", True)[1] == pytest.approx(5.0)  # 0.5 pip × $10
+
+
+def test_slippage_is_reproducible_with_a_seed():
+    def draw():
+        e = engine()
+        return [e._apply_slippage(1.1, "buy", "EURUSD", "random")[0] for _ in range(5)]
+    assert draw() == draw()
+
+
+def test_oil_has_its_own_specs():
+    params = engine()._get_execution_params("USOIL.cash")
+    assert params["pip_size"] == 0.1 and params["pip_value_per_lot"] == 10.0
+
+
+def test_sharpe_is_annualized_by_real_trade_frequency():
+    trades = [SimpleNamespace(pnl=p) for p in (100, -50, 80, -20, 60, -30)]
+    per_year_6 = BacktestMetrics(trades, 10_000, period_years=1.0).calculate()["sharpe_ratio"]
+    assumed_252 = BacktestMetrics(trades, 10_000).calculate()["sharpe_ratio"]
+    assert per_year_6 == pytest.approx(assumed_252 * (6 / 252) ** 0.5, abs=0.02)
+
+
+# ── Validator ─────────────────────────────────────────────────────────────────
+
+def test_validator_never_sees_the_forming_higher_timeframe_bar():
+    index = pd.date_range("2024-01-08 00:00", periods=4, freq="4h", tz="UTC")
+    h4 = pd.DataFrame({"close": [1.0, 2.0, 3.0, 4.0]}, index=index)
+    state = dict(positions={"H4": 0}, indexes={"H4": h4.index}, lengths={"H4": 4})
+    at = pd.Timestamp("2024-01-08 05:00", tz="UTC")  # the 04:00 bar closes at 08:00
+    sliced = StrategyValidator._slice_named_dataframe_until(h4, "H4", at, timeframe="H4", **state)
+    assert list(sliced["close"]) == [1.0]
+
+
+def test_validator_charges_exit_costs_and_commission():
+    v = StrategyValidator.__new__(StrategyValidator)
+    position = {"direction": "buy", "entry_price": 1.1000, "lots": 1.0, "pip": 0.0001,
+                "exit_cost": 0.0001, "commission": 7.0}
+    pnl, _ = v._calc_pnl(position, 1.1010, 10.0)
+    assert pnl == pytest.approx(9 * 10.0 - 7.0)  # 10 pips less 1 pip of exit cost, less commission
+
+
+def test_validator_sharpe_uses_trade_frequency():
+    trades = [{"pnl": p, "return_pct": p / 100} for p in (10, -5, 8, -2, 6, -3)]
+    with_period = compute_metrics(trades, 10_000, period_years=1.0)["sharpe"]
+    without = compute_metrics(trades, 10_000)["sharpe"]
+    assert with_period == pytest.approx(without * (6 / 252) ** 0.5, abs=0.01)
+
+
+def test_histdata_is_shifted_to_server_time():
+    from strategy_validation.data_loader import CSVDataLoader, HISTDATA_TO_SERVER_HOURS
+    assert os.environ.get("HISTDATA_TO_SERVER_HOURS") or HISTDATA_TO_SERVER_HOURS == 7
+    raw = b"20240103 170000;1.1;1.2;1.0;1.15;0\n"
+    df = CSVDataLoader()._parse_histdata_csv(raw)
+    assert df.index[0] == pd.Timestamp("2024-01-04 00:00", tz="UTC")
+
+
+def test_qnn_validation_model_is_separate_from_live():
+    import numpy as np
+    from strategies.implementations import qnn_regime_strategy as q
+    n = 400
+    close = np.cumsum(np.random.default_rng(0).normal(0, 1, n)) + 1000
+    df = pd.DataFrame({"open": close, "high": close + 1, "low": close - 1, "close": close, "volume": 1},
+                      index=pd.date_range("2024-01-01", periods=n, freq="4h", tz="UTC"))
+    q._MODEL_CACHE.clear()
+    live, _, _ = q._train_or_load("T", df)
+    validation, _, _ = q._train_or_load("T", df.iloc[:300], cache_ns="val:")
+    assert validation is not live
+    assert q._train_or_load("T", df)[0] is live
+    q._set_validation_h4_context("T", df)
+    assert "val:T" not in q._MODEL_CACHE and "T" in q._MODEL_CACHE
+    q._MODEL_CACHE.clear()
+    q._FULL_H4_CTX.clear()

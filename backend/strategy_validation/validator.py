@@ -21,6 +21,12 @@ import numpy as np
 
 from strategies.strategy_factory import StrategyFactory
 from strategies.base_strategy import BaseStrategy
+from backtesting.engine import (
+    DEFAULT_EXECUTION,
+    SYMBOL_EXECUTION,
+    _TF_BAR_DURATION,
+    commission_per_lot,
+)
 
 from .data_loader import CSVDataLoader
 from .performance_calculator import (
@@ -39,22 +45,16 @@ class _ValidationAborted(Exception):
     coopératif)."""
 
 
-# ── Execution specs (from BacktestEngine.SYMBOL_EXECUTION) ──────────────────
-_SYMBOL_SPECS: Dict[str, Dict[str, float]] = {
-    "EURUSD":    {"spread": 1.0,  "pip": 0.0001, "pip_val": 10.0},
-    "GBPUSD":    {"spread": 1.2,  "pip": 0.0001, "pip_val": 10.0},
-    "AUDUSD":    {"spread": 1.2,  "pip": 0.0001, "pip_val": 10.0},
-    "NZDUSD":    {"spread": 1.5,  "pip": 0.0001, "pip_val": 10.0},
-    "USDJPY":    {"spread": 1.0,  "pip": 0.01,   "pip_val": 6.7},
-    "EURJPY":    {"spread": 1.5,  "pip": 0.01,   "pip_val": 6.7},
-    "GBPJPY":    {"spread": 2.0,  "pip": 0.01,   "pip_val": 6.7},
-    "XAUUSD":    {"spread": 3.0,  "pip": 0.1,    "pip_val": 10.0},
-    "XAGUSD":    {"spread": 3.0,  "pip": 0.01,   "pip_val": 50.0},
-    "US30.cash": {"spread": 2.0,  "pip": 1.0,    "pip_val": 1.0},
-    "US100.cash": {"spread": 2.0, "pip": 1.0,    "pip_val": 1.0},
-    "BTCUSD":    {"spread": 5.0,  "pip": 0.01,   "pip_val": 1.0},
-}
-_DEFAULT_SPEC = {"spread": 1.5, "pip": 0.0001, "pip_val": 10.0}
+# ── Execution specs: single source of truth in the backtest engine ──────────
+def _to_spec(e: Dict[str, float]) -> Dict[str, float]:
+    return {
+        "spread": e["spread_pips"], "pip": e["pip_size"],
+        "pip_val": e["pip_value_per_lot"], "slippage": e["slippage_pips"],
+    }
+
+
+_SYMBOL_SPECS: Dict[str, Dict[str, float]] = {_sym: _to_spec(_e) for _sym, _e in SYMBOL_EXECUTION.items()}
+_DEFAULT_SPEC = _to_spec(DEFAULT_EXECUTION)
 
 # Approval thresholds
 THRESHOLD_IS_SHARPE = 0.5     # In-sample Sharpe must exceed this
@@ -154,7 +154,8 @@ class StrategyValidator:
             bar_progress_end=50,
             bar_progress_cb=_cb,
         )
-        is_metrics = compute_metrics(is_trades, INITIAL_CAPITAL)
+        is_years = max((df_m15.index[-1] - df_m15.index[0]).days / 365.25, 1 / 12)
+        is_metrics = compute_metrics(is_trades, INITIAL_CAPITAL, period_years=is_years)
         _cb(50)
 
         logger.info(f"[Validator] Test 2 — Permutation: {strategy_name} {symbol}")
@@ -476,6 +477,7 @@ class StrategyValidator:
         positions: Dict[str, int],
         indexes: Dict[str, Any],
         lengths: Dict[str, int],
+        timeframe: Optional[str] = None,
     ) -> Optional[pd.DataFrame]:
         if not isinstance(df, pd.DataFrame) or key not in indexes:
             return df
@@ -484,7 +486,12 @@ class StrategyValidator:
         idx = indexes[key]
         length = lengths[key]
 
-        while pos < length and idx[pos] <= current_time:
+        # Anti look-ahead (same rule as BacktestEngine B1 and live): a bar is stamped at its
+        # open, so a bar still forming at current_time would expose its future close.
+        duration = _TF_BAR_DURATION.get(timeframe)
+        if duration is None:
+            raise ValueError(f"Unknown bar duration for timeframe {timeframe!r}")
+        while pos < length and idx[pos] + duration <= current_time:
             pos += 1
 
         positions[key] = pos
@@ -514,6 +521,7 @@ class StrategyValidator:
                 tf_positions,
                 tf_indexes,
                 tf_lengths,
+                timeframe=tf_name,
             )
             if isinstance(tf_slice, pd.DataFrame) and not tf_slice.empty:
                 kwargs[kwarg_name] = tf_slice
@@ -529,6 +537,7 @@ class StrategyValidator:
                     basket_positions,
                     basket_indexes,
                     basket_lengths,
+                    timeframe=basket_cfg["timeframe"],
                 )
                 if isinstance(basket_slice, pd.DataFrame) and not basket_slice.empty:
                     sliced_basket[basket_symbol] = basket_slice
@@ -545,6 +554,7 @@ class StrategyValidator:
                 smt_state["positions"],
                 smt_state["indexes"],
                 smt_state["lengths"],
+                timeframe=smt_cfg.get("timeframe", "H4"),
             )
             if isinstance(smt_slice, pd.DataFrame) and not smt_slice.empty:
                 kwargs[smt_cfg.get("kwarg", "df_smt")] = smt_slice
@@ -592,6 +602,9 @@ class StrategyValidator:
         pip = spec["pip"]
         pv = spec["pip_val"]
         half_spread = spec["spread"] * pip / 2.0
+        # Expected value of the engine's uniform(0, max) slippage; deterministic on purpose.
+        slippage = spec["slippage"] * pip / 2.0
+        commission = commission_per_lot(symbol)
 
         trades: List[Dict[str, Any]] = []
         capital = INITIAL_CAPITAL
@@ -670,7 +683,11 @@ class StrategyValidator:
                     if exit_reason == "take_profit":
                         exit_price = position["tp"]
                     elif exit_reason == "stop_loss":
-                        exit_price = position["sl"]
+                        # A stop is a market order: a gap through it fills at the open.
+                        exit_price = (
+                            min(float(bar["open"]), position["sl"]) if position["direction"] == "buy"
+                            else max(float(bar["open"]), position["sl"])
+                        )
                     else:
                         exit_price = price
                     pnl, ret = self._calc_pnl(position, exit_price, pv)
@@ -690,6 +707,14 @@ class StrategyValidator:
                     continue
 
             if position is not None or (i - last_exit) < COOLDOWN_BARS:
+                continue
+
+            # Sunday only blocks new entries: an open position stays exposed to its stops.
+            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
+                continue
+
+            # Needs a next bar to fill on (signal known at the close of bar i).
+            if i + 1 >= end_idx:
                 continue
 
             bar_indicators = {}
@@ -731,10 +756,12 @@ class StrategyValidator:
                 continue
 
             direction = "buy" if sig_str == "BUY" else "sell"
+            # Same fill as BacktestEngine: open of the next bar, plus half spread and slippage.
+            next_open = float(df_m15["open"].iloc[i + 1])
             if direction == "buy":
-                entry = price + half_spread
+                entry = next_open + half_spread + slippage
             else:
-                entry = price - half_spread
+                entry = next_open - half_spread - slippage
 
             # Garde-fou géométrie (audit P1) — miroir du funnel
             # backtesting/engine.py:_is_signal_geometry_valid. Sans ce check,
@@ -767,6 +794,9 @@ class StrategyValidator:
                 "lots": lots,
                 "entry_time": current_time,
                 "pip": pip,
+                # Exit costs: the other half of the spread, slippage, round-trip commission.
+                "exit_cost": half_spread + slippage,
+                "commission": commission * lots,
             }
 
         if position is not None and end_idx > 0:
@@ -815,12 +845,13 @@ class StrategyValidator:
         lots = position["lots"]
         pip = position.get("pip", _DEFAULT_SPEC["pip"])
 
+        exit_cost = position.get("exit_cost", 0.0)
         if position["direction"] == "buy":
-            pips = (exit_price - entry) / max(pip, 1e-12)
+            pips = (exit_price - exit_cost - entry) / max(pip, 1e-12)
         else:
-            pips = (entry - exit_price) / max(pip, 1e-12)
+            pips = (entry - exit_price - exit_cost) / max(pip, 1e-12)
 
-        pnl = pips * pip_value * lots
+        pnl = pips * pip_value * lots - position.get("commission", 0.0)
         ret = pnl / INITIAL_CAPITAL * 100.0
         return round(pnl, 4), round(ret, 6)
 
@@ -908,7 +939,7 @@ class StrategyValidator:
                 start_idx=oos_start_idx,
                 end_idx=oos_end_idx,
             )
-            oos_metrics = compute_metrics(oos_trades, INITIAL_CAPITAL)
+            oos_metrics = compute_metrics(oos_trades, INITIAL_CAPITAL, period_years=WF_TEST_MONTHS / 12)
             sharpe = oos_metrics["sharpe"]
             window_sharpes.append(sharpe)
             oos_returns_list.append(oos_metrics["trade_returns"])
@@ -930,7 +961,11 @@ class StrategyValidator:
             }
 
         arr = np.array(window_sharpes)
-        wf_sharpe = float(arr.mean())
+        # Pooled over all OOS trades: a mean of per-window Sharpes explodes on windows of
+        # 2-3 near-identical trades (std close to 0 gave values like -448).
+        oos_returns = [r for window in oos_returns_list for r in window]
+        oos_years = n_windows * WF_TEST_MONTHS / 12
+        wf_sharpe = compute_sharpe(np.array(oos_returns), len(oos_returns) / oos_years) if oos_returns else 0.0
         pass_rate = float((arr > 0).mean())
 
         return {

@@ -5,7 +5,7 @@ Provides stateless functions for Sharpe ratio, max drawdown, win rate,
 profit factor, and permutation p-value computation.
 All inputs/outputs are plain Python / numpy — no external dependencies.
 """
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import math
 import numpy as np
 
@@ -102,7 +102,8 @@ def run_permutation_test(
 
 def compute_metrics(
     trades: List[Dict[str, Any]],
-    initial_capital: float
+    initial_capital: float,
+    period_years: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Compute all metrics from a list of trade dicts.
@@ -136,7 +137,10 @@ def compute_metrics(
     total_return  = (final_capital - initial_capital) / initial_capital * 100.0
 
     return {
-        "sharpe":          round(compute_sharpe(rets), 4),
+        # Returns are per trade: annualize by trades per year, not 252 (one trade a day).
+        "sharpe":          round(compute_sharpe(
+            rets, len(trades) / period_years if period_years else TRADING_DAYS_PER_YEAR
+        ), 4),
         "max_drawdown":    round(compute_max_drawdown(equity), 4),
         "win_rate":        round(len(wins) / len(trades) * 100.0, 2),
         "profit_factor":   round(profit_factor, 4),

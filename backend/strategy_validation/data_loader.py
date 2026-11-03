@@ -36,6 +36,11 @@ _DEFAULT_DATA_PATH = os.path.join(
 )
 DATA_PATH = os.environ.get("BACKTEST_DATA_PATH", _DEFAULT_DATA_PATH)
 
+# Hours to add to HistData timestamps to get MT5 server time, the clock strategies see in
+# live. Measured on identical candles (EURUSD, XAUUSD, US100, summer and winter 2025):
+# +7 h fits to 0.25 pip against 6 pips at +/-1 h.
+HISTDATA_TO_SERVER_HOURS = int(os.environ.get("HISTDATA_TO_SERVER_HOURS", "7"))
+
 # Resample rules (pandas >= 2.2 requires 'min'/'h'/'D' instead of 'T'/'H')
 _RESAMPLE_RULES: Dict[str, str] = {
     "M1":  "1min",
@@ -242,7 +247,10 @@ class CSVDataLoader:
             )
             # Drop rows where first column is not parseable as date (handles optional txt header)
             df = df[df["datetimeutc"].astype(str).str.match(r"^\d{8}\s\d{6}")]
-            return self._normalise_df(df)
+            df = self._normalise_df(df)
+            if df is not None:
+                df.index = df.index + pd.Timedelta(hours=HISTDATA_TO_SERVER_HOURS)
+            return df
         except Exception as e:
             logger.debug(f"[DataLoader] Error parsing HistData CSV: {e}")
             return None

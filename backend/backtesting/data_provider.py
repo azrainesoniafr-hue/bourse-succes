@@ -2,6 +2,7 @@
 Historical data provider for backtesting.
 Uses copy_rates_range for date-based queries, sets datetime index on DataFrames.
 """
+import asyncio
 from typing import Optional
 from datetime import datetime, timedelta
 import pandas as pd
@@ -174,3 +175,44 @@ class DataProvider:
             16408: 1      # D1
         }
         return candles_map.get(timeframe_int, 24)
+
+
+class CSVDataProvider(DataProvider):
+    """Real historical bars from backtest-data/ (same source as strategy validation)."""
+
+    def __init__(self):
+        from strategy_validation.data_loader import CSVDataLoader
+        self.mt5_module = None
+        self.loader = CSVDataLoader()
+
+    async def get_data(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_date: datetime,
+        end_date: datetime,
+    ) -> Optional[pd.DataFrame]:
+        # First load unzips and resamples years of M1 bars: keep the event loop free.
+        df = await asyncio.to_thread(self.loader.load, symbol, timeframe)
+        if df is None or df.empty:
+            logger.error(f"No historical file for {symbol} {timeframe}")
+            return None
+        start = pd.Timestamp(start_date)
+        end = pd.Timestamp(end_date)
+        start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+        end = end.tz_localize("UTC") if end.tzinfo is None else end.tz_convert("UTC")
+        df = df.loc[start:end].copy()
+        if df.empty:
+            logger.error(f"No {symbol} {timeframe} data between {start_date} and {end_date}")
+            return None
+        df["time"] = df.index
+        return df
+
+
+def make_backtest_data_provider() -> DataProvider:
+    """Real data unless synthetic data was explicitly allowed: random bars must never pass for a result."""
+    from config.settings import get_settings
+    if get_settings().allow_mock_backtesting_data:
+        logger.warning("ALLOW_MOCK_BACKTESTING_DATA=true: backtest uses SYNTHETIC random data")
+        return DataProvider(use_mock=True)
+    return CSVDataProvider()

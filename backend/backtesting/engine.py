@@ -9,6 +9,7 @@ Key features:
   - Proper candle close handling (M5 uses only closed candles)
   - High/Low intra-bar SL/TP hit detection
 """
+import asyncio
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 import importlib
@@ -44,9 +45,24 @@ SYMBOL_EXECUTION: Dict[str, Dict[str, float]] = {
     "XAGUSD":    {"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.01,   "pip_value_per_lot": 50.0},
     "US30.cash": {"spread_pips": 2.0,  "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
     "US100.cash":{"spread_pips": 2.0,  "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "US500.cash":{"spread_pips": 1.0,  "slippage_pips": 0.5, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    # Scanned live: the default spec (pip 0.0001, $10) would inflate their P&L about 100 times.
+    "USDCAD":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 7.3},
+    "USDCHF":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 11.0},
+    "AUDJPY":    {"spread_pips": 1.5,  "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.7},
+    "USOIL.cash":{"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "UKOIL.cash":{"spread_pips": 3.0,  "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "BTCUSD":    {"spread_pips": 30.0, "slippage_pips": 10.0, "pip_size": 1.0,   "pip_value_per_lot": 1.0},
 }
 
 DEFAULT_EXECUTION = {"spread_pips": 1.5, "slippage_pips": 0.5, "pip_size": 0.0001, "pip_value_per_lot": 10.0}
+
+# Round-trip commission, same figure as paper_trading/paper_engine.py. Cash indices assumed free.
+COMMISSION_PER_LOT = 7.0
+
+
+def commission_per_lot(symbol: str) -> float:
+    return 0.0 if symbol.endswith(".cash") and "OIL" not in symbol else COMMISSION_PER_LOT
 
 # Duration of one bar per timeframe. A TF bar's timestamp is its OPEN time,
 # so the bar is only fully closed at open + duration. Used to exclude the
@@ -79,6 +95,8 @@ class BacktestConfig:
     enable_slippage: bool = True
     slippage_mode: str = "random"  # "random" | "worst_case" | "none"
     execution_delay_bars: int = 1  # Bars between signal close and execution (min 1 = fill at next bar open)
+    enable_commission: bool = True
+    seed: int = 42  # same config = same result
 
     def __post_init__(self):
         if self.parameters is None:
@@ -99,6 +117,7 @@ class Trade:
     signal_type: str
     spread_cost: float = 0.0
     slippage_cost: float = 0.0
+    commission_cost: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -128,6 +147,7 @@ class BacktestResult:
     error: Optional[str] = None
     total_spread_cost: float = 0.0
     total_slippage_cost: float = 0.0
+    total_commission_cost: float = 0.0
     metadata: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -145,6 +165,7 @@ class BacktestEngine:
     def __init__(self, data_provider: DataProvider):
         self.data_provider = data_provider
         self.logger = logger
+        self._rng = random.Random(42)
 
     async def run_backtest(
         self,
@@ -152,6 +173,7 @@ class BacktestEngine:
         job_id: Optional[str] = None
     ) -> BacktestResult:
         job_id = job_id or str(uuid.uuid4())
+        self._rng = random.Random(config.seed)
 
         self.logger.info(
             f"Starting backtest {job_id}: "
@@ -190,16 +212,19 @@ class BacktestEngine:
             indicators = await self._calculate_indicators(df_m15, config.strategy_name, tf_int)
             df_m15 = self._merge_indicators(df_m15, indicators)
 
-            # Run simulation
-            trades = await self._simulate_trading(
-                df_m15=df_m15,
-                mtf_data=mtf_data,
-                strategy=strategy,
-                indicators=indicators,
-                config=config,
-                timeframe_int=tf_int,
-                basket_data=basket_data,
-                smt_data=smt_data,
+            # Run simulation in a worker thread: this loop never awaits and would
+            # freeze the API, the paper monitor and the live loop for its whole duration.
+            trades = await asyncio.to_thread(
+                lambda: asyncio.run(self._simulate_trading(
+                    df_m15=df_m15,
+                    mtf_data=mtf_data,
+                    strategy=strategy,
+                    indicators=indicators,
+                    config=config,
+                    timeframe_int=tf_int,
+                    basket_data=basket_data,
+                    smt_data=smt_data,
+                ))
             )
 
             result = self._calculate_results(trades, config, job_id)
@@ -409,13 +434,14 @@ class BacktestEngine:
         params = self._get_execution_params(symbol)
         spread = params["spread_pips"] * params["pip_size"]
         half_spread = spread / 2
+        cost_per_lot = params["spread_pips"] / 2 * params["pip_value_per_lot"]
 
         if direction == "buy":
             # BUY at ask (higher)
-            return price + half_spread, spread * params["pip_value_per_lot"]
+            return price + half_spread, cost_per_lot
         else:
             # SELL at bid (lower)
-            return price - half_spread, spread * params["pip_value_per_lot"]
+            return price - half_spread, cost_per_lot
 
     def _apply_slippage(self, price: float, direction: str, symbol: str,
                         mode: str) -> Tuple[float, float]:
@@ -428,7 +454,7 @@ class BacktestEngine:
         if mode == "worst_case":
             slip = max_slip
         else:  # random
-            slip = random.uniform(0, max_slip)
+            slip = self._rng.uniform(0, max_slip)
 
         # Slippage is always unfavorable
         if direction == "buy":
@@ -520,10 +546,8 @@ class BacktestEngine:
                 StrategyFactory.reset_strategy_daily_state()
                 last_sim_date = sim_date
 
-            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
-                continue
-
-            if position is not None:
+            # An entry delayed beyond the next bar must not be stopped before it exists.
+            if position is not None and i >= position["active_from"]:
                 exit_result = self._check_exit_realistic(
                     position=position,
                     current_bar=current_bar,
@@ -536,7 +560,14 @@ class BacktestEngine:
                     capital += pnl
                     position = None
                     last_trade_bar = i
+                    if capital <= 0:
+                        self.logger.warning(f"Account blown at bar {i}: simulation stopped")
+                        break
                     continue
+
+            # Sunday only blocks new entries: an open position stays exposed to its stops.
+            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
+                continue
 
             if position is None and (i - last_trade_bar) < cooldown_bars:
                 continue
@@ -596,6 +627,7 @@ class BacktestEngine:
                 symbol=config.symbol,
                 config=config,
             )
+            position["active_from"] = exec_bar_index
 
         if position is not None:
             final_bar = df_m15.iloc[-1]
@@ -821,8 +853,12 @@ class BacktestEngine:
         hit = self._check_intrabar_hit(position, current_bar)
 
         if hit == "stop_loss":
+            # A stop is a market order: a gap through it fills at the open, not at the stop.
+            bar_open = float(current_bar["open"])
+            sl = position["stop_loss"]
+            fill = min(bar_open, sl) if position["type"] == "buy" else max(bar_open, sl)
             return self._close_position_realistic(
-                position, position["stop_loss"], current_time, "stop_loss", config
+                position, fill, current_time, "stop_loss", config
             )
         elif hit == "take_profit":
             return self._close_position_realistic(
@@ -860,6 +896,8 @@ class BacktestEngine:
 
         pips = price_diff / pip_value
         pnl = pips * position["lot_size"] * pip_value_per_lot
+        commission = commission_per_lot(symbol) * position["lot_size"] if config.enable_commission else 0.0
+        pnl -= commission
         return_pct = (pnl / position["risk_amount"]) * 100 if position["risk_amount"] > 0 else 0
 
         total_spread = position.get("spread_cost", 0) + exit_spread * position["lot_size"]
@@ -877,6 +915,7 @@ class BacktestEngine:
             signal_type=direction,
             spread_cost=float(total_spread),
             slippage_cost=float(total_slip),
+            commission_cost=float(commission),
         )
 
         self.logger.debug(
@@ -890,9 +929,13 @@ class BacktestEngine:
     def _calculate_results(
         self, trades: List[Trade], config: BacktestConfig, job_id: str
     ) -> BacktestResult:
+        years = (
+            datetime.strptime(config.end_date, "%Y-%m-%d") - datetime.strptime(config.start_date, "%Y-%m-%d")
+        ).days / 365.25
         metrics_calculator = BacktestMetrics(
             trades=trades,
-            initial_capital=config.initial_capital
+            initial_capital=config.initial_capital,
+            period_years=years,
         )
         metrics = metrics_calculator.calculate()
 
@@ -919,6 +962,7 @@ class BacktestEngine:
             created_at=datetime.now(timezone.utc).isoformat(),
             total_spread_cost=round(total_spread, 2),
             total_slippage_cost=round(total_slip, 2),
+            total_commission_cost=round(sum(t.commission_cost for t in trades), 2),
         )
 
         return result

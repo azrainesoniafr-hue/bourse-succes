@@ -1,7 +1,7 @@
 """
 Backtest performance metrics calculation.
 """
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import numpy as np
 from config.logging_config import get_logger
 
@@ -13,7 +13,7 @@ class BacktestMetrics:
     Calculate comprehensive backtest performance metrics.
     """
     
-    def __init__(self, trades: List, initial_capital: float):
+    def __init__(self, trades: List, initial_capital: float, period_years: Optional[float] = None):
         """
         Initialize metrics calculator.
         
@@ -23,6 +23,7 @@ class BacktestMetrics:
         """
         self.trades = trades
         self.initial_capital = initial_capital
+        self.period_years = period_years
     
     def calculate(self) -> Dict[str, Any]:
         """
@@ -150,8 +151,9 @@ class BacktestMetrics:
         if len(returns) == 0 or np.std(returns) == 0:
             return 0.0
         
-        # Annualized Sharpe ratio (assuming 252 trading days)
-        sharpe = (np.mean(returns) / np.std(returns)) * np.sqrt(252)
+        # Returns are per trade: annualize by trades per year, not 252 (which assumes one trade a day).
+        per_year = len(returns) / self.period_years if self.period_years else 252
+        sharpe = (np.mean(returns) / np.std(returns)) * np.sqrt(per_year)
         
         return sharpe
     

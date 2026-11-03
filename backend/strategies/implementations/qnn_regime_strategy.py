@@ -167,14 +167,17 @@ _MODEL_CACHE: Dict[str, Dict[str, Any]] = {}
 _MODEL_TTL   = 86_400  # retrain every 24 h
 
 
-def _train_or_load(symbol: str, df_h4: pd.DataFrame):
+def _train_or_load(symbol: str, df_h4: pd.DataFrame, cache_ns: str = ""):
     """
     Binary RF: P(next 4 H4 bars close higher).
     Avoids class-imbalance collapse from 3-class model.
     Returns (model, accuracy, classes_list).
     """
     now = time.time()
-    cached = _MODEL_CACHE.get(symbol)
+    # Validation has its own cache entry. Sharing one let a model fitted on recent live
+    # bars score 2020-2025 (look-ahead), and left the early validation model serving live.
+    cache_key = f"{cache_ns}{symbol}"
+    cached = _MODEL_CACHE.get(cache_key)
     if cached and now - cached["trained_at"] < _MODEL_TTL:
         return cached["model"], cached["acc"], cached["classes"]
 
@@ -210,7 +213,7 @@ def _train_or_load(symbol: str, df_h4: pd.DataFrame):
     acc = accuracy_score(y_te, clf.predict(X_te))
 
     classes = list(clf.classes_)
-    _MODEL_CACHE[symbol] = {"model": clf, "trained_at": now, "acc": acc, "classes": classes}
+    _MODEL_CACHE[cache_key] = {"model": clf, "trained_at": now, "acc": acc, "classes": classes}
     return clf, acc, classes
 
 
@@ -267,6 +270,7 @@ def _set_validation_h4_context(symbol: str, df_h4: pd.DataFrame) -> None:
     le cache de prédictions (nouvelle donnée → nouvelles prédictions)."""
     _FULL_H4_CTX[symbol] = df_h4
     _PRED_CACHE.clear()
+    _MODEL_CACHE.pop(f"val:{symbol}", None)
 
 
 def _batch_fill_pred_cache(symbol: str, df_h4_prefix: pd.DataFrame,
@@ -282,7 +286,7 @@ def _batch_fill_pred_cache(symbol: str, df_h4_prefix: pd.DataFrame,
     mono-ligne à ~1e-16 (ordre de sommation parallèle) — sans effet sur les
     seuils 0.52/0.48.
     """
-    model, acc, classes = _train_or_load(symbol, df_h4_prefix)
+    model, acc, classes = _train_or_load(symbol, df_h4_prefix, cache_ns="val:")
     if model is None or classes is None:
         return
 
@@ -321,7 +325,7 @@ def _batch_fill_pred_cache(symbol: str, df_h4_prefix: pd.DataFrame,
 
 def _predict_regime_uncached(symbol: str, df_h4: pd.DataFrame,
                              precomputed: bool) -> Tuple[int, float]:
-    model, acc, classes = _train_or_load(symbol, df_h4)
+    model, acc, classes = _train_or_load(symbol, df_h4, cache_ns="val:" if precomputed else "")
     if model is None or classes is None:
         return 0, 0.0
 

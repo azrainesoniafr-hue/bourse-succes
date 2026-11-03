@@ -14,7 +14,7 @@ from models.backtest_models import (
     BacktestResultResponse
 )
 from backtesting.engine import BacktestEngine, BacktestConfig
-from backtesting.data_provider import DataProvider
+from backtesting.data_provider import make_backtest_data_provider
 from database.connection import get_database
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
@@ -100,7 +100,7 @@ async def run_backtest_background(
             started_at=datetime.now(timezone.utc).isoformat(),
         )
 
-        engine = BacktestEngine(DataProvider(use_mock=True))
+        engine = BacktestEngine(make_backtest_data_provider())
         result = await engine.run_backtest(config, job_id)
         result_dict = result.to_dict()
 
@@ -284,7 +284,7 @@ async def run_backtest_sync(
     
     try:
         # Execute backtest synchronously
-        engine = BacktestEngine(DataProvider(use_mock=True))
+        engine = BacktestEngine(make_backtest_data_provider())
         result = await engine.run_backtest(bt_config, job_id)
         
         result_dict = result.to_dict()
