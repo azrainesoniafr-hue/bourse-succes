@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from config.logging_config import get_logger
 from sentiment_filter.config import SENTIMENT_CONFIG
 from sentiment_filter.news_provider import NewsProvider
+from sentiment_filter.pair_orientation import orientation
 from sentiment_filter.scorer import SentimentScorer
 
 logger = get_logger("sentiment.filter")
@@ -63,7 +64,9 @@ class SentimentFilter:
         self._regime: Dict[str, Dict[str, Any]] = {}
 
     # ── Agrégation journalière ──────────────────────────────────────────
-    async def aggregate_score(self, headlines: List[str]) -> Dict[str, Any]:
+    async def aggregate_score(
+        self, headlines: List[str], signs: Optional[List[int]] = None
+    ) -> Dict[str, Any]:
         """Score moyen sur les headlines du jour pour un symbole.
 
         Le scoring (inférence FinBERT CPU, ou téléchargement du modèle au
@@ -75,6 +78,8 @@ class SentimentFilter:
         scores = await asyncio.to_thread(
             lambda: [self.scorer.score(h) for h in headlines]
         )
+        if signs is not None:
+            scores = [score * sign for score, sign in zip(scores, signs)]
         mean = sum(scores) / len(scores)
         return {"score": mean, "n": len(scores)}
 
@@ -187,8 +192,15 @@ class SentimentFilter:
                 self._log_decision(strategy_name, symbol, direction, result)
                 return result
 
-            headlines = await self.provider.get_symbol_headlines(symbol)
-            agg = await self.aggregate_score(headlines)
+            # Score oriented for the pair: > 0 means the pair should rise. Good news on the
+            # quote currency (USD in EURUSD) counts against it; other subjects are dropped.
+            oriented = [
+                (h, 1 if o is None else o)
+                for h in await self.provider.get_symbol_headlines(symbol)
+                for o in [orientation(symbol, h)]
+                if o != 0
+            ]
+            agg = await self.aggregate_score([h for h, _ in oriented], [s for _, s in oriented])
             result["score"] = round(agg["score"], 4)
             result["n_articles"] = agg["n"]
 

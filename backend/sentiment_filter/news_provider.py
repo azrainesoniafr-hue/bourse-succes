@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from config.logging_config import get_logger
 from sentiment_filter.config import SENTIMENT_CONFIG
+from sentiment_filter.pair_orientation import _pattern, is_pair, orientation
 
 logger = get_logger("sentiment.news")
 
@@ -136,24 +137,19 @@ class NewsProvider:
 
     # ── Filtrage par symbole ────────────────────────────────────────────
     def get_headlines(self, articles: List[Dict[str, Any]], symbol: str) -> List[str]:
-        """Extrait les titres/corps pertinents pour un symbole donné."""
-        keywords = SENTIMENT_CONFIG["symbol_keywords"].get(
-            symbol, SENTIMENT_CONFIG["default_keywords"]
-        )
-        kw_lower = [k.lower() for k in keywords]
+        """Extrait les titres pertinents pour un symbole donné."""
+        # Titles only: they say what an article is about, and scoring the body as well sent
+        # FinBERT the wrong way on real headlines ("Yen struggles" came out positive).
+        if is_pair(symbol):
+            relevant = lambda title: orientation(symbol, title) in (1, -1)  # noqa: E731
+        else:
+            keywords = _pattern(
+                SENTIMENT_CONFIG["symbol_keywords"].get(symbol, SENTIMENT_CONFIG["default_keywords"])
+            )
+            relevant = lambda title: bool(keywords.search(title))  # noqa: E731
         max_n = int(SENTIMENT_CONFIG["news_max_articles_per_symbol"])
-        out: List[str] = []
-        for art in articles:
-            title = str(art.get("title", ""))
-            body = str(art.get("body", ""))
-            haystack = f"{title} {body}".lower()
-            if any(k in haystack for k in kw_lower):
-                text = f"{title}. {body}".strip(". ").strip()
-                if text:
-                    out.append(text[:1200])  # borne pour FinBERT (truncation 512 tokens)
-            if len(out) >= max_n:
-                break
-        return out
+        titles = [str(art.get("title", "")).strip() for art in articles]
+        return [title for title in titles if title and relevant(title)][:max_n]
 
     async def get_symbol_headlines(self, symbol: str) -> List[str]:
         """API principale : headlines pertinents pour `symbol` (cache + filtre)."""

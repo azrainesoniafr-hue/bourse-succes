@@ -71,24 +71,13 @@ SENTIMENT_CONFIG = {
     ],
 
     # ── Mapping symbole → mots-clés de news ─────────────────────────────
-    # Devises de base/cotation + termes macro associés.
+    # Sans deux jambes uniquement : paires et métaux passent par pair_orientation.py.
     "symbol_keywords": {
-        "EURUSD": ["EUR", "euro", "eurozone", "ECB", "Lagarde", "USD", "dollar", "Fed", "FOMC"],
-        "GBPUSD": ["GBP", "pound", "sterling", "BoE", "Bailey", "USD", "dollar", "Fed", "FOMC"],
-        "USDJPY": ["JPY", "yen", "BoJ", "Ueda", "USD", "dollar", "Fed", "FOMC"],
-        "EURJPY": ["EUR", "euro", "ECB", "JPY", "yen", "BoJ"],
-        "GBPJPY": ["GBP", "pound", "BoE", "JPY", "yen", "BoJ"],
-        "AUDUSD": ["AUD", "aussie", "RBA", "USD", "dollar", "Fed"],
-        "NZDUSD": ["NZD", "kiwi", "RBNZ", "USD", "dollar", "Fed"],
-        "USDCAD": ["CAD", "loonie", "BoC", "USD", "dollar", "Fed", "oil", "crude"],
-        "USDCHF": ["CHF", "franc", "SNB", "USD", "dollar", "Fed"],
-        "AUDJPY": ["AUD", "RBA", "JPY", "yen", "BoJ"],
-        "XAUUSD": ["gold", "XAU", "bullion", "Fed", "real yields", "dollar"],
-        "XAGUSD": ["silver", "XAG", "Fed", "dollar"],
         "BTCUSD": ["bitcoin", "BTC", "crypto"],
-        "US30.cash": ["Dow", "Wall Street", "stocks", "Fed", "FOMC", "earnings"],
-        "US100.cash": ["Nasdaq", "tech stocks", "Fed", "FOMC", "earnings"],
-        "US500.cash": ["S&P", "stocks", "Fed", "FOMC", "earnings"],
+        # Pas de Fed/FOMC : le ton d'une phrase sur la Fed ne dit pas le sens des indices.
+        "US30.cash": ["Dow", "Wall Street", "stocks"],
+        "US100.cash": ["Nasdaq", "tech stocks"],
+        "US500.cash": ["S&P", "stocks", "Wall Street"],
         "USOIL.cash": ["oil", "crude", "WTI", "OPEC"],
         "UKOIL.cash": ["Brent", "oil", "crude", "OPEC"],
     },

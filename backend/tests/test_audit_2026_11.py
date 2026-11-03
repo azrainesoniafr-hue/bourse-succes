@@ -557,3 +557,77 @@ def test_rss_feed_is_parsed_and_a_dead_feed_is_skipped(monkeypatch):
     ))
     assert NewsProvider._read_rss_sync("https://dead.example", 1) == []
     assert NewsProvider._read_rss_sync("https://ok.example", 1) == [{"title": "ECB holds", "body": "Euro firm"}]
+
+
+# ── Pair-aware sentiment ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("symbol, title, expected", [
+    ("EURUSD", "Euro climbs on strong German data", 1),
+    ("EURUSD", "US Dollar gains on solid jobs report", -1),
+    ("EURUSD", "Dollar weakens across the board", -1),
+    ("EURUSD", "EUR/USD rallies above 1.10", 1),
+    ("EURUSD", "Dollar gains against the euro", -1),            # the first one named is the subject
+    ("USDJPY", "USD/JPY faces a 160 ceiling", 1),
+    ("USDJPY", "Yen surges on intervention talk", -1),
+    ("GBPUSD", "British Pound: resistance caps recovery against US Dollar", 1),
+    ("XAUUSD", "Gold falls near $3,900 amid rising US yields", 1),
+    ("XAUUSD", "Dollar slips as yields ease", -1),
+    ("AUDUSD", "Australian Dollar rises after RBA", 1),         # not read as the US dollar
+    ("EURUSD", "Mexican Peso tumbles against US Dollar", 0),    # someone else's news
+    ("EURUSD", "Singapore Dollar: range-bound against US Dollar", 0),
+    ("EURUSD", "British Pound: resistance caps recovery against US Dollar", 0),
+    ("EURUSD", "Gold falls as dollar firms", 0),
+    ("EURUSD", "USD/JPY faces a ceiling as hikes threaten carry trades", 0),  # another pair
+    ("USDJPY", "US Dollar slides as RBA hike lifts the Aussie", 0),
+    ("EURUSD", "European gas: tensions keep TTF near EUR 100", 0),
+    ("XAUUSD", "Gold turns lower as volatile oil keeps traders cautious", 1),  # oil is secondary here
+    ("EURUSD", "U.S. dollar slides on weak data", -1),
+    ("AUDUSD", "Regulator probes fraud at audit firm", None),   # AUD must not match inside words
+    ("EURUSD", "Fed signals a hawkish path", None),             # central banks: tone is not direction
+    ("EURUSD", "Europe stocks open higher", None),              # euro must not match Europe
+    ("US100.cash", "Nasdaq falls on chip selloff", None),       # no legs: tone applies directly
+])
+def test_orientation(symbol, title, expected):
+    from sentiment_filter.pair_orientation import orientation
+    assert orientation(symbol, title) == expected
+
+
+def sentiment_filter_for(headlines):
+    from sentiment_filter.filter import SentimentFilter
+
+    class Provider:
+        async def get_symbol_headlines(self, symbol):
+            return list(headlines)
+
+    class Scorer:
+        def score(self, text):
+            return 0.8 if "up" in text else -0.8
+
+    return SentimentFilter(scorer=Scorer(), provider=Provider())
+
+
+def test_bullish_dollar_news_supports_selling_eurusd():
+    good_usd = ["US Dollar up on jobs", "Dollar up on yields"]
+    assert run(sentiment_filter_for(good_usd).evaluate("EURUSD", "SELL", "RSI"))["decision"] == "ALLOW"
+    assert run(sentiment_filter_for(good_usd).evaluate("EURUSD", "BUY", "RSI"))["decision"] == "BLOCK"
+    # The same headlines point the other way for a pair quoted the other way round.
+    assert run(sentiment_filter_for(good_usd).evaluate("USDJPY", "BUY", "RSI"))["decision"] == "ALLOW"
+    assert run(sentiment_filter_for(good_usd).evaluate("USDJPY", "SELL", "RSI"))["decision"] == "BLOCK"
+
+
+def test_news_about_other_assets_does_not_count():
+    other = ["Mexican Peso up on Banxico", "Gold up on dollar", "Singapore Dollar up"]
+    result = run(sentiment_filter_for(other).evaluate("EURUSD", "SELL", "RSI"))
+    assert result["decision"] == "ALLOW" and result["n_articles"] == 0
+
+
+def test_provider_judges_relevance_on_the_title():
+    from sentiment_filter.news_provider import NewsProvider
+
+    articles = [
+        {"title": "Copper: supply risks grow", "body": "The US dollar and the euro barely moved."},
+        {"title": "Euro firm on PMI", "body": "Details."},
+        {"title": "Nasdaq drops", "body": "Euro unchanged."},
+    ]
+    assert NewsProvider().get_headlines(articles, "EURUSD") == ["Euro firm on PMI"]
+    assert NewsProvider().get_headlines(articles, "US100.cash") == ["Nasdaq drops"]
