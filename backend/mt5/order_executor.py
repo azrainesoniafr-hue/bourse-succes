@@ -28,10 +28,11 @@ class MT5OrderExecutor:
     def __init__(self, mt5_connection):
         self.mt5 = mt5_connection
         self._settings = get_settings()
+        self.armed = False  # set by the live engine when Start is pressed on a demo account
 
     def _dry_run_block(self, what: str) -> Optional[Dict[str, Any]]:
         """Result to return instead of touching MT5 when DRY_RUN is on, else None."""
-        if not self._settings.dry_run:
+        if not self._settings.dry_run or self.armed:
             return None
         logger.warning(f"🧪 DRY_RUN: not sent to MT5 — {what}")
         return {

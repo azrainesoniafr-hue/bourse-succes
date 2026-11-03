@@ -166,6 +166,10 @@ class MT5BridgeClient:
             return tuple(Position(p) for p in positions)
         return None
 
+    async def set_arming(self, armed: bool) -> Dict[str, Any]:
+        """Ask the bridge to allow orders (demo accounts only) or forbid them."""
+        return await self._post('/mt5/arming', {"armed": armed})
+
     async def close_position(self, ticket: int) -> Dict[str, Any]:
         """Close a position by ticket."""
         return await self._post('/mt5/close_position', {"ticket": ticket})

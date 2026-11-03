@@ -256,13 +256,17 @@ class LiveTradingEngine:
             # Update risk manager
             self.risk_manager.set_risk_per_trade(risk_per_trade)
             
+            # The Start button is the switch for orders: demo accounts only, the bridge checks.
+            if not await self._set_order_arming(True):
+                raise RuntimeError(self._last_status_message or "Order arming refused")
+
             # Start trading loop
             self._is_running = True
             self._trading_task = asyncio.create_task(self._trading_loop())
             
             logger.info(
                 f"🚀 Live trading started: {len(strategies)} strategies, "
-                f"{len(symbols)} symbols, {risk_per_trade}% risk"
+                f"{len(symbols)} symbols, risk 1% (0.5% in drawdown)"
             )
             
             return True
@@ -301,7 +305,9 @@ class LiveTradingEngine:
         # Close positions if requested
         if close_positions:
             await self._close_all_positions()
-        
+
+        await self._set_order_arming(False)
+
         # Clear state
         self._active_strategies.clear()
         self._last_signal_time.clear()
@@ -311,6 +317,22 @@ class LiveTradingEngine:
         self._last_status_message = "Live trading stopped"
 
         logger.info("✅ Live trading stopped")
+
+    async def _set_order_arming(self, armed: bool) -> bool:
+        """Allow or forbid orders for this run. False if arming was refused."""
+        if not self.mt5_conn.is_bridge_mode:
+            # No bridge to check the account type: orders stay under DRY_RUN alone.
+            self.order_executor.armed = False
+            return not armed or not self.settings.dry_run
+
+        result = await self.mt5_conn.mt5.set_arming(armed)
+        ok = bool(result.get("success"))
+        self.order_executor.armed = armed and ok
+        if armed and not ok:
+            self._last_status_message = f"Orders not armed: {result.get('error', 'bridge refused')}"
+            logger.error(self._last_status_message)
+            return False
+        return True
 
     def _normalize_news_events_for_strategies(
         self,
@@ -477,6 +499,9 @@ class LiveTradingEngine:
         
         while self._is_running:
             try:
+                # Arming expires on the bridge: if this loop dies, orders stop by themselves.
+                await self._set_order_arming(True)
+
                 # Refresh economic calendar (cached — only fetches if > 30 min old)
                 if self.economic_calendar:
                     try:
@@ -654,7 +679,12 @@ class LiveTradingEngine:
             return False
 
         # ── Economic calendar / news filter (±15 min high-impact) ────
-        if self.economic_calendar:
+        if not self.economic_calendar:
+            reason = "Economic calendar unavailable: blocked by precaution"
+            logger.warning(f"⛔ {reason}")
+            await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+            return False
+        else:
             try:
                 can_trade, news_reason = self.economic_calendar.can_trade_now(symbol)
                 if not can_trade:
@@ -664,7 +694,10 @@ class LiveTradingEngine:
                 else:
                     logger.debug(f"📅 News check OK for {symbol}: {news_reason}")
             except Exception as e:
-                logger.warning(f"Economic calendar check error: {e} — allowing trade")
+                reason = f"Economic calendar check error ({e}): blocked by precaution"
+                logger.warning(f"⛔ {reason}")
+                await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+                return False
         
         # ── Strategy validation gate ──────────────────────────────────────
         if self.validation_repo is not None:
@@ -746,7 +779,10 @@ class LiveTradingEngine:
                     f"{signal.signal.value} (score={sentiment['score']:+.2f})"
                 )
         except Exception as e:
-            logger.warning(f"Sentiment filter error: {e} — trade autorisé (fail-open)")
+            reason = f"Sentiment filter error ({e}): blocked by precaution"
+            logger.warning(f"⛔ {reason}")
+            await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+            return False
 
         # Execute trade
         # FIX 3: Pass df_h4 for volatility regime sizing

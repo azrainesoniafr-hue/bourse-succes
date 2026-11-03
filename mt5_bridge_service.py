@@ -61,6 +61,22 @@ MAX_LOTS_PER_ORDER = 10.0  # same absolute cap as backend/trading/risk_manager.p
 logger.warning(f"[SAFETY] DRY_RUN={DRY_RUN}")
 
 
+# Start Trading arms orders for a limited time, renewed by the trading loop: if the backend
+# dies, orders stop by themselves. Arming only ever applies to a demo account.
+ARM_TTL_SECONDS = 300
+_demo_armed_until = 0.0
+
+
+def _orders_blocked() -> bool:
+    if not DRY_RUN:
+        return False
+    if time.time() >= _demo_armed_until:
+        return True
+    # Re-checked on every order: the terminal can switch account after arming.
+    info = mt5.account_info()
+    return info is None or info.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO
+
+
 def _dry_run_response(what: str) -> Dict[str, Any]:
     logger.warning(f"[DRY_RUN] not sent to MT5: {what}")
     return {
@@ -243,6 +259,9 @@ class MT5OrderRequest(BaseModel):
     deviation: int = Field(10, ge=0, le=1000)
     magic: int = Field(123456, ge=0)
     comment: str = "Python MT5"
+
+class ArmRequest(BaseModel):
+    armed: bool
 
 class SymbolRequest(BaseModel):
     symbol: str
@@ -748,12 +767,36 @@ async def get_symbol_info(request: SymbolRequest):
         logger.error(f"[ERROR] Error getting symbol info: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/mt5/arming")
+async def set_arming(request: ArmRequest):
+    """Allow orders on a demo account for ARM_TTL_SECONDS, or forbid them at once."""
+    global _demo_armed_until
+    if not request.armed:
+        _demo_armed_until = 0.0
+        return {"success": True, "armed": False}
+    if not DRY_RUN:
+        return {"success": True, "armed": True, "real_allowed": True}
+    if not MT5_AVAILABLE or not _mt5_connected:
+        return {"success": False, "armed": False, "error": "MT5 not connected"}
+    info = mt5.account_info()
+    if info is None or info.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
+        _demo_armed_until = 0.0
+        logger.warning("[SAFETY] Arming refused: not a demo account")
+        return {
+            "success": False,
+            "armed": False,
+            "error": "Not a demo account: real orders need DRY_RUN=false in secrets.env",
+        }
+    _demo_armed_until = time.time() + ARM_TTL_SECONDS
+    return {"success": True, "armed": True, "trade_mode": "demo", "ttl_seconds": ARM_TTL_SECONDS}
+
+
 # Send order
 @app.post("/mt5/order_send")
 async def send_order(request: MT5OrderRequest):
     """Send an order to MT5"""
     _check_entry(request.volume, request.sl)
-    if DRY_RUN:
+    if _orders_blocked():
         return _dry_run_response(f"{request.order_type} {request.volume} {request.symbol} SL={request.sl}")
 
     if not MT5_AVAILABLE:
@@ -866,7 +909,7 @@ async def send_order(request: MT5OrderRequest):
 async def place_trade(request: Dict[str, Any]):
     """Simplified trade endpoint for live trading scripts"""
     _check_entry(request.get('lot_size', 0.01), request.get('sl'))
-    if DRY_RUN:
+    if _orders_blocked():
         return _dry_run_response(
             f"{request.get('type', 'BUY')} {request.get('lot_size', 0.01)} {request.get('symbol')} SL={request.get('sl')}"
         )
@@ -1032,7 +1075,7 @@ async def get_positions_filtered(request: Optional[SymbolRequest] = None):
 @app.post("/mt5/close_position")
 async def close_position(request: ClosePositionRequest):
     """Close an open position by ticket"""
-    if DRY_RUN:
+    if _orders_blocked():
         return _dry_run_response(f"close position {request.ticket}")
 
     if not MT5_AVAILABLE:
@@ -1141,7 +1184,7 @@ async def close_position(request: ClosePositionRequest):
 @app.post("/mt5/modify_position")
 async def modify_position(request: ModifyPositionRequest):
     """Modify SL/TP of an open position (used by trailing SL logic)."""
-    if DRY_RUN:
+    if _orders_blocked():
         return _dry_run_response(f"modify position {request.ticket} SL={request.sl} TP={request.tp}")
 
     if not MT5_AVAILABLE:
