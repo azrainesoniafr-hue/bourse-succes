@@ -45,7 +45,7 @@ import numpy as np
 from dotenv import load_dotenv
 
 from config.settings import get_settings
-from config.risk_config import D1_MAX_RISK_FRACTION, FTMO_MAX_DAILY_DD_PCT
+from config.risk_config import D1_DRAWDOWN_RISK_FRACTION, D1_MAX_RISK_FRACTION, FTMO_MAX_DAILY_DD_PCT
 
 # ---------------------------------------------------------------------------
 # Logging — dossier dédié
@@ -75,7 +75,8 @@ settings = get_settings()
 BRIDGE_URL        = settings.bridge_url
 ACCOUNT_BALANCE   = float(os.getenv("FTMO_BALANCE", "100000"))  # remplacé dynamiquement
 # B11: centralized risk constants (config/risk_config.py) — values unchanged
-MAX_RISK_PCT      = D1_MAX_RISK_FRACTION              # 0.02 (fraction)
+MAX_RISK_PCT      = D1_MAX_RISK_FRACTION              # 0.01 (fraction)
+D1_RISK_STATE     = Path(__file__).resolve().parent / "logs" / "d1_risk_state.json"
 MAX_DD_DAILY_PCT  = FTMO_MAX_DAILY_DD_PCT / 100.0     # 0.05 (fraction)
 MAX_TOTAL_POSITIONS = 3   # MOD-4: limite globale FTMO
 # TÂCHE 3 : groupes corrélés — 1 seul trade autorisé par groupe simultanément
@@ -319,6 +320,20 @@ def calc_bollinger(
 # ---------------------------------------------------------------------------
 # Lot sizing (FTMO 2% rule)
 # ---------------------------------------------------------------------------
+def d1_risk_fraction(balance: float) -> float:
+    """1 % of balance, 0.5 % once below the first balance seen (kept across restarts)."""
+    try:
+        initial = json.loads(D1_RISK_STATE.read_text(encoding="utf-8"))["initial_balance"]
+    except FileNotFoundError:
+        D1_RISK_STATE.parent.mkdir(parents=True, exist_ok=True)
+        D1_RISK_STATE.write_text(json.dumps({"initial_balance": balance}), encoding="utf-8")
+        initial = balance
+    except Exception as exc:
+        logger.error(f"D1 risk state unreadable ({exc}): using the drawdown risk")
+        return D1_DRAWDOWN_RISK_FRACTION
+    return MAX_RISK_PCT if balance >= initial else D1_DRAWDOWN_RISK_FRACTION
+
+
 def calc_lot_size(entry: float, sl: float, sym_info: dict, risk_amount: float) -> float:
     """Sizing via trade_tick_value / trade_tick_size depuis POST /mt5/symbol_info."""
     sl_pips = abs(entry - sl)
@@ -696,7 +711,7 @@ async def scan_once(
             logger.warning(f"{symbol}: impossible de récupérer symbol_info, skip")
             continue
 
-        sig.lot_size = calc_lot_size(sig.entry, sig.sl, sym_info, ACCOUNT_BALANCE * MAX_RISK_PCT)
+        sig.lot_size = calc_lot_size(sig.entry, sig.sl, sym_info, ACCOUNT_BALANCE * d1_risk_fraction(ACCOUNT_BALANCE))
         if sig.lot_size <= 0:
             logger.warning(f"{symbol}: lot size invalide, skip")
             continue
@@ -731,7 +746,8 @@ async def scan_once(
                     f"{symbol} lot→{sig.lot_size} (score={sentiment['score']:+.2f})"
                 )
         except Exception as e:
-            logger.warning(f"Sentiment filter error: {e} — trade autorisé (fail-open)")
+            logger.warning(f"Sentiment filter error: {e} — trade bloqué par précaution")
+            continue
 
         logger.info(f"SIGNAL: {symbol} {sig.direction} | lot={sig.lot_size} | "
                     f"SL={sig.sl:.5f} TP={sig.tp:.5f} | {sig.reason}")
