@@ -162,13 +162,13 @@ def _train_rf(df_h4: pd.DataFrame):
         from sklearn.metrics import accuracy_score
     except ImportError:
         print("  [ERROR] scikit-learn not installed. pip install scikit-learn")
-        return None, 0.0
+        return None, 0.0, None
 
     feat   = _build_features(df_h4)
     labels = _build_labels(df_h4, horizon=3)
     valid  = feat.dropna().index.intersection(labels.dropna().index)
     if len(valid) < 120:
-        return None, 0.0
+        return None, 0.0, None
 
     X, y   = feat.loc[valid].values, labels.loc[valid].values
     split  = int(len(X) * 0.80)
@@ -180,7 +180,8 @@ def _train_rf(df_h4: pd.DataFrame):
                                  min_samples_leaf=10, random_state=42, n_jobs=-1)
     clf.fit(X_tr, y_tr)
     acc = accuracy_score(y_te, clf.predict(X_te))
-    return clf, acc
+    # Labels look 3 H4 bars ahead, so the bars after the split are still tainted
+    return clf, acc, valid[min(split + 3, len(valid) - 1)]
 
 
 def run_backtest(symbol: str,
@@ -189,8 +190,8 @@ def run_backtest(symbol: str,
                  df_m5: pd.DataFrame) -> Dict[str, Any]:
     """
     Walk-forward bar-by-bar backtest.
-    Uses the last 80% of H4 for RF training, then runs signal detection
-    bar-by-bar on M15 from BT_START to BT_END.
+    Trains the RF on the first 80% of H4, then runs signal detection
+    bar-by-bar on the M15 bars that come after the training data.
     """
     cfg     = SYMBOL_CONFIGS.get(symbol, _DEF_CFG)
     pip     = cfg["pip"]
@@ -200,7 +201,7 @@ def run_backtest(symbol: str,
     print(f"  Backtest: {symbol}")
 
     # -- Train RF --------------------------------------------------------------
-    model, rf_acc = _train_rf(df_h4)
+    model, rf_acc, train_end = _train_rf(df_h4)
     if model is None:
         print(f"  [SKIP] {symbol}: RF training failed (not enough data)")
         return {}
@@ -210,8 +211,7 @@ def run_backtest(symbol: str,
     feat_h4 = _build_features(df_h4)
 
     # -- Use all available M15 data (skip first 20% as in-sample warmup for RF) -
-    skip_bars = max(60, int(len(df_m15) * 0.20))  # skip first 20% for RF warmup
-    df_m15_bt = df_m15.iloc[skip_bars:].copy()
+    df_m15_bt = df_m15[df_m15.index >= train_end].copy()
     if len(df_m15_bt) < 200:
         print(f"  [SKIP] {symbol}: insufficient M15 bars after warmup ({len(df_m15_bt)})")
         return {}
@@ -276,7 +276,7 @@ def run_backtest(symbol: str,
             continue
 
         # -- Locate corresponding H4 bar ---------------------------------------
-        h4_past = df_h4[df_h4.index <= bar_time]
+        h4_past = df_h4[df_h4.index + pd.Timedelta(hours=4) <= bar_time]
         if len(h4_past) < 80:
             continue
 

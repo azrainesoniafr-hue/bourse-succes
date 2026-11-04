@@ -242,7 +242,7 @@ def main():
         print(f"  {r['symbol']}: {r.get('signal', 'HOLD'):4} {status}")
     
     print(f"\n  Signals in last 24h: {signals_24h}")
-    print(f"\n  OVERALL: {'[OK] Ready for live trading' if all_ok else '[WARNING] Check issues above'}")
+    print(f"\n  OVERALL: {'[OK] RR checks passed (this does not validate the strategy)' if all_ok else '[WARNING] Check issues above'}")
 
 
 if __name__ == '__main__':
