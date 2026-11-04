@@ -12,14 +12,6 @@ class PositionsUnavailableError(RuntimeError):
     """Open positions could not be read: an empty list would wrongly mean 'no exposure'."""
 
 
-class PositionsUnavailableError(RuntimeError):
-    """Open positions could not be read: an empty list would wrongly mean 'no exposure'."""
-
-
-class PositionsUnavailableError(RuntimeError):
-    """Open positions could not be read: an empty list would wrongly mean 'no exposure'."""
-
-
 class PositionManager:
     """
     Manages position synchronization and monitoring.
