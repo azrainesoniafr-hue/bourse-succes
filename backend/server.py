@@ -129,6 +129,8 @@ async def lifespan(app: FastAPI):
         if _val_db is not None:
             _val_repo = ValidationRepository(_val_db)
             await _val_repo.ensure_indexes()
+            # Without it, reading the signal log of one paper account scans about 5M documents (13 s).
+            await _val_db["paper_signal_logs"].create_index([("account_id", 1), ("timestamp", -1)])
 
         _validation_scheduler = ValidationScheduler(_val_engine, _val_db)
         _validation_scheduler.start()
