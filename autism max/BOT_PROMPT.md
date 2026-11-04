@@ -37,7 +37,7 @@ Le fichier `mt5_bridge_service.py` est un service FastAPI Windows qui :
 - Expose les endpoints : `order_send`, `copy_rates_from_pos`, `get_positions`, `account_info`, `symbol_info`, etc.
 - Le client bridge (`backend/mt5/bridge_client.py`) est un wrapper HTTP async qui imite l'interface MT5
 
-**Credentials MT5 :** Login `1513742183`, Server `FTMO-Demo`
+**Credentials MT5 :** Login `<YOUR_MT5_LOGIN>`, Server `FTMO-Demo`
 
 ---
 
