@@ -1009,3 +1009,41 @@ def test_legacy_live_scripts_stop_in_dry_run(script, monkeypatch):
     spec = importlib.util.spec_from_file_location("legacy_live", path)
     with pytest.raises(SystemExit, match="DRY_RUN=true"):
         spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+
+# -- Last closed candle --------------------------------------------------------
+
+def _m5_bars(n, body=0.001):
+    idx = pd.date_range("2025-03-03 08:00", periods=n, freq="5min", tz="UTC")
+    closes = [1.1 + i * 0.0001 for i in range(n)]
+    return pd.DataFrame({
+        "open": [c - body for c in closes],
+        "high": [c + body for c in closes],
+        "low": [c - 2 * body for c in closes],
+        "close": closes,
+    }, index=idx)
+
+
+def test_sasha_reads_the_last_closed_m5_candle():
+    from strategies.implementations.trading_sasha_strategy import _gate3_m5_confirm
+
+    df = _m5_bars(30)
+    df.iloc[-1, df.columns.get_loc("open")] = df["close"].iloc[-1]  # doji on the last closed bar
+    ok, reasons = _gate3_m5_confirm("BUY", df, df.index[-1], {})
+    assert not ok and reasons == ["M5 doji candle - no momentum"]
+
+
+def test_qnn_reads_the_last_closed_bar():
+    from strategies.implementations.qnn_regime_strategy import _displacement_candle, _qwi_crossover
+
+    df = _m5_bars(30)
+    df["qnn_atr"] = 0.001
+    df.iloc[-2, df.columns.get_loc("open")] = df["close"].iloc[-2]  # the bar before it has no body
+    assert _displacement_candle(df, 1) is True
+    df = _m5_bars(30)
+    df["qnn_atr"] = 0.001
+    df.iloc[-1, df.columns.get_loc("open")] = df["close"].iloc[-1]
+    assert _displacement_candle(df, 1) is False
+
+    cross = pd.DataFrame({"qnn_qwi": [0.0, 0.0, 1.0], "qnn_qwi_sig": [0.5, 0.5, 0.5]})
+    assert _qwi_crossover(cross) == 1

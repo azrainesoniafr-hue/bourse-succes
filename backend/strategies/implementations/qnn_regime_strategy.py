@@ -401,14 +401,14 @@ def _qwi_crossover(df: pd.DataFrame) -> int:
             return 0
         qwi_arr = df["qnn_qwi"].to_numpy()
         sig_arr = df["qnn_qwi_sig"].to_numpy()
-        prev_above = qwi_arr[-3] > sig_arr[-3]
-        curr_above = qwi_arr[-2] > sig_arr[-2]
+        prev_above = qwi_arr[-2] > sig_arr[-2]
+        curr_above = qwi_arr[-1] > sig_arr[-1]
     else:
         q = _qwi(df)
         if len(q) < 3:
             return 0
-        prev_above = q["qwi"].iloc[-3] > q["qwi_sig"].iloc[-3]
-        curr_above = q["qwi"].iloc[-2] > q["qwi_sig"].iloc[-2]
+        prev_above = q["qwi"].iloc[-2] > q["qwi_sig"].iloc[-2]
+        curr_above = q["qwi"].iloc[-1] > q["qwi_sig"].iloc[-1]
     if not prev_above and curr_above:
         return 1
     if prev_above and not curr_above:
@@ -418,13 +418,13 @@ def _qwi_crossover(df: pd.DataFrame) -> int:
 
 def _ema_pullback_ok(df: pd.DataFrame) -> bool:
     """Price within EMA21 +/- EMA_PULL_MULT * ATR (pullback zone)."""
-    close = float(df["close"].iloc[-2])
+    close = float(df["close"].iloc[-1])
     if "qnn_ema21" in df.columns and "qnn_atr" in df.columns:
-        ema21 = float(df["qnn_ema21"].iloc[-2])
-        atr   = float(df["qnn_atr"].iloc[-2])
+        ema21 = float(df["qnn_ema21"].iloc[-1])
+        atr   = float(df["qnn_atr"].iloc[-1])
     else:
-        ema21 = float(df["close"].ewm(span=21, adjust=False).mean().iloc[-2])
-        atr   = float(_atr(df, 14).iloc[-2])
+        ema21 = float(df["close"].ewm(span=21, adjust=False).mean().iloc[-1])
+        atr   = float(_atr(df, 14).iloc[-1])
     if np.isnan(ema21) or np.isnan(atr) or atr <= 0:
         return True  # don't block if data unavailable
     return abs(close - ema21) <= EMA_PULL_MULT * atr
@@ -433,9 +433,9 @@ def _ema_pullback_ok(df: pd.DataFrame) -> bool:
 def _rsi_range_ok(df: pd.DataFrame) -> bool:
     """RSI must be in [RSI_RANGE_LO, RSI_RANGE_HI] — not extended."""
     if "qnn_rsi" in df.columns:
-        rsi_val = float(df["qnn_rsi"].iloc[-2])
+        rsi_val = float(df["qnn_rsi"].iloc[-1])
     else:
-        rsi_val = float(_rsi(df["close"], 14).iloc[-2])
+        rsi_val = float(_rsi(df["close"], 14).iloc[-1])
     if np.isnan(rsi_val):
         return True
     return RSI_RANGE_LO <= rsi_val <= RSI_RANGE_HI
@@ -446,10 +446,10 @@ def _displacement_candle(df_m5: pd.DataFrame, direction: int) -> bool:
     if df_m5 is None or len(df_m5) < 15:
         return True
     if "qnn_atr" in df_m5.columns:
-        atr_val = float(df_m5["qnn_atr"].iloc[-2])
+        atr_val = float(df_m5["qnn_atr"].iloc[-1])
     else:
-        atr_val = float(_atr(df_m5, 14).iloc[-2])
-    c = df_m5.iloc[-2]
+        atr_val = float(_atr(df_m5, 14).iloc[-1])
+    c = df_m5.iloc[-1]
     body = abs(float(c["close"]) - float(c["open"]))
     if atr_val <= 0 or np.isnan(atr_val):
         return True
@@ -519,9 +519,9 @@ class QNNRegimeStrategy(BaseStrategy):
         # ── STEP 4: M15 RSI in valid range [35-65] ────────────────────────────
         if not _rsi_range_ok(df):
             if "qnn_rsi" in df.columns:
-                rsi_val = round(float(df["qnn_rsi"].iloc[-2]), 1)
+                rsi_val = round(float(df["qnn_rsi"].iloc[-1]), 1)
             else:
-                rsi_val = round(float(_rsi(df["close"], 14).iloc[-2]), 1)
+                rsi_val = round(float(_rsi(df["close"], 14).iloc[-1]), 1)
             return _hold([f"QNN: RSI {rsi_val} outside [35-65]"])
 
         # ── STEP 5: M5 displacement candle ────────────────────────────────────
@@ -536,9 +536,9 @@ class QNNRegimeStrategy(BaseStrategy):
 
         # ── STEP 7: build SL / TP ─────────────────────────────────────────────
         if "qnn_atr" in df.columns:
-            atr_m15 = float(df["qnn_atr"].iloc[-2])
+            atr_m15 = float(df["qnn_atr"].iloc[-1])
         else:
-            atr_m15 = float(_atr(df, 14).iloc[-2])
+            atr_m15 = float(_atr(df, 14).iloc[-1])
         entry   = float(df["close"].iloc[-1])
         if atr_m15 <= 0 or np.isnan(atr_m15):
             return _hold(["QNN: ATR invalid"])

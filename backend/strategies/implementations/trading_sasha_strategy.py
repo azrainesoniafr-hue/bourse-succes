@@ -637,7 +637,8 @@ def _gate3_m5_confirm(direction: str, df_m5, current_time,
         return False, ["M5 not enough bars after time filter"]
 
     n_bars = cfg.get("m5_confirm_bars", 20)
-    m5_closed = m5_data.iloc[-(n_bars + 1):-1]
+    # Every engine passes closed bars only: the last row is the last closed candle
+    m5_closed = m5_data.iloc[-n_bars:]
     if len(m5_closed) < 10:
         return False, ["M5 closed candles insufficient"]
 

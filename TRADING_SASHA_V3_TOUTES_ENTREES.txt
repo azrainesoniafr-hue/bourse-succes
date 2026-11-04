@@ -222,7 +222,7 @@ Le bot cherche des confirmations UNIQUEMENT dans la direction de H4.
 ================================================================================
 
 Donnees : 20 dernieres bougies M5 FERMEES (la bougie en cours est exclue)
-Analyse sur l'avant-derniere et l'avant-avant-derniere bougie fermee.
+Analyse sur la derniere et l'avant-derniere bougie fermee.
 
 --- PRE-FILTRE : DOJI ---
 
