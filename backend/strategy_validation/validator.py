@@ -68,6 +68,10 @@ THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
 
+# HistData M1, all 9 symbols: about half the minutes are missing during the London and NY
+# sessions, so highs and lows are wrong and a stop can go unseen. Server time, end excluded.
+EXCLUDED_PERIOD = (pd.Timestamp("2023-02-20", tz="UTC"), pd.Timestamp("2023-07-29", tz="UTC"))
+
 # Walk-forward window sizes (calendar months)
 WF_TRAIN_MONTHS = 3
 WF_TEST_MONTHS = 1
@@ -159,7 +163,10 @@ class StrategyValidator:
             bar_progress_end=50,
             bar_progress_cb=_cb,
         )
-        is_years = max((df_m15.index[-1] - df_m15.index[0]).days / 365.25, 1 / 12)
+        first_bar, last_bar = df_m15.index[0], df_m15.index[-1]
+        overlap = min(EXCLUDED_PERIOD[1], last_bar) - max(EXCLUDED_PERIOD[0], first_bar)
+        excluded_days = max(overlap.days, 0)
+        is_years = max(((last_bar - first_bar).days - excluded_days) / 365.25, 1 / 12)
         is_metrics = compute_metrics(is_trades, INITIAL_CAPITAL, period_years=is_years)
         _cb(50)
 
@@ -196,6 +203,7 @@ class StrategyValidator:
             "symbol": symbol,
             "validated_at": datetime.now(timezone.utc).isoformat(),
             "data_rows_used": len(df_m15),
+            "excluded_period": [str(EXCLUDED_PERIOD[0].date()), str(EXCLUDED_PERIOD[1].date())],
             "walk_forward_windows": wf_result["n_windows"],
             "tests": {
                 "in_sample_sharpe": is_metrics["sharpe"],
@@ -623,6 +631,7 @@ class StrategyValidator:
 
         actual_start = max(start_idx, WARMUP_BARS)
         last_sim_date = None
+        excluded = (df_m15.index >= EXCLUDED_PERIOD[0]) & (df_m15.index < EXCLUDED_PERIOD[1])
 
         tf_positions: Dict[str, int] = {}
         tf_indexes: Dict[str, Any] = {}
@@ -671,6 +680,13 @@ class StrategyValidator:
                 if pct != last_pct:
                     bar_progress_cb(pct)
                     last_pct = pct
+
+            if excluded[i]:
+                if position is not None:  # out at the last close that can be trusted
+                    trades.append(self._close_at(position, df_m15, i - 1, pv, "excluded_period"))
+                    position = None
+                    last_exit = i
+                continue
 
             bar = df_m15.iloc[i]
             price = float(bar["close"])
@@ -724,7 +740,7 @@ class StrategyValidator:
                 continue
 
             # Needs a next bar to fill on (signal known at the close of bar i).
-            if i + 1 >= end_idx:
+            if i + 1 >= end_idx or excluded[i + 1]:
                 continue
 
             bar_indicators = {}
@@ -813,20 +829,23 @@ class StrategyValidator:
             }
 
         if position is not None and end_idx > 0:
-            final_price = float(df_m15["close"].iloc[end_idx - 1])
-            pnl, ret = self._calc_pnl(position, final_price, pv)
-            trades.append({
-                "entry_time": position["entry_time"],
-                "exit_time": df_m15.index[end_idx - 1],
-                "entry_price": position["entry_price"],
-                "exit_price": final_price,
-                "pnl": pnl,
-                "return_pct": ret,
-                "exit_reason": "end_of_period",
-                "lot_size": position["lots"],
-            })
+            trades.append(self._close_at(position, df_m15, end_idx - 1, pv, "end_of_period"))
 
         return trades
+
+    def _close_at(self, position: Dict[str, Any], df_m15: pd.DataFrame, i: int, pip_value: float, reason: str) -> Dict[str, Any]:
+        exit_price = float(df_m15["close"].iloc[i])
+        pnl, ret = self._calc_pnl(position, exit_price, pip_value)
+        return {
+            "entry_time": position["entry_time"],
+            "exit_time": df_m15.index[i],
+            "entry_price": position["entry_price"],
+            "exit_price": exit_price,
+            "pnl": pnl,
+            "return_pct": ret,
+            "exit_reason": reason,
+            "lot_size": position["lots"],
+        }
 
     def _check_exit(self, position: Dict[str, Any], bar: pd.Series) -> Optional[str]:
         """Return 'stop_loss', 'take_profit', or None."""
@@ -922,6 +941,10 @@ class StrategyValidator:
 
             if oos_end > end_dt:
                 break
+
+            if oos_start < EXCLUDED_PERIOD[1] and oos_end > EXCLUDED_PERIOD[0]:
+                cursor += relativedelta(months=1)
+                continue
 
             oos_mask = (df_m15.index >= oos_start) & (df_m15.index < oos_end)
             df_oos = df_m15[oos_mask]

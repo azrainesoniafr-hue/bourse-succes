@@ -942,3 +942,33 @@ def test_bridge_keeps_its_own_password_when_already_connected():
     branch = src[src.index("if account_info and account_info.login == request.account"):src.index('"message": "Already connected"')]
     assert "= request.password" not in branch  # never verified on this path, it would replace the good one
     assert "time.time() >= _login_retry_at" in src
+
+
+def test_validation_skips_the_excluded_period():
+    import numpy as np
+    import pandas as pd
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation.validator import EXCLUDED_PERIOD, StrategyValidator
+
+    idx = pd.date_range("2023-02-01", "2023-08-15", freq="15min", tz="UTC")
+    close = 1.10 + 0.0005 * np.sin(np.arange(len(idx)) / 50)
+    df = pd.DataFrame({"open": close, "high": close + 0.0002, "low": close - 0.0002, "close": close, "volume": 1.0}, index=idx)
+
+    class AlwaysBuy:
+        symbol = "EURUSD"
+        seen = []
+
+        def analyze(self, df, **kwargs):
+            AlwaysBuy.seen.append(df.index[-1])
+            c = float(df["close"].iloc[-1])
+            return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=c, stop_loss=c - 0.05, take_profit=c + 0.05)
+
+    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+    trades = StrategyValidator()._simulate(strategy=AlwaysBuy(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="EURUSD")
+
+    start, end = EXCLUDED_PERIOD
+    assert trades and not any(start <= pd.Timestamp(t["entry_time"]) < end for t in trades)
+    assert not any(start <= t < end for t in AlwaysBuy.seen)
+    closed = [t for t in trades if t["exit_reason"] == "excluded_period"]
+    assert len(closed) == 1 and closed[0]["exit_time"] < start
+    assert pd.Timestamp(trades[-1]["entry_time"]) >= end
