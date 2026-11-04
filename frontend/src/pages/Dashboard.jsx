@@ -28,6 +28,14 @@ const formatFixed = (value, digits = 2, fallback = "0.00") => {
   return n === null ? fallback : n.toFixed(digits);
 };
 
+// Tailwind only ships class names it can read whole: bg-${color}-500/20 was never generated.
+const CARD_COLORS = {
+  emerald: { bg: "bg-emerald-500/20", text: "text-emerald-400" },
+  red: { bg: "bg-red-500/20", text: "text-red-400" },
+  cyan: { bg: "bg-cyan-500/20", text: "text-cyan-400" },
+  purple: { bg: "bg-purple-500/20", text: "text-purple-400" },
+};
+
 const Dashboard = () => {
   const [liveStatus, setLiveStatus] = useState(null);
   const [performance, setPerformance] = useState([]);
@@ -107,7 +115,7 @@ const Dashboard = () => {
       value: `$${formatFixed(totalPnl, 2, "0.00")}`,
       icon: totalPnl >= 0 ? TrendingUp : TrendingDown,
       color: totalPnl >= 0 ? "emerald" : "red",
-      change: totalPnl >= 0 ? "+" : ""
+      change: ""
     },
     {
       title: "Open Positions",
@@ -121,7 +129,7 @@ const Dashboard = () => {
       value: liveStatus?.active_strategies?.length || 0,
       icon: Target,
       color: "purple",
-      change: "11 total"
+      change: ""
     }
   ];
 
@@ -196,8 +204,8 @@ const Dashboard = () => {
                         </p>
                       )}
                     </div>
-                    <div className={`p-3 rounded-xl bg-${stat.color}-500/20`}>
-                      <Icon className={`w-6 h-6 text-${stat.color}-400`} />
+                    <div className={`p-3 rounded-xl ${CARD_COLORS[stat.color].bg}`}>
+                      <Icon className={`w-6 h-6 ${CARD_COLORS[stat.color].text}`} />
                     </div>
                   </div>
                 </CardContent>

@@ -482,7 +482,7 @@ const ReplayTV = () => {
                             <CompactSignalCard
                               key={logKey(log)}
                               log={log}
-                              isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) : false}
+                              isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) && selectedLog.symbol === log.symbol && selectedLog.strategy_name === log.strategy_name : false}
                               onClick={() => selectSignal(log)}
                             />
                           ))
@@ -524,7 +524,7 @@ const ReplayTV = () => {
                                 <CompactSignalCard
                                   key={logKey(log)}
                                   log={log}
-                                  isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) : false}
+                                  isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) && selectedLog.symbol === log.symbol && selectedLog.strategy_name === log.strategy_name : false}
                                   onClick={() => selectSignal(log)}
                                 />
                               ))}
@@ -561,7 +561,7 @@ const ReplayTV = () => {
                             <CompactSignalCard
                               key={logKey(log)}
                               log={log}
-                              isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) : false}
+                              isSelected={selectedLog ? sameTimestamp(selectedLog.timestamp, log.timestamp) && selectedLog.symbol === log.symbol && selectedLog.strategy_name === log.strategy_name : false}
                               onClick={() => selectSignal(log)}
                             />
                           ))

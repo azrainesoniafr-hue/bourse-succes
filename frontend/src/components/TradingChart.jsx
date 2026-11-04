@@ -39,6 +39,17 @@ const brokerSeconds = (timestamp) => {
   return Date.parse(`${newYork.replace(' ', 'T')}Z`) / 1000 + 7 * 3600;
 };
 
+// Bar stamps are broker time: the session colours must not read them as UTC.
+const brokerOffsetByDay = new Map();
+const utcHourOfBar = (barSeconds) => {
+  const day = Math.floor(barSeconds / 86400);
+  if (!brokerOffsetByDay.has(day)) {
+    const noon = day * 86400 + 12 * 3600;
+    brokerOffsetByDay.set(day, brokerSeconds(new Date(noon * 1000).toISOString()) - noon);
+  }
+  return new Date((barSeconds - brokerOffsetByDay.get(day)) * 1000).getUTCHours();
+};
+
 const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null }) => {
   const digits = priceDigits(log?.symbol);
   const chartContainerRef = useRef(null);
@@ -748,8 +759,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
       const sessionData = fullData
         .filter((candle, index, arr) => index === 0 || candle.time !== arr[index - 1].time)
         .map(candle => {
-          const date = new Date(candle.time * 1000);
-          const hour = date.getUTCHours();
+          const hour = utcHourOfBar(candle.time);
 
           // Determine session (UTC times)
           let sessionColor = 'rgba(100, 100, 100, 0.05)'; // Default
@@ -2052,40 +2062,6 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
       </div>
     </div>
   );
-};
-
-// Helper function to generate sample candlestick data
-const generateSampleCandlestickData = (currentPrice, currentTime) => {
-  const data = [];
-  const basePrice = currentPrice || 100;
-  let price = basePrice;
-
-  // Start time 100 bars ago (ascending order required by lightweight-charts)
-  const startTime = currentTime - (100 * 300); // 100 bars * 5 minutes
-
-  // Generate 100 bars (5-minute bars = ~8 hours) in ASCENDING time order
-  for (let i = 0; i < 100; i++) {
-    const time = startTime + (i * 300); // 5 minutes = 300 seconds
-    const volatility = basePrice * 0.0005;
-
-    const open = price;
-    const change = (Math.random() - 0.5) * volatility * 2;
-    const close = open + change;
-    const high = Math.max(open, close) + Math.random() * volatility;
-    const low = Math.min(open, close) - Math.random() * volatility;
-
-    data.push({
-      time,
-      open,
-      high,
-      low,
-      close,
-    });
-
-    price = close;
-  }
-
-  return data;
 };
 
 export default TradingChart;

@@ -19,7 +19,6 @@ const ALL_PAIRS = [
   "EURUSD","GBPUSD","USDJPY","GBPJPY","XAUUSD","XAGUSD",
   "US30.cash","US100.cash","US500.cash","BTCUSD","AUDUSD",
   "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY","USOIL.cash","UKOIL.cash",
-  "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY",
 ];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

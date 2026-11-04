@@ -468,7 +468,7 @@ const LiveTrading = () => {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-xs text-gray-400">FTMO Compliance</p>
-                      <p className="text-xl font-bold text-emerald-400 mt-1">N/A</p>
+                      <p className="text-xl font-bold text-gray-400 mt-1">N/A</p>
                       <p className="text-xs text-gray-500 mt-1">
                         Daily drawdown metric unavailable from live status API
                       </p>
