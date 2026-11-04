@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
-import { Settings as SettingsIcon, Database, Shield, Bell, TestTube } from "lucide-react";
+import { Settings as SettingsIcon, Shield, Bell, TestTube } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -133,6 +133,11 @@ const Settings = () => {
         </p>
       </div>
 
+      <div className="p-4 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-200 text-sm" data-testid="settings-not-applied">
+        The risk, FTMO limit, news filter and weekend closing values below are saved but no engine reads them.
+        Risk actually applied: 1% per trade, 0.5% in drawdown (backend/config/risk_config.py).
+      </div>
+
       {/* Risk Management */}
       <Card className="bg-gradient-to-br from-emerald-500/10 to-cyan-500/10 border-emerald-500/30 backdrop-blur-sm" data-testid="risk-management-card">
         <CardHeader>
@@ -251,33 +256,6 @@ const Settings = () => {
         </CardContent>
       </Card>
 
-      {/* Performance Settings */}
-      <Card className="bg-white/5 border-white/10 backdrop-blur-sm" data-testid="performance-card">
-        <CardHeader>
-          <CardTitle className="text-white flex items-center gap-2">
-            <Database className="w-5 h-5" />
-            Performance Optimizations
-          </CardTitle>
-          <CardDescription className="text-gray-400">Cache and optimization settings</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="p-4 bg-emerald-500/10 rounded-lg border border-emerald-500/30">
-              <p className="text-sm text-gray-400">MT5 Cache TTL</p>
-              <p className="text-2xl font-bold text-white">5s</p>
-            </div>
-            <div className="p-4 bg-cyan-500/10 rounded-lg border border-cyan-500/30">
-              <p className="text-sm text-gray-400">Indicator Cache Size</p>
-              <p className="text-2xl font-bold text-white">10</p>
-            </div>
-            <div className="p-4 bg-purple-500/10 rounded-lg border border-purple-500/30">
-              <p className="text-sm text-gray-400">FTMO Cache TTL</p>
-              <p className="text-2xl font-bold text-white">1s</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
       {/* Test Trade */}
       <Card className="bg-white/5 border-white/10 backdrop-blur-sm" data-testid="test-trade-card">
         <CardHeader>
@@ -370,7 +348,7 @@ const Settings = () => {
               </p>
               <p className="text-xs text-gray-400">
                 {tradingMode.mode === "REAL_BRIDGE" 
-                  ? "✅ REAL MT5 Bridge connected - trades will execute on your LIVE FTMO account!"
+                  ? "MT5 Bridge connected. Orders stay blocked by DRY_RUN unless trading is started on a demo account."
                   : tradingMode.mode === "REAL" 
                   ? "⚠️ REAL trading is enabled - trades will execute on your live account!"
                   : tradingMode.mode === "REAL (disabled)"
@@ -486,7 +464,7 @@ const Settings = () => {
                   
                   if (error.response?.status === 0 || error.code === 'ERR_NETWORK') {
                     errorMsg = "Cannot connect to backend";
-                    errorDescription = "Make sure the backend server is running on port 8001";
+                    errorDescription = "Make sure the backend server is running";
                   } else if (error.response?.status === 400) {
                     errorDescription = "Check MT5 is open and symbol is available";
                   } else if (error.response?.status === 500) {

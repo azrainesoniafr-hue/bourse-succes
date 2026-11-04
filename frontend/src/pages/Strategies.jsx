@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo } from "react";
 import axios from "axios";
-import { Layers, ChevronRight, TrendingUp, Activity, Loader2 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChevronRight } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -24,7 +24,7 @@ const STRATEGY_DETAILS = {
   PAUL_COT_FUNDAMENTAL:      { color: "red",     icon: "📰", category: "Macro Fundamental" },
   CHOON_SCALP:               { color: "indigo",  icon: "⚡", category: "Scalping" },
   MACRO_NEWS_SNIPER:         { color: "rose",    icon: "🎯", category: "News Trading" },
-  STATISTICAL_ARBITRATION:   { color: "teal",    icon: "⚖️", category: "Statistical (Market Neutral)" },
+  STATISTICAL_ARBITRAGE:     { color: "teal",    icon: "⚖️", category: "Statistical (Market Neutral)" },
   MOMENTUM_CROSS_ASSET:      { color: "green",   icon: "📈", category: "Quantitative (Momentum)" },
   BB_SQUEEZE_SCALPING:       { color: "cyan",    icon: "⚡", category: "Volatility Scalping" },
   ASIAN_RANGE_BREAKOUT:      { color: "teal",    icon: "🌏", category: "Session Breakout" },
@@ -183,45 +183,6 @@ const Strategies = () => {
         </div>
       )}
 
-      {/* Features */}
-      <Card className="bg-white/5 border-white/10 backdrop-blur-sm" data-testid="features-card">
-        <CardHeader>
-          <CardTitle className="text-white">Optimization Features</CardTitle>
-          <CardDescription className="text-gray-400">Built-in performance enhancements</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 bg-emerald-500/10 rounded-lg border border-emerald-500/30">
-              <div className="flex items-center gap-3 mb-2">
-                <Activity className="w-5 h-5 text-emerald-400" />
-                <h4 className="text-white font-semibold">MT5 Cache (5s TTL)</h4>
-              </div>
-              <p className="text-sm text-gray-400">Reduces MT5 API calls by 50-70% with intelligent caching</p>
-            </div>
-            <div className="p-4 bg-cyan-500/10 rounded-lg border border-cyan-500/30">
-              <div className="flex items-center gap-3 mb-2">
-                <TrendingUp className="w-5 h-5 text-cyan-400" />
-                <h4 className="text-white font-semibold">Indicator Cache</h4>
-              </div>
-              <p className="text-sm text-gray-400">Hash-based caching reduces recalculations by 60-80%</p>
-            </div>
-            <div className="p-4 bg-purple-500/10 rounded-lg border border-purple-500/30">
-              <div className="flex items-center gap-3 mb-2">
-                <Layers className="w-5 h-5 text-purple-400" />
-                <h4 className="text-white font-semibold">Batch Data Fetching</h4>
-              </div>
-              <p className="text-sm text-gray-400">Groups strategies by symbol/timeframe for efficient data sharing</p>
-            </div>
-            <div className="p-4 bg-orange-500/10 rounded-lg border border-orange-500/30">
-              <div className="flex items-center gap-3 mb-2">
-                <Activity className="w-5 h-5 text-orange-400" />
-                <h4 className="text-white font-semibold">FTMO Compliance Cache</h4>
-              </div>
-              <p className="text-sm text-gray-400">1-second TTL cache for rapid risk limit verification</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 };

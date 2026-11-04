@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
-import { Play, Download, BarChart3, Calendar, DollarSign, Activity, Loader2 } from "lucide-react";
+import { Play, BarChart3, Calendar, DollarSign, Activity, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -196,43 +196,6 @@ const Backtesting = () => {
     } catch (error) {
       console.error("Error running backtest:", error);
       toast.error("Failed to start backtest: " + (error.response?.data?.detail || error.message));
-      setLoading(false);
-    }
-  };
-
-  const runWalkForwardBacktest = async () => {
-    // Forcer SMC_ICT_BEST pour Walk-Forward
-    if (config.strategy_name !== "SMC_ICT_BEST") {
-      toast.error("Walk-Forward only works with SMC_ICT_BEST strategy");
-      return;
-    }
-
-    await saveConfig();
-
-    setLoading(true);
-    setActiveJob({ status: "pending", type: "walk_forward" });
-    try {
-      toast.info("Starting Walk-Forward Backtest (MTF: H4→M15→M5)...");
-
-      const walkForwardConfig = {
-        strategy_name: config.strategy_name,
-        symbol: config.symbol,
-        timeframe: config.timeframe || "M15",
-        start_date: config.start_date,
-        end_date: config.end_date,
-        initial_capital: parseFloat(config.initial_capital) || 100000,
-        risk_per_trade: parseFloat(config.risk_per_trade) || 1.0
-      };
-
-      const response = await axios.post(`${API}/backtest/walk-forward`, walkForwardConfig);
-      const jobId = response.data?.job_id;
-      if (!jobId) {
-        throw new Error("Missing job_id in walk-forward response");
-      }
-      await pollJobUntilDone(jobId, response.data?.job_type || "walk_forward");
-    } catch (error) {
-      console.error("Error running Walk-Forward backtest:", error);
-      toast.error("Failed to run Walk-Forward: " + (error.response?.data?.detail || error.message));
       setLoading(false);
     }
   };
@@ -458,17 +421,6 @@ const Backtesting = () => {
               {loading ? "Running..." : "Run Backtest"}
             </Button>
             
-            {config.strategy_name === "SMC_ICT_BEST" && (
-              <Button
-                onClick={runWalkForwardBacktest}
-                disabled={loading}
-                className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white px-8 py-2 rounded-lg font-semibold"
-                data-testid="run-walkforward-btn"
-              >
-                <Activity className="w-4 h-4 mr-2" />
-                {loading ? "Running..." : "Walk-Forward (MTF)"}
-              </Button>
-            )}
           </div>
         </CardContent>
       </Card>
@@ -522,9 +474,6 @@ const Backtesting = () => {
                           <p className="text-xs text-gray-400">Profit Factor</p>
                           <p className="text-lg font-bold text-emerald-400">{formatFixed(profitFactor, 2, "0.00")}</p>
                         </div>
-                        <Button variant="ghost" size="sm" className="text-emerald-400 hover:text-emerald-300">
-                          <Download className="w-4 h-4" />
-                        </Button>
                       </div>
                     </div>
                   </div>

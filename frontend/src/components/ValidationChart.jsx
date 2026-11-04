@@ -119,7 +119,7 @@ export default function ValidationChart({ chartData, loading = false }) {
         <MetricBox
           label="IS Sharpe"
           value={fmt(t.in_sample_sharpe)}
-          good={Number(t.in_sample_sharpe) >= 1.0}
+          good={Number(t.in_sample_sharpe) >= 0.5}
         />
         <MetricBox
           label="WF Sharpe"
@@ -132,7 +132,12 @@ export default function ValidationChart({ chartData, loading = false }) {
             ? `${(t.walk_forward_pass_rate * 100).toFixed(0)}`
             : "—"}
           unit="%"
-          good={Number(t.walk_forward_pass_rate) >= 0.6}
+          good={Number(t.walk_forward_pass_rate) >= 0.5}
+        />
+        <MetricBox
+          label="Deflated Sharpe"
+          value={fmt(t.deflated_sharpe)}
+          good={Number(t.deflated_sharpe) >= 0.95}
         />
         <MetricBox
           label="Max Drawdown"

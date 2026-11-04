@@ -621,8 +621,8 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
 
     // ========== STOP LOSS & TAKE PROFIT DISPLAY ==========
     const entryPrice = toFiniteNumber(log.entry_price) ?? toFiniteNumber(log.current_price);
-    const slPrice = toFiniteNumber(log.stop_loss_price);
-    const tpPrice = toFiniteNumber(log.take_profit_price);
+    const slPrice = toFiniteNumber(log.stop_loss_price) ?? toFiniteNumber(log.stop_loss);
+    const tpPrice = toFiniteNumber(log.take_profit_price) ?? toFiniteNumber(log.take_profit);
 
     // Stop Loss Zone (Red) - Enhanced visibility
     if (slPrice !== null) {
@@ -1539,8 +1539,8 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
 
   const indicators = log.indicators_snapshot || {};
   const entryPrice = toFiniteNumber(log.entry_price) ?? toFiniteNumber(log.current_price);
-  const slPrice = toFiniteNumber(log.stop_loss_price);
-  const tpPrice = toFiniteNumber(log.take_profit_price);
+  const slPrice = toFiniteNumber(log.stop_loss_price) ?? toFiniteNumber(log.stop_loss);
+  const tpPrice = toFiniteNumber(log.take_profit_price) ?? toFiniteNumber(log.take_profit);
   const rrRatio = toFiniteNumber(log.rr_ratio);
   const riskAmount = toFiniteNumber(log.risk_amount);
   const premiumZone = typeof premiumDiscount?.zone === 'string' ? premiumDiscount.zone : '';

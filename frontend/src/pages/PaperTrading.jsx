@@ -780,7 +780,7 @@ function SignalLogsTable({ logs, loading }) {
     <div className="text-center py-12 text-gray-500">
       <Zap className="w-10 h-10 mx-auto mb-3 opacity-30" />
       <p className="font-medium">No paper signals yet</p>
-      <p className="text-xs mt-1 text-gray-600">Signals are logged every ~60s when the strategy is running</p>
+      <p className="text-xs mt-1 text-gray-600">Signals are logged once per closed bar while the strategy is running</p>
     </div>
   );
 
@@ -1049,7 +1049,7 @@ function PerformanceTab({ accounts, availableStrategies }) {
                   <span>Equity <b className="text-white">${equity.toLocaleString()}</b></span>
                   <span>WR <b className="text-white">{formatFixed(acc.win_rate, 1, "0.0")}%</b></span>
                   <span>Trades <b className="text-white">{acc.total_trades ?? 0}</b></span>
-                  <span>DD <b className="text-red-400">{formatFixed(acc.max_drawdown, 1, "0.0")}%</b></span>
+                  <span>DD <b className="text-red-400">{formatFixed(acc.max_drawdown_pct, 1, "0.0")}%</b></span>
                 </div>
                 <MiniEquityChart curve={curve} height={70} />
                 {curve.length > 0 && (
@@ -1502,7 +1502,7 @@ export default function PaperTrading() {
               {!accounts.some((a) => a.is_running) && (
                 <div className="mb-4 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl text-yellow-400 text-sm flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-                  No running account — start a strategy first. Signals are logged every ~60s.
+                  No running account — start a strategy first. Signals are logged once per closed bar.
                 </div>
               )}
 

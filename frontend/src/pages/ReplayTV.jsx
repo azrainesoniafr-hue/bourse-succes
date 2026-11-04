@@ -846,11 +846,11 @@ const DetailedSignalView = ({ log, activeTimeframe, setActiveTimeframe, onSendTo
               </div>
               <div className="bg-white/5 rounded border border-white/10 p-2">
                 <p className="text-[10px] text-gray-400 mb-0.5">Stop Loss</p>
-                <p className="text-red-400 text-sm font-semibold">{log.stop_loss ? formatFixed(log.stop_loss, 5) : "N/A"}</p>
+                <p className="text-red-400 text-sm font-semibold">{(log.stop_loss ?? log.stop_loss_price) ? formatFixed(log.stop_loss ?? log.stop_loss_price, 5) : "N/A"}</p>
               </div>
               <div className="bg-white/5 rounded border border-white/10 p-2">
                 <p className="text-[10px] text-gray-400 mb-0.5">Take Profit</p>
-                <p className="text-emerald-400 text-sm font-semibold">{log.take_profit ? formatFixed(log.take_profit, 5) : "N/A"}</p>
+                <p className="text-emerald-400 text-sm font-semibold">{(log.take_profit ?? log.take_profit_price) ? formatFixed(log.take_profit ?? log.take_profit_price, 5) : "N/A"}</p>
               </div>
             </div>
 

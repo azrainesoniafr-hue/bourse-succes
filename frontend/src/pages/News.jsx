@@ -42,9 +42,15 @@ const News = () => {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await fetchEvents();
-    setRefreshing(false);
-    toast.success("Calendar refreshed!");
+    try {
+      await axios.post(`${API}/economic-calendar/refresh`);
+      await fetchEvents();
+      toast.success("Calendar refreshed!");
+    } catch {
+      toast.error("Failed to refresh the calendar");
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   // Get unique currencies

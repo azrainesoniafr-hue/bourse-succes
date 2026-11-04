@@ -1,10 +1,26 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import axios from "axios";
 import { Outlet, Link, useLocation } from "react-router-dom";
 import { Activity, TrendingUp, PlayCircle, Layers, Settings, Menu, X, Tv, Newspaper, FlaskConical, ShieldCheck } from "lucide-react";
 
 const Layout = () => {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mt5Connected, setMt5Connected] = useState(null);
+
+  useEffect(() => {
+    const check = async () => {
+      try {
+        const { data } = await axios.get(`${process.env.REACT_APP_BACKEND_URL}/api/mt5/status`);
+        setMt5Connected(data?.health?.connected === true);
+      } catch {
+        setMt5Connected(false);
+      }
+    };
+    check();
+    const id = setInterval(check, 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const navItems = [
     { path: "/", label: "Dashboard", icon: Activity },
@@ -79,10 +95,11 @@ const Layout = () => {
 
           {/* Footer */}
           <div className="p-4 border-t border-white/10">
-            <div className={`${sidebarOpen ? 'px-4' : 'px-2'} py-2 bg-emerald-500/10 rounded-lg border border-emerald-500/30`}>
+            <div className={`${sidebarOpen ? 'px-4' : 'px-2'} py-2 rounded-lg border ${mt5Connected ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
               <div className={`flex ${sidebarOpen ? 'flex-col' : 'flex-col items-center'} gap-1`}>
-                <span className="text-xs text-emerald-300 font-semibold">MT5 Connected</span>
-                {sidebarOpen && <span className="text-[10px] text-gray-400">FTMO-Server</span>}
+                <span className={`text-xs font-semibold ${mt5Connected ? 'text-emerald-300' : 'text-red-300'}`}>
+                  {mt5Connected === null ? "MT5..." : mt5Connected ? "MT5 Connected" : "MT5 Disconnected"}
+                </span>
               </div>
             </div>
           </div>
