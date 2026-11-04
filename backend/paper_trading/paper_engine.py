@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 from backtesting.engine import commission_per_lot  # single source for costs
 
 # ── Constants ─────────────────────────────────────────────────────────────────
-COMMISSION_PER_LOT = 7.0   # USD, round-trip
 TICKET_OFFSET      = 900_000  # paper tickets start here to avoid MT5 collision
 
 _ticket_counter: int = 0
@@ -499,7 +498,9 @@ class PaperTradingEngine:
         commission_close = round(commission_per_lot(symbol) * volume / 2, 2)
         gross_profit     = _calc_profit(entry, exit_price, action, volume, symbol)
         pips             = _calc_pips(entry, exit_price, action, symbol)
-        net_profit       = round(gross_profit - commission_close, 2)
+        # The opening half already left the balance when the position opened.
+        balance_change   = round(gross_profit - commission_close, 2)
+        net_profit       = round(balance_change - pos.get("commission", 0), 2)
 
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -530,7 +531,7 @@ class PaperTradingEngine:
         )
 
         # Update account balance; recalculate equity including remaining open positions
-        new_balance = round(account.get("balance", 10_000.0) + net_profit, 2)
+        new_balance = round(account.get("balance", 10_000.0) + balance_change, 2)
 
         remaining = await db[self.COL_POSITIONS].find(
             {"account_id": account_id}, {"unrealized_pnl": 1}

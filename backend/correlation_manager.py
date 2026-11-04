@@ -85,7 +85,6 @@ class CorrelationManager:
         ("NZDUSD", "NZDCAD"): 0.87,
         ("NZDUSD", "NZDCHF"): 0.84,
         ("AUDCAD", "NZDCAD"): 0.93,
-        ("AUDCHF", "NZDCHF"): 0.91,
         ("AUDNZD", "AUDJPY"): 0.75,
         ("AUDNZD", "NZDJPY"): -0.73,
         

@@ -1047,3 +1047,60 @@ def test_qnn_reads_the_last_closed_bar():
 
     cross = pd.DataFrame({"qnn_qwi": [0.0, 0.0, 1.0], "qnn_qwi_sig": [0.5, 0.5, 0.5]})
     assert _qwi_crossover(cross) == 1
+
+
+# -- Paper trade profit, fallback pip value ------------------------------------
+
+class _PaperColl:
+    def __init__(self, docs=()):
+        self.docs = [dict(d) for d in docs]
+
+    async def find_one(self, query, *a, **k):
+        return next((d for d in self.docs if all(d.get(x) == v for x, v in query.items())), None)
+
+    async def insert_one(self, doc):
+        self.docs.append(dict(doc))
+
+    async def delete_one(self, query):
+        self.docs = [d for d in self.docs if not all(d.get(x) == v for x, v in query.items())]
+
+    async def update_one(self, query, update, **k):
+        for d in self.docs:
+            if all(d.get(x) == v for x, v in query.items()):
+                d.update(update.get("$set", {}))
+
+    def find(self, query, *a, **k):
+        docs = [d for d in self.docs if all(d.get(x) == v for x, v in query.items())]
+
+        class _Cursor:
+            async def to_list(self, length=None):
+                return docs
+
+        return _Cursor()
+
+
+def test_paper_trade_profit_matches_the_balance_change(monkeypatch):
+    from paper_trading import paper_engine
+    from paper_trading.paper_engine import PaperTradingEngine as Engine
+
+    monkeypatch.setattr(paper_engine, "_ticket_initialized", True)
+    eng = Engine()
+    db = {
+        eng.COL_ACCOUNTS: _PaperColl([{"account_id": "a", "balance": 10_000.0}]),
+        eng.COL_POSITIONS: _PaperColl(),
+        eng.COL_TRADES: _PaperColl(),
+    }
+    signal = {"symbol": "EURUSD", "action": "BUY", "entry_price": 1.1, "stop_loss": 1.09,
+              "take_profit": 1.12, "volume": 1.0, "strategy": "T"}
+    pos = run(eng.open_position(db, "a", signal))
+    trade = run(eng.close_position(db, pos["ticket"], 1.101, "TP", account_id_hint="a"))
+    balance = db[eng.COL_ACCOUNTS].docs[0]["balance"]
+    assert trade["profit"] == pytest.approx(100.0 - 6.0)  # 10 pips on 1 lot, full round-trip commission
+    assert balance - 10_000.0 == pytest.approx(trade["profit"])
+
+
+def test_usdchf_fallback_pip_value_is_not_undersized():
+    from trading.risk_manager import FALLBACK_SYMBOL_SPECS
+
+    tick_value, tick_size, _ = FALLBACK_SYMBOL_SPECS["USDCHF"]
+    assert tick_value / tick_size == pytest.approx(121_800)

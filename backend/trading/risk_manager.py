@@ -90,7 +90,7 @@ FALLBACK_SYMBOL_SPECS = {
     "AUDUSD":     (1.0,    0.00001, 0.0001),
     "NZDUSD":     (1.0,    0.00001, 0.0001),
     "USDCAD":     (1.0,    0.00001, 0.0001),
-    "USDCHF":     (1.0,    0.00001, 0.0001),
+    "USDCHF":     (1.218,  0.00001, 0.0001),  # measured on the account, 1.0 oversized lots by 22 %
     "USDJPY":     (0.655,  0.001,   0.01),
     "GBPJPY":     (0.655,  0.001,   0.01),
     "EURJPY":     (0.655,  0.001,   0.01),

@@ -65,9 +65,6 @@ class ValidationScheduler:
     async def _loop(self) -> None:
         while True:
             wait_secs = _seconds_until_next_run()
-            next_str  = datetime.now(timezone.utc) + __import__("datetime").timedelta(
-                seconds=wait_secs
-            )
             logger.info(
                 f"[Scheduler] Sleeping {wait_secs/3600:.1f}h "
                 f"until next validation run"
