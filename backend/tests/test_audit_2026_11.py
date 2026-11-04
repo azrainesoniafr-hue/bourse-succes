@@ -933,3 +933,12 @@ def test_settings_routes_refuse_unknown_keys_and_keep_the_password_out():
     finally:
         r.SettingsRepository = original
     assert saved == {"mt5_credentials": {"login": 1, "server": "s"}}
+
+
+def test_bridge_keeps_its_own_password_when_already_connected():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[2] / "mt5_bridge_service.py").read_text(encoding="utf-8")
+    branch = src[src.index("if account_info and account_info.login == request.account"):src.index('"message": "Already connected"')]
+    assert "request.password" not in branch  # never verified on this path, it would replace the good one
+    assert "time.time() >= _login_retry_at" in src

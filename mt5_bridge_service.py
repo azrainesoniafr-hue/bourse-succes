@@ -102,6 +102,8 @@ def _check_entry(volume: Any, sl: Any) -> None:
 
 # Global MT5 connection state
 _mt5_connected = False
+_login_retry_at = 0.0  # a refused login is not replayed on every poll: repeated failures can lock an account
+LOGIN_RETRY_COOLDOWN = 300
 _mt5_lock = asyncio.Lock()
 _mt5_credentials = {
     "account": os.getenv("MT5_LOGIN"),
@@ -336,9 +338,7 @@ async def connect_mt5(request: MT5LoginRequest):
             if account_info and account_info.login == request.account and account_info.server == request.server:
                 logger.info(f"[OK] Already connected to account {request.account}@{request.server}")
                 logger.info(f"   Balance: {account_info.balance}")
-                _mt5_credentials["account"] = str(request.account)
-                _mt5_credentials["password"] = request.password
-                _mt5_credentials["server"] = request.server
+                # This path never checks request.password: storing it could replace the good one.
                 _mt5_connected = True
                 return {
                     "success": True,
@@ -440,13 +440,13 @@ async def get_account_info():
     """Get current MT5 account information.
     Auto-reconnects if MT5 is not connected — launches MT5 if needed.
     """
-    global _mt5_connected
+    global _mt5_connected, _login_retry_at
 
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
 
     # ── Retry loop: try to connect up to 3 times with MT5 startup wait ──
-    if not _mt5_connected and _mt5_credentials.get("account") and _mt5_credentials.get("password"):
+    if not _mt5_connected and time.time() >= _login_retry_at and _mt5_credentials.get("account") and _mt5_credentials.get("password"):
         for attempt in range(3):
             logger.info(f"[INFO] Auto-reconnecting to MT5 (attempt {attempt + 1}/3)...")
 
@@ -486,7 +486,8 @@ async def get_account_info():
                 await asyncio.sleep(3)
 
     if not _mt5_connected:
-        raise HTTPException(status_code=400, detail="MT5 not connected — launched MT5 but connection failed after 3 attempts")
+        _login_retry_at = time.time() + LOGIN_RETRY_COOLDOWN
+        raise HTTPException(status_code=400, detail="MT5 not connected — no login attempt for the next 5 minutes")
 
     try:
         account_info = mt5.account_info()
@@ -520,13 +521,13 @@ async def post_account_info():
     """Get current MT5 account information (POST method for bridge_client compatibility).
     Same auto-reconnect logic as GET /mt5/account.
     """
-    global _mt5_connected
+    global _mt5_connected, _login_retry_at
 
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
 
     # Retry loop
-    if not _mt5_connected and _mt5_credentials.get("account") and _mt5_credentials.get("password"):
+    if not _mt5_connected and time.time() >= _login_retry_at and _mt5_credentials.get("account") and _mt5_credentials.get("password"):
         for attempt in range(3):
             logger.info(f"[INFO] POST /account_info auto-reconnect attempt {attempt+1}/3...")
             if not is_mt5_running():
@@ -565,6 +566,7 @@ async def post_account_info():
             await asyncio.sleep(3)
 
     if not _mt5_connected:
+        _login_retry_at = time.time() + LOGIN_RETRY_COOLDOWN
         raise HTTPException(status_code=503, detail="MT5 not connected")
 
     try:
