@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-import TradingChart from "@/components/TradingChart";
+import TradingChart, { priceDigits } from "@/components/TradingChart";
 import MetricsPanel from "@/components/MetricsPanel";
 import { replayMode } from "../replayMode.js";
 
@@ -717,7 +717,7 @@ const DetailedSignalView = ({ log, activeTimeframe, setActiveTimeframe, onSendTo
             </div>
             <div>
               <p className="text-[10px] text-gray-400 mb-1">Price</p>
-              <p className="text-white font-semibold text-sm">{formatFixed(log.current_price, 5)}</p>
+              <p className="text-white font-semibold text-sm">{formatFixed(log.current_price ?? log.entry_price, priceDigits(log.symbol))}</p>
             </div>
             <div>
               <p className="text-[10px] text-gray-400 mb-1">Timeframe (MTF)</p>
@@ -842,15 +842,15 @@ const DetailedSignalView = ({ log, activeTimeframe, setActiveTimeframe, onSendTo
             <div className="grid grid-cols-3 gap-2">
               <div className="bg-white/5 rounded border border-white/10 p-2">
                 <p className="text-[10px] text-gray-400 mb-0.5">Entry Price</p>
-                <p className="text-white text-sm font-semibold">{formatFixed(log.entry_price || log.current_price, 5)}</p>
+                <p className="text-white text-sm font-semibold">{formatFixed(log.entry_price || log.current_price, priceDigits(log.symbol))}</p>
               </div>
               <div className="bg-white/5 rounded border border-white/10 p-2">
                 <p className="text-[10px] text-gray-400 mb-0.5">Stop Loss</p>
-                <p className="text-red-400 text-sm font-semibold">{(log.stop_loss ?? log.stop_loss_price) ? formatFixed(log.stop_loss ?? log.stop_loss_price, 5) : "N/A"}</p>
+                <p className="text-red-400 text-sm font-semibold">{(log.stop_loss ?? log.stop_loss_price) ? formatFixed(log.stop_loss ?? log.stop_loss_price, priceDigits(log.symbol)) : "N/A"}</p>
               </div>
               <div className="bg-white/5 rounded border border-white/10 p-2">
                 <p className="text-[10px] text-gray-400 mb-0.5">Take Profit</p>
-                <p className="text-emerald-400 text-sm font-semibold">{(log.take_profit ?? log.take_profit_price) ? formatFixed(log.take_profit ?? log.take_profit_price, 5) : "N/A"}</p>
+                <p className="text-emerald-400 text-sm font-semibold">{(log.take_profit ?? log.take_profit_price) ? formatFixed(log.take_profit ?? log.take_profit_price, priceDigits(log.symbol)) : "N/A"}</p>
               </div>
             </div>
 

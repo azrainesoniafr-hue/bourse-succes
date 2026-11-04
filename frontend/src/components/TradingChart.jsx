@@ -23,7 +23,24 @@ const formatFixed = (value, digits = 2, fallback = 'N/A') => {
   return n === null ? fallback : n.toFixed(digits);
 };
 
+export const priceDigits = (symbol) => {
+  const s = String(symbol || '').toUpperCase();
+  if (s.includes('JPY') || s.includes('XAG')) return 3;
+  if (s.includes('XAU') || s.includes('OIL') || (s.startsWith('US') && !s.startsWith('USD'))) return 2;
+  return 5;
+};
+
+// Bars are stamped in broker time (New York + 7 h), signal logs in UTC.
+const brokerSeconds = (timestamp) => {
+  const text = String(timestamp || '');
+  const ms = Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(text) ? text : `${text}Z`);
+  if (Number.isNaN(ms)) return null;
+  const newYork = new Date(ms).toLocaleString('sv-SE', { timeZone: 'America/New_York' });
+  return Date.parse(`${newYork.replace(' ', 'T')}Z`) / 1000 + 7 * 3600;
+};
+
 const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null }) => {
+  const digits = priceDigits(log?.symbol);
   const chartContainerRef = useRef(null);
   const chartRef = useRef(null);
   const candlestickSeriesRef = useRef(null);
@@ -234,6 +251,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
 
   // Additional indicator data from API (VWAP, BB, Volume Profile)
   const [vwapValues, setVwapValues] = useState([]);
+  const [vwapStd, setVwapStd] = useState([]);
   const [bbUpper, setBbUpper] = useState([]);
   const [bbLower, setBbLower] = useState([]);
   const [bbBasis, setBbBasis] = useState([]);
@@ -423,6 +441,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
         setAtrValues(response.data.atr_values || []);
         setPremiumDiscount(response.data.premium_discount || null);
         setVwapValues(response.data.vwap_values || []);
+        setVwapStd(response.data.vwap_std || []);
         setBbUpper(response.data.bb_upper || []);
         setBbLower(response.data.bb_lower || []);
         setBbBasis(response.data.bb_basis || []);
@@ -511,8 +530,8 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
       wickDownColor: '#ef4444',
       priceFormat: {
         type: 'price',
-        precision: 5,
-        minMove: 0.00001,
+        precision: digits,
+        minMove: 10 ** -digits,
       },
     });
     candlestickSeriesRef.current = candlestickSeries;
@@ -540,14 +559,18 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
 
     // Entry signal marker (only for BUY/SELL, not HOLD)
     if (log.signal === 'BUY' || log.signal === 'SELL') {
-      const signalTime = fullData[Math.floor(fullData.length * 0.8)].time;
-      markers.push({
-        time: signalTime,
-        position: log.signal === 'BUY' ? 'belowBar' : 'aboveBar',
-        color: log.signal === 'BUY' ? '#10b981' : '#ef4444',
-        shape: log.signal === 'BUY' ? 'arrowUp' : 'arrowDown',
-        text: `${log.signal} @ ${formatFixed(log.current_price, 5)}`,
-      });
+      // No arrow when the signal is older than the bars on screen.
+      const signalSeconds = brokerSeconds(log.timestamp);
+      const signalBar = signalSeconds === null ? undefined : visibleData.filter(c => c.time <= signalSeconds).pop();
+      if (signalBar) {
+        markers.push({
+          time: signalBar.time,
+          position: log.signal === 'BUY' ? 'belowBar' : 'aboveBar',
+          color: log.signal === 'BUY' ? '#10b981' : '#ef4444',
+          shape: log.signal === 'BUY' ? 'arrowUp' : 'arrowDown',
+          text: `${log.signal} @ ${formatFixed(log.entry_price ?? log.current_price, digits)}`,
+        });
+      }
     }
 
     // ========== BOS EVENTS (TradingView style: label + short line) ==========
@@ -633,7 +656,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
         lineWidth: 4, // Thicker for better visibility
         lineStyle: 0, // solid
         axisLabelVisible: true,
-        title: `🛑 STOP LOSS ${formatFixed(slPrice, 5)}`,
+        title: `🛑 STOP LOSS ${formatFixed(slPrice, digits)}`,
       });
 
       // Add SL shaded zone (risk zone)
@@ -671,7 +694,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
         lineWidth: 4, // Thicker for better visibility
         lineStyle: 0,
         axisLabelVisible: true,
-        title: `🎯 TAKE PROFIT ${formatFixed(tpPrice, 5)}`,
+        title: `🎯 TAKE PROFIT ${formatFixed(tpPrice, digits)}`,
       });
 
       // Add TP shaded zone (profit zone)
@@ -708,7 +731,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
         lineWidth: 0,       // no visible line
         lineStyle: 2,
         axisLabelVisible: true,
-        title: `ENTRY ${formatFixed(entryPrice, 5)}`,
+        title: `ENTRY ${formatFixed(entryPrice, digits)}`,
       });
     }
 
@@ -863,11 +886,9 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
           for (let i = 0; i < visibleData.length; i++) {
             const idx = candlestickData.indexOf(candlestickData.find(c => c.time === visibleData[i].time));
             const vw = idx >= 0 ? vwapValues[idx] : null;
-            const bbVal = factor > 0 ? (bbUpper[idx] ?? null) : (bbLower[idx] ?? null);
-            if (vw !== null && bbVal !== null) {
-              const spread = bbVal - (bbBasis[idx] ?? vw);
-              const bandVal = vw + factor * spread / 2;
-              bandData.push({ time: visibleData[i].time, value: bandVal });
+            const std = idx >= 0 ? vwapStd[idx] : null;
+            if (vw !== null && vw !== undefined && std !== null && std !== undefined) {
+              bandData.push({ time: visibleData[i].time, value: vw + factor * std });
             }
           }
           if (bandData.length > 0) {
@@ -954,9 +975,9 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
             title,
           });
         };
-        addVPLevel(poc, '#facc15', `POC ${formatFixed(poc, 5)}`);
-        if (vah !== null && vah !== undefined) addVPLevel(vah, '#ef4444', `VAH ${formatFixed(vah, 5)}`);
-        if (val !== null && val !== undefined) addVPLevel(val, '#10b981', `VAL ${formatFixed(val, 5)}`);
+        addVPLevel(poc, '#facc15', `POC ${formatFixed(poc, digits)}`);
+        if (vah !== null && vah !== undefined) addVPLevel(vah, '#ef4444', `VAH ${formatFixed(vah, digits)}`);
+        if (val !== null && val !== undefined) addVPLevel(val, '#10b981', `VAL ${formatFixed(val, digits)}`);
       }
     }
 
@@ -980,7 +1001,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
             lineWidth: 1,
             lineStyle: 2,
             axisLabelVisible: true,
-            title: `${label} ${formatFixed(fibPrice, 5)}`,
+            title: `${label} ${formatFixed(fibPrice, digits)}`,
           });
         });
       }
@@ -1014,7 +1035,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
           lineWidth: 2,
           lineStyle: 2, // Dashed
           axisLabelVisible: true,
-          title: `EQ ${formatFixed(pd.equilibrium, 5)}`,
+          title: `EQ ${formatFixed(pd.equilibrium, digits)}`,
         });
 
         // Premium zone top (swing high)
@@ -1499,7 +1520,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
         chartRef.current = null;
       }
     };
-  }, [log, currentBarIndex, isDarkTheme, drawingMode, candlestickData, indicatorSettings, indicatorsSnapshot, fvgBullishZones, fvgBearishZones, obBullishZones, obBearishZones, eqhZones, eqlZones, atrValues, premiumDiscount, vwapValues, bbUpper, bbLower, bbBasis, volumeProfile]);
+  }, [log, currentBarIndex, isDarkTheme, drawingMode, candlestickData, indicatorSettings, indicatorsSnapshot, fvgBullishZones, fvgBearishZones, obBullishZones, obBearishZones, eqhZones, eqlZones, atrValues, premiumDiscount, vwapValues, vwapStd, bbUpper, bbLower, bbBasis, volumeProfile]);
 
   // ========== FEATURE 4: PLAYBACK CONTROLS ==========
   const handlePlayPause = () => {
@@ -1867,16 +1888,16 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
       {indicatorSettings.showVolumeProfile && volumeProfile && volumeProfile.poc !== null && (
         <div className="flex items-center gap-3 px-4 py-2">
           <span className="px-3 py-1 rounded-full text-xs font-bold bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">
-            POC {formatFixed(volumeProfile.poc, 5)}
+            POC {formatFixed(volumeProfile.poc, digits)}
           </span>
           {volumeProfile.vah !== null && (
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-red-500/20 text-red-400 border border-red-500/30">
-              VAH {formatFixed(volumeProfile.vah, 5)}
+              VAH {formatFixed(volumeProfile.vah, digits)}
             </span>
           )}
           {volumeProfile.val !== null && (
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-500/20 text-green-400 border border-green-500/30">
-              VAL {formatFixed(volumeProfile.val, 5)}
+              VAL {formatFixed(volumeProfile.val, digits)}
             </span>
           )}
         </div>
@@ -1896,7 +1917,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
             Fib Level: {formatFixed(fibLevelPct, 1, 'N/A')}%
           </span>
           <span className="text-xs text-gray-500">
-            Range: {formatFixed(premiumDiscount.swing_low, 5)} — {formatFixed(premiumDiscount.swing_high, 5)}
+            Range: {formatFixed(premiumDiscount.swing_low, digits)} — {formatFixed(premiumDiscount.swing_high, digits)}
           </span>
         </div>
       )}
@@ -1906,7 +1927,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
         <div className="grid grid-cols-3 gap-3 p-4 bg-white/5 rounded-lg border border-white/10">
           <div className="text-center">
             <p className="text-xs text-gray-400 mb-1">Stop Loss</p>
-            <p className="text-red-400 font-semibold">{formatFixed(slPrice, 5)}</p>
+            <p className="text-red-400 font-semibold">{formatFixed(slPrice, digits)}</p>
             <p className="text-xs text-gray-500 mt-1">
               {slDistancePct}
             </p>
@@ -1914,13 +1935,15 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
           <div className="text-center border-l border-r border-white/10">
             <p className="text-xs text-gray-400 mb-1">Risk/Reward</p>
             <p className="text-blue-400 font-semibold text-lg">{rrRatio !== null ? `1:${formatFixed(rrRatio, 1)}` : 'N/A'}</p>
-            <p className="text-xs text-gray-500 mt-1">
-              Risk: €{formatFixed(riskAmount, 2)} → Profit: €{potentialProfit}
-            </p>
+            {riskAmount !== null && (
+              <p className="text-xs text-gray-500 mt-1">
+                Risk: ${formatFixed(riskAmount, 2)} → Profit: ${potentialProfit}
+              </p>
+            )}
           </div>
           <div className="text-center">
             <p className="text-xs text-gray-400 mb-1">Take Profit</p>
-            <p className="text-emerald-400 font-semibold">{formatFixed(tpPrice, 5)}</p>
+            <p className="text-emerald-400 font-semibold">{formatFixed(tpPrice, digits)}</p>
             <p className="text-xs text-gray-500 mt-1">
               {tpDistancePct}
             </p>
@@ -1943,25 +1966,25 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
             </div>
             <div>
               <p className="text-gray-400">Open</p>
-              <p className="text-white">{formatFixed(selectedBar.open, 5)}</p>
+              <p className="text-white">{formatFixed(selectedBar.open, digits)}</p>
             </div>
             <div>
               <p className="text-gray-400">High</p>
-              <p className="text-emerald-400">{formatFixed(selectedBar.high, 5)}</p>
+              <p className="text-emerald-400">{formatFixed(selectedBar.high, digits)}</p>
             </div>
             <div>
               <p className="text-gray-400">Low</p>
-              <p className="text-red-400">{formatFixed(selectedBar.low, 5)}</p>
+              <p className="text-red-400">{formatFixed(selectedBar.low, digits)}</p>
             </div>
             <div>
               <p className="text-gray-400">Close</p>
-              <p className="text-white font-semibold">{formatFixed(selectedBar.close, 5)}</p>
+              <p className="text-white font-semibold">{formatFixed(selectedBar.close, digits)}</p>
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-blue-500/30">
             <p className="text-xs text-gray-400">💡 What signal would be generated here?</p>
             <p className="text-xs text-gray-300 mt-1">
-              At this bar, indicators show: MA Fast={formatFixed(indicators.ma_fast, 5)}, MA Slow={formatFixed(indicators.ma_slow, 5)}
+              At this bar, indicators show: MA Fast={formatFixed(indicators.ma_fast, digits)}, MA Slow={formatFixed(indicators.ma_slow, digits)}
             </p>
           </div>
         </div>

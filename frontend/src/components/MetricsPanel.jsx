@@ -70,10 +70,10 @@ const MetricsPanel = () => {
     );
   }
 
-  if (error || !metrics || !metrics.metrics) {
+  if (error || !metrics || !metrics.metrics || !metrics.metrics.total_trades) {
     return (
       <div className="flex items-center gap-3 px-4 py-2 bg-white/5 rounded-lg border border-white/10">
-        <span className="text-xs text-gray-500">No performance data available</span>
+        <span className="text-xs text-gray-500">No closed live trades in the last 30 days</span>
       </div>
     );
   }

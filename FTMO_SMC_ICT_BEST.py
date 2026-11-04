@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 INITIAL_CAPITAL = 100000
 RISK_PER_TRADE = 0.01  # 1% du capital par trade
+MIN_RR = 3.0  # lu par print_strategy_summary et calculate_sl_tp_adaptive (sans appelant), etait absent
 BLOCKED_DAYS = [6]  # Dimanche = pas de trading
 DEFAULT_ENTRY_TYPE = 'LIMIT_PULLBACK'  # LIMIT par défaut (meilleur résultat)
 

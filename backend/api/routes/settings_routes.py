@@ -27,15 +27,15 @@ async def set_mt5_credentials(
         # Save to database if available
         if db is not None:
             settings_repo = SettingsRepository(db)
+            # The password stays out of the database: nothing reads it back, /mt5/connect receives it directly.
             await settings_repo.set_setting("mt5_credentials", {
                 "login": request.login,
-                "password": request.password,
                 "server": request.server
             })
         
         return {
             "success": True,
-            "message": "MT5 credentials saved"
+            "message": "MT5 login and server saved (password not stored)"
         }
         
     except Exception as e:
@@ -157,8 +157,12 @@ async def update_settings(
         raise HTTPException(status_code=503, detail="Database not available")
     
     try:
+        unknown = sorted(set(settings) - set(_app_settings))
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown settings: {unknown}")
+
         settings_repo = SettingsRepository(db)
-        
+
         for key, value in settings.items():
             await settings_repo.set_setting(key, value)
         
@@ -166,7 +170,9 @@ async def update_settings(
             "success": True,
             "message": f"Updated {len(settings)} settings"
         }
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating settings: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -216,6 +222,9 @@ async def save_settings_simple(
     POST /api/settings — persist flat settings object.
     """
     global _app_settings
+    unknown = sorted(set(body) - set(_app_settings))
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown settings: {unknown}")
     _app_settings = {**_app_settings, **body}
 
     if db is not None:

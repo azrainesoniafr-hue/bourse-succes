@@ -1,38 +1,39 @@
 # ============================================
 # MSI-Meta5 Trading System v2.0 Dependencies
+# Direct dependencies pinned to the image of 2026-11-04. shortcut: transitive ones stay free, lock them if a rebuild drifts.
 # ============================================
 
 # ----------------
 # Core Framework
 # ----------------
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-python-dotenv>=1.0.0
+fastapi==0.162.0
+uvicorn[standard]==0.54.0
+python-dotenv==1.2.4
 
 # ----------------
 # Validation & Settings
 # ----------------
-pydantic>=2.5.0
-pydantic-settings>=2.1.0
+pydantic==2.14.2
+pydantic-settings==2.16.2
 
 # ----------------
 # Data Processing
 # ----------------
-numpy>=1.24.0
-pandas>=2.0.0
-python-dateutil>=2.8.0
+numpy==2.4.6
+pandas==3.1.0
+python-dateutil==4.0.0
 
 # ----------------
 # Database
 # ----------------
-motor>=3.3.0  # Async MongoDB driver
-pymongo>=4.6.0  # MongoDB driver
+motor==3.7.1  # Async MongoDB driver
+pymongo==4.19.0  # MongoDB driver
 
 # ----------------
 # HTTP Clients
 # ----------------
-aiohttp>=3.9.0  # Async HTTP client for MT5 Bridge
-requests>=2.31.0  # Sync HTTP client (fallback)
+aiohttp==3.14.5  # Async HTTP client for MT5 Bridge
+requests==2.34.2  # Sync HTTP client (fallback)
 
 # ----------------
 # MetaTrader 5 Integration
@@ -43,20 +44,20 @@ requests>=2.31.0  # Sync HTTP client (fallback)
 # ----------------
 # Chart Generation (Telegram bot)
 # ----------------
-matplotlib>=3.7.0
-mplfinance>=0.12.10b0
+matplotlib==3.11.2
+mplfinance==0.12.10b0
 
 # ----------------
 # Optional Features
 # ----------------
 # Web scraping (lightweight only - playwright excluded for Docker compatibility)
-beautifulsoup4>=4.12.0
+beautifulsoup4==4.15.0
 
 # Machine Learning (optional)
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch>=2.1.0,<3  # CPU build; sentiment filter (FinBERT) and neural strategies
-transformers>=4.40,<6
-scikit-learn>=1.3.0  # QNN_REGIME RandomForest regime detection
+torch==2.15.0+cpu  # CPU build; sentiment filter (FinBERT) and neural strategies
+transformers==5.22.1
+scikit-learn==1.9.1  # QNN_REGIME RandomForest regime detection
 # ----------------
 # Development Tools (optional)
 # ----------------

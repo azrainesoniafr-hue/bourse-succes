@@ -22,6 +22,10 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(mes
 # Ajouter backend au path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "backend"))
 
+# Environment wins over secrets.env: this test sends fake trades and must never reach Telegram.
+os.environ["TELEGRAM_BOT_TOKEN"] = ""
+os.environ["TELEGRAM_CHAT_ID"] = ""
+
 from post_trade_notifier import send_detailed_analysis
 from ai_analysis_scheduler import AIAnalysisScheduler
 from post_trade_notifier import build_analysis

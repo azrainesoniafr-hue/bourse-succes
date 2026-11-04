@@ -810,3 +810,126 @@ def test_signal_metadata_can_be_stored_in_mongodb():
     assert sig.metadata == {"a": True, "b": [1.5], "c": {"d": 2}}
     bson.encode(sig.metadata)
     assert StrategySignal(signal=Signal.HOLD, confidence=0).metadata == {}
+
+
+def test_simulation_keeps_its_own_daily_caps():
+    from strategies.strategy_factory import StrategyFactory, in_simulation
+    import strategies.implementations.rsi_strategy as rsi
+    import strategies.implementations.choon_scalp_strategy as choon
+
+    StrategyFactory._scope_daily_state()
+    rsi._daily_signals["live"] = 3
+    choon._DailyState.get("EURUSD", "2026-01-01")["trades"] = 2
+
+    def simulated_day():
+        assert "live" not in rsi._daily_signals
+        rsi._daily_signals["simulated"] = 1
+        choon._DailyState.get("EURUSD", "2020-01-01")
+        choon._DailyState.cleanup_old("2020-01-01")
+        StrategyFactory.reset_strategy_daily_state()
+        assert len(rsi._daily_signals) == 0
+
+    in_simulation(simulated_day)()
+    assert rsi._daily_signals["live"] == 3 and "simulated" not in rsi._daily_signals
+    assert choon._DailyState.get("EURUSD", "2026-01-01")["trades"] == 2
+    del rsi._daily_signals["live"]
+
+
+def test_tjr_h4_sweep_reads_the_last_closed_candle():
+    import pandas as pd
+    from strategies.strategy_factory import StrategyFactory
+
+    tjr = StrategyFactory.create("TJR", "EURUSD", 15)
+    rows = [(1.10, 1.1010, 1.0990, 1.1000)] * 30
+    rows[20] = (1.10, 1.1050, 1.0990, 1.1000)  # swing high
+    rows[-1] = (1.1000, 1.1060, 1.0999, 1.1001)  # closed candle: wick above it, close back below
+    df = pd.DataFrame(rows, columns=["open", "high", "low", "close"],
+                      index=pd.date_range("2024-01-01", periods=30, freq="4h"))
+    sweep = tjr._detect_h4_sweep(df)
+    assert sweep["swept"] and sweep["direction"] == "SELL" and sweep["invalidation"] == 1.1060
+
+
+def test_momentum_median_of_three_symbols_holds():
+    import numpy as np
+    import pandas as pd
+    from datetime import datetime, timezone
+    from strategies.strategy_factory import StrategyFactory
+
+    idx = pd.date_range("2023-01-01", periods=400, freq="1D")
+    frame = lambda slope: pd.DataFrame({"close": 100 * np.exp(slope * np.arange(400))}, index=idx)
+    mom = StrategyFactory.create("MOMENTUM_CROSS_ASSET", "B", 15)
+    sig = mom.analyze(
+        frame(0.001), symbol="B", df_d1=frame(0.001),
+        df_basket={"A": frame(0.0), "C": frame(0.002)},
+        current_time=datetime(2024, 6, 1, 0, tzinfo=timezone.utc),
+    )
+    assert sig.signal.value == "HOLD" and any("both lists" in r for r in sig.reasons)
+
+
+def test_qnn_one_class_model_stays_neutral(monkeypatch):
+    import numpy as np
+    import pandas as pd
+    from strategies.implementations import qnn_regime_strategy as q
+
+    rng = np.random.default_rng(1)
+    close = 1.1 + np.cumsum(rng.normal(0, 0.001, 600))
+    df = pd.DataFrame({"open": close, "high": close + 0.002, "low": close - 0.002, "close": close, "tick_volume": 100.0},
+                      index=pd.date_range("2024-01-01", periods=600, freq="4h"))
+    monkeypatch.setattr(q, "_train_or_load", lambda *a, **k: (object(), 0.5, [0]))
+    assert q._predict_regime_uncached("EURUSD", df, precomputed=False) == (0, 0.5)
+
+
+def test_vwap_resets_each_day_and_weights_by_tick_volume():
+    from api.routes.live_trading_routes import _vwap_series
+
+    day = 86400
+    candles = [
+        {"time": day, "high": 10.0, "low": 10.0, "close": 10.0, "tick_volume": 1},
+        {"time": day + 900, "high": 20.0, "low": 20.0, "close": 20.0, "tick_volume": 3},
+        {"time": 2 * day, "high": 30.0, "low": 30.0, "close": 30.0, "tick_volume": 5},
+    ]
+    values, stds = _vwap_series(candles)
+    assert values == [10.0, 17.5, 30.0]
+    assert stds[0] == 0.0 and abs(stds[1] - 18.75 ** 0.5) < 1e-9 and stds[2] == 0.0
+
+
+def test_volume_profile_finds_where_the_volume_traded():
+    from api.routes.live_trading_routes import _volume_profile
+
+    bar = lambda low, high, vol: {"low": low, "high": high, "tick_volume": vol}
+    vp = _volume_profile([bar(100.0, 124.0, 24)] + [bar(110.0, 110.5, 100)] * 5)
+    assert 110.0 <= vp["poc"] <= 111.0
+    assert vp["val"] <= vp["poc"] <= vp["vah"]
+    assert _volume_profile([]) == {"poc": None, "vah": None, "val": None}
+
+
+def test_settings_routes_refuse_unknown_keys_and_keep_the_password_out():
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    from api.routes import settings_routes as r
+
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(r.save_settings_simple({"mt5_password": "x"}, None))
+    assert e.value.status_code == 400
+
+    saved = {}
+
+    class Repo:
+        def __init__(self, db):
+            pass
+
+        async def set_setting(self, key, value):
+            saved[key] = value
+
+    original = r.SettingsRepository
+    r.SettingsRepository = Repo
+    try:
+        req = type("R", (), {"login": 1, "password": "secret", "server": "s"})()
+        asyncio.run(r.set_mt5_credentials(req, object()))
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(r.update_settings({"mt5_credentials": {"password": "x"}}, object()))
+        assert e.value.status_code == 400
+    finally:
+        r.SettingsRepository = original
+    assert saved == {"mt5_credentials": {"login": 1, "server": "s"}}

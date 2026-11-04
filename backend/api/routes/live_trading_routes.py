@@ -788,6 +788,58 @@ async def get_test_trade_status(
 # Candles endpoint for TradingChart
 # ================================================================
 
+def _vwap_series(candles):
+    """VWAP of the broker day on typical price, weighted by tick volume, with its standard deviation."""
+    values, stds = [], []
+    day = None
+    price_vol = vol_sum = price2_vol = 0.0
+    for c in candles:
+        if c["time"] // 86400 != day:
+            day = c["time"] // 86400
+            price_vol = vol_sum = price2_vol = 0.0
+        typical = (c["high"] + c["low"] + c["close"]) / 3
+        vol = float(c.get("tick_volume") or 1)
+        price_vol += typical * vol
+        price2_vol += typical * typical * vol
+        vol_sum += vol
+        vwap = price_vol / vol_sum
+        values.append(vwap)
+        stds.append(max(price2_vol / vol_sum - vwap * vwap, 0.0) ** 0.5)
+    return values, stds
+
+
+def _volume_profile(candles, bins=24):
+    """POC, VAH and VAL from tick volume spread evenly over the price range of each bar."""
+    if not candles:
+        return {"poc": None, "vah": None, "val": None}
+    low = min(c["low"] for c in candles)
+    high = max(c["high"] for c in candles)
+    if high <= low:
+        return {"poc": low, "vah": low, "val": low}
+    width = (high - low) / bins
+    volume = [0.0] * bins
+    for c in candles:
+        first = min(int((c["low"] - low) / width), bins - 1)
+        last = min(int((c["high"] - low) / width), bins - 1)
+        share = float(c.get("tick_volume") or 1) / (last - first + 1)
+        for i in range(first, last + 1):
+            volume[i] += share
+    poc = max(range(bins), key=volume.__getitem__)
+    lo, hi = poc, poc
+    covered = volume[poc]
+    target = sum(volume) * 0.70
+    while covered < target:
+        below = volume[lo - 1] if lo > 0 else -1.0
+        above = volume[hi + 1] if hi < bins - 1 else -1.0
+        if above >= below:
+            hi += 1
+            covered += above
+        else:
+            lo -= 1
+            covered += below
+    return {"poc": low + (poc + 0.5) * width, "vah": low + (hi + 1) * width, "val": low + lo * width}
+
+
 @router.get("/candles/{symbol}")
 async def get_candles(
     symbol: str,
@@ -1313,12 +1365,9 @@ async def get_candles(
         atr_values = []
         ma_fast_values = []
         ma_slow_values = []
-        vwap_accum = 0.0
-        vol_accum = 0.0
         bb_upper = []
         bb_lower = []
         bb_basis = []
-        vwap_values = []
         for i in range(len(candles)):
             hi, lo, cl = candles[i]["high"], candles[i]["low"], candles[i]["close"]
             tr = max(hi - lo, abs(hi - candles[i - 1]["close"]) if i > 0 else 0, abs(lo - candles[i - 1]["close"]) if i > 0 else 0)
@@ -1337,11 +1386,6 @@ async def get_candles(
             else:
                 ma_slow_values.append(sum(candles[j]["close"] for j in range(i - 49, i + 1)) / 50)
 
-            bar_vol = 1.0
-            vwap_accum += cl * bar_vol
-            vol_accum += bar_vol
-            vwap_values.append(vwap_accum / vol_accum if vol_accum > 0 else cl)
-
             if i < 19:
                 bb_basis.append(None)
                 bb_upper.append(None)
@@ -1357,29 +1401,11 @@ async def get_candles(
             candles[i]["atr"] = atr_values[-1]
             candles[i]["ma_fast"] = ma_fast_values[-1]
             candles[i]["ma_slow"] = ma_slow_values[-1]
-            candles[i]["vwap"] = vwap_values[-1]
 
-        # Volume Profile (last 100 bars): POC, VAH, VAL
-        vp_candles = candles[-100:] if len(candles) >= 100 else candles
-        price_bins = {}
-        for c in vp_candles:
-            bin_key = round(c["close"], 5)
-            price_bins[bin_key] = price_bins.get(bin_key, 0) + 1
-        if price_bins:
-            max_vol_price = max(price_bins, key=price_bins.get)
-            sorted_prices = sorted(price_bins.items(), key=lambda x: x[1], reverse=True)
-            total_vol = sum(price_bins.values())
-            cum_vol = 0
-            vp_low = max_vol_price
-            vp_high = max_vol_price
-            for price, vol in sorted_prices:
-                cum_vol += vol
-                if cum_vol <= total_vol * 0.70:
-                    vp_low = min(vp_low, price)
-                    vp_high = max(vp_high, price)
-            vp_data = {"poc": max_vol_price, "vah": vp_high, "val": vp_low}
-        else:
-            vp_data = {"poc": None, "vah": None, "val": None}
+        vwap_values, vwap_std = _vwap_series(candles)
+        for candle, vwap in zip(candles, vwap_values):
+            candle["vwap"] = vwap
+        vp_data = _volume_profile(candles[-100:])
 
         # ===== BOS/CHoCH Detection as Events (like TradingView) =====
         bos_events = []
@@ -1550,6 +1576,7 @@ async def get_candles(
                 "sweep_events": sweep_events,
             },
             "vwap_values": vwap_values,
+            "vwap_std": vwap_std,
             "bb_upper": bb_upper,
             "bb_lower": bb_lower,
             "bb_basis": bb_basis,
