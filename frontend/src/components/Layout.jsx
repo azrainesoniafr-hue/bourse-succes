@@ -12,7 +12,7 @@ const Layout = () => {
     const check = async () => {
       try {
         const { data } = await axios.get(`${process.env.REACT_APP_BACKEND_URL}/api/mt5/status`);
-        setMt5Connected(data?.health?.connected === true);
+        setMt5Connected(data?.connected === true);
       } catch {
         setMt5Connected(false);
       }
