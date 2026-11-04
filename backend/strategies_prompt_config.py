@@ -84,7 +84,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "RSI Mean Reversion — classic momentum strategy. "
             "Entry when RSI(14) reaches extreme (<30 BUY / >70 SELL) and reverses. "
             "H4 EMA50 confirms higher timeframe direction. "
-            "SL = ATR×1.5, TP = ATR×3.0 (RR=2:1). "
+            "SL = ATR×1.5, TP = ATR×3.5 (RR≈2.3:1). "
             "Sessions: London+NY only, max 2 trades/day."
         ),
         "indicators": [
@@ -105,7 +105,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Did RSI cross back through the threshold on the signal candle, confirming momentum shift?",
             "Is the H4 EMA50 direction aligned with the trade?",
             "Is the candle pattern at entry a valid reversal signal (hammer, engulfing, etc.)?",
-            "Is the SL placed beyond ATR×1.5 and TP at ATR×3.0, giving a clean 2:1 RR?",
+            "Is the SL placed beyond ATR×1.5 and TP at ATR×3.5, giving about 2.3:1 RR?",
         ],
     },
 
@@ -588,9 +588,9 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
 
     "SMC_ICT_BOOST": {
         "description": (
-            "SMC_ICT_BOOST — same pipeline as SMC_ICT with lowered confidence threshold (35 vs 50). "
+            "SMC_ICT_BOOST — same pipeline as SMC_ICT_LIQUIDITY. "
             "Multi-TF: H4 bias → M15 confluence → M5 entry. "
-            "More signals than SMC_ICT_BEST (lower quality filter). "
+            "Its min_confidence attribute (35) is never read, so it applies no extra filter. "
             "Same indicators and levels as SMC_ICT."
         ),
         "indicators": [
@@ -617,9 +617,9 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
 
     "SMC_ICT_BEST": {
         "description": (
-            "SMC_ICT_BEST — same pipeline as SMC_ICT with raised confidence threshold (50). "
-            "Most selective version of the SMC_ICT family. "
-            "Same indicators as SMC_ICT but only takes the highest-confidence setups."
+            "SMC_ICT_BEST — same pipeline as SMC_ICT_LIQUIDITY. "
+            "Its min_confidence attribute (50) is never read, so it applies no extra filter. "
+            "Same indicators as SMC_ICT."
         ),
         "indicators": [
             "H4 EMA50",
@@ -684,7 +684,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP4: RSI not extreme at entry. "
             "STEP5: M5 displacement candle body >1× ATR. "
             "SL = ATR-based beyond swing; TP = RR ≥2.5. "
-            "Max 2/day/symbol. Kill-switch if daily DD >3%."
+            "Max 1/day/symbol."
         ),
         "indicators": [
             "H4 RandomForest regime (BULL/BEAR/NEUTRAL)",
@@ -761,8 +761,8 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP2: H4 RSI divergence (price makes new H/L, RSI doesn't confirm). "
             "STEP3: H1 MACD cross in bias direction. "
             "Entry at H4 candle close after divergence confirmed. "
-            "TP system: 33% at 1:1.5 / 33% at 1:3 / 34% trailing SMA20 H4. "
-            "SL: last H4 major swing. Risk: 0.75%/trade."
+            "TP: the order carries TP1 (1:1.5) only; TP2, TP3 and the SMA20 are reported, no partial close or trailing exists. "
+            "SL: last H4 major swing."
         ),
         "indicators": [
             "H4 RSI(14) (COT proxy)",
@@ -770,7 +770,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "H4 RSI divergence",
             "H1 MACD cross",
             "H4 net displacement (momentum proxy)",
-            "H4 SMA20 (trailing TP)",
+            "H4 SMA20 (reported, not used to exit)",
         ],
         "key_levels": [
             "H4 RSI divergence point",
@@ -783,7 +783,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Was H1 MACD crossed in the bias direction at the trigger candle?",
             "Was the entry on a H4 candle close (not an intrabar signal)?",
             "Was the SL placed at the last major H4 swing — not too tight?",
-            "Was TP1 hit at the 1:1.5 target — and was the 3-way TP system managed correctly?",
+            "Was TP1 hit at the 1:1.5 target?",
         ],
     },
 
@@ -800,8 +800,8 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "  4. Price > SMA(200) — long-term uptrend intact "
             "Entry: market at candle close when all conditions met. "
             "SL: 2× ATR(14) below entry. "
-            "TP: RSI(4) crosses above 60. "
-            "Time-stop: force close after 10 candles. "
+            "TP: fixed at 2× the SL distance; paper trading also closes when RSI(4) > 60. "
+            "No time-stop is implemented. "
             "LONG ONLY — no shorting."
         ),
         "indicators": [
@@ -817,14 +817,14 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "RSI(14) < 45 (medium)",
             "Price > SMA(200) (trend intact)",
             "ATR×2 SL distance",
-            "RSI(4) crossing 60 (TP trigger)",
+            "RSI(4) crossing 60 (paper trading exit only)",
         ],
         "checklist": [
             "Were ALL 4 conditions met simultaneously: RSI(2)<10, RSI(4)<30, RSI(14)<45, price>SMA200?",
             "Was price above the SMA(200) on H4/D1, confirming the long-term uptrend?",
             "Was the entry at a candle close (not an intrabar signal)?",
             "Was the SL placed at exactly 2× ATR below entry — not widened by the strategy?",
-            "Did the TP trigger fire (RSI(4) crossed above 60) or did the time-stop close the trade first?",
+            "Did the fixed TP or the SL close the trade, or (paper only) RSI(4) crossing above 60?",
         ],
     },
 
@@ -834,15 +834,14 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "MOMENTUM_CROSS_ASSET": {
         "description": (
             "Momentum Cross-Asset — monthly rebalancing strategy. "
-            "Rank 6 symbols by 12-1 momentum: "
+            "Rank 11 symbols by 12-1 momentum: "
             "  TOP 2  → LONG "
             "  BOTTOM 2 → SHORT "
             "  Middle → HOLD "
             "Momentum = (Price[t-21] - Price[t-252]) / Price[t-252]. "
             "Rebalance: day 1 of each month at hour 0 UTC only. "
             "Max 2 positions at a time. "
-            "SL: 3% stop, TP: 9% target (3:1 RR). "
-            "Risk: 0.5%/position. MongoDB prevents duplicate signals same month."
+            "SL: 3% stop, TP: 9% target (3:1 RR)."
         ),
         "indicators": [
             "12-1 momentum (252-day return)",
@@ -858,7 +857,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
         "checklist": [
             "Was this trade triggered on day 1 of the month at hour 0 UTC (the only valid entry window)?",
             "Was the symbol correctly ranked in the TOP 2 (LONG) or BOTTOM 2 (SHORT) for the month?",
-            "Was this a duplicate signal for the same month (MongoDB rebalance guard)?",
+            "Was this a duplicate signal for the same month?",
             "Was the 3% SL placed correctly (was the stop-loss exactly 3% from entry)?",
             "Was the 9% TP (3:1 RR) targeted — and was it achieved or did the market reverse first?",
         ],
@@ -905,13 +904,13 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     # ══════════════════════════════════════════════════════════════════════
     "STATISTICAL_ARBITRAGE": {
         "description": (
-            "Statistical Arbitrage — market-neutral basket correlation strategy. "
-            "3 baskets: forex (EURUSD, GBPUSD...), metals (XAUUSD, XAGUSD), indices (NAS100, US30). "
+            "Statistical Arbitrage — single-leg z-score mean reversion against a basket (no hedge leg, so not market-neutral). "
+            "3 baskets: forex (EURUSD, GBPUSD...), metals (XAUUSD, XAGUSD), indices (US100.cash, US30.cash). "
             "Compute 20-bar z-score of each symbol vs basket mean return. "
             "z > +Z_ENTRY → overperformer → SELL. z < -Z_ENTRY → underperformer → BUY. "
             "SL = ATR×1.5, TP = ATR×3.0 (1:2 RR). "
             "Operates on H1 (or H1 fallback). "
-            "Note: currently DISABLED (0W/11L on 24 Feb). Re-enable after review."
+            "Note: disabled in paper trading (0W/11L on 24 Feb)."
         ),
         "indicators": [
             "Rolling 20-bar z-score vs basket mean",
@@ -940,8 +939,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "CHOON_SCALP": {
         "description": (
             "Choon Scalp — high-frequency scalping. "
-            "Daily pip target: +200 pips → stop immediately. "
-            "Daily loss limit: -100 pips → stop immediately. "
+            "Max 3 trades/day. The +200/-100 pip daily limits never trigger: pips are never recorded. "
             "STEP1: H1 EMA20 bias. STEP2: H1 2 nearest S/R levels. "
             "STEP3: M5 BB(20,2) outer touch + RSI(14) divergence. "
             "STEP4: M5 next candle body in reversal direction. "
@@ -968,7 +966,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Was the M5 candle at the BB outer band with RSI divergence — a clear reversal setup?",
             "Was the entry triggered on the NEXT candle after the divergence, not the same candle?",
             "Was the 1:1 RR (10-15 pip SL/TP) achieved — or did the market retrace after the entry candle?",
-            "Was the daily pip limit (+200 or -100) respected — was this the last allowed trade of the day?",
+            "Was this trade within the limit of 3 trades per day?",
         ],
     },
 
@@ -977,14 +975,13 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     # ══════════════════════════════════════════════════════════════════════
     "PEPIJN_PYRAMID": {
         "description": (
-            "Pepijn Pyramid — momentum swing + pyramiding. "
+            "Pepijn Pyramid — momentum swing. "
             "STEP1: H4 BOS direction (market structure bias). "
             "STEP2: H1: FVG or OB in bias direction (wait 15-30min after session open). "
             "STEP3: M5 CHoCH for precise entry. "
-            "Pyramiding levels: P1=1% at entry → P2=+0.5% at +1R → P3=+0.5% at +2R. "
-            "At +3R: close 50% of total position. "
+            "The pyramid levels (+1R, +2R, 50% close at +3R) are reported only: nothing adds to or partly closes the position. "
             "SL: below last M5 swing low (long) / above swing high (short). "
-            "TP: next H4 liquidity pool. Risk: 1% initial. "
+            "TP: next H4 liquidity pool. "
             "Sessions: London (wait 15min after open) / NY (wait 15min after 9:30 EST)."
         ),
         "indicators": [
@@ -999,14 +996,14 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "H1 FVG/OB zone",
             "M5 CHoCH",
             "H4 swing high/low",
-            "+1R / +2R pyramid targets",
+            "+1R / +2R levels (reported only)",
         ],
         "checklist": [
             "Was H4 clearly showing a BOS in the trade direction?",
             "Was the H1 FVG/OB zone identified and the entry triggered at or near that zone?",
             "Was the M5 CHoCH confirmed before entry?",
-            "Was the pyramid sizing correct: 1% at P1, +0.5% at P2, +0.5% at P3 — and was P2/P3 added at the right R-multiples?",
-            "Was 50% of the position closed at +3R as per the pyramid rules?",
+            "Was the SL below the last M5 swing low (long) or above the last M5 swing high (short)?",
+            "Did price reach +1R, +2R or +3R before the trade closed?",
         ],
     },
 
@@ -1022,7 +1019,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP4 (M5): direction via price vs BB midline + RSI(14). "
             "STEP5 (H4): EMA20 trend alignment bonus (+12 confidence if aligned). "
             "Entry at M5 close. SL = ATR×0.5. TP = ATR×1.5 (RR=3.0). "
-            "Max 5/day/symbol. Risk: 0.5%/trade."
+            "Max 5/day/symbol."
         ),
         "indicators": [
             "H4 Volatility Regime (HIGH / NORMAL / LOW)",
@@ -1099,6 +1096,11 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
 
 STRATEGIES_CONFIG["FTMO_SMC_ICT_BEST"] = STRATEGIES_CONFIG["SMC_ICT_BEST"]
 STRATEGIES_CONFIG["GAMMA_SCALPING"]    = STRATEGIES_CONFIG["BB_SQUEEZE_SCALPING"]
+# Callers look up the upper-cased factory name
+STRATEGIES_CONFIG["MOVINGAVERAGE"]      = STRATEGIES_CONFIG["MovingAverage"]
+STRATEGIES_CONFIG["VOLUMEPROFILE_FTMO"] = STRATEGIES_CONFIG["VOLUME_PROFILE_FTMO"]
+STRATEGY_TIMEFRAMES["MOVINGAVERAGE"]      = STRATEGY_TIMEFRAMES["MovingAverage"]
+STRATEGY_TIMEFRAMES["VOLUMEPROFILE_FTMO"] = STRATEGY_TIMEFRAMES["VOLUME_PROFILE_FTMO"]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # DEFAULT — fallback pour stratégies inconnues
@@ -1213,9 +1215,7 @@ def build_analysis_prompt(trade_data: Dict) -> str:
     raw_strategy = str(trade_data.get("strategy", "")).strip()
     strategy    = raw_strategy.upper()
 
-    config = (STRATEGIES_CONFIG.get(strategy)
-              or STRATEGIES_CONFIG.get(strategy.replace("_", "_"))
-              or DEFAULT_STRATEGY_CONFIG)
+    config = STRATEGIES_CONFIG.get(strategy) or DEFAULT_STRATEGY_CONFIG
 
     if strategy and strategy not in STRATEGIES_CONFIG:
         import logging
@@ -1227,6 +1227,10 @@ def build_analysis_prompt(trade_data: Dict) -> str:
     # ── Normalize key names (handles both naming conventions) ─────────────
     def _f(key: str):
         return _safe(trade_data.get(key))
+
+    def _first(*keys):
+        # _safe turns a missing value into "N/A", which `or` would keep
+        return next((v for v in map(_f, keys) if v != "N/A"), "N/A")
 
     symbol      = _f("symbol")
     action      = _f("action")
@@ -1263,16 +1267,16 @@ def build_analysis_prompt(trade_data: Dict) -> str:
     sig        = _f("signal")
     exec_status = _f("signal_executed")
     exec_icon   = "✅ EXECUTED" if exec_status.lower() in ("true", "1", "yes") else "❌ NOT EXECUTED"
-    reject_rsn = _f("rejection_reason") or _f("error_message") or "N/A"
+    reject_rsn = _first("rejection_reason", "error_message")
 
     # ── Market regime ───────────────────────────────────────────────────────
-    regime     = _f("market_regime") or _f("regime") or "N/A"
+    regime     = _first("market_regime", "regime")
     volatility = _f("volatility") or "N/A"
     session    = _f("session") or "N/A"
     killzone   = _f("killzone") or "N/A"
 
     # ── Risk / money management ──────────────────────────────────────────────
-    risk_used  = _f("risk_per_trade") or _f("risk_pct")
+    risk_used  = _first("risk_per_trade", "risk_pct")
     cap_used   = _f("capital_used") or "N/A"
     lots       = _f("lots") or "N/A"
 

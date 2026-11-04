@@ -147,62 +147,6 @@ def load_csv_data(symbol: str, timeframe: str) -> Optional[pd.DataFrame]:
     return None
 
 
-def generate_synthetic_data(symbol: str, timeframe: str,
-                            start: str, end: str) -> pd.DataFrame:
-    """Generate synthetic OHLCV if real data not available."""
-    # Determine base price and volatility
-    base_prices = {
-        "EURUSD": 1.0800, "USDJPY": 150.00, "GBPJPY": 190.00, "XAUUSD": 2600.0,
-        "GBPUSD": 1.2600, "XAGUSD": 30.50, "US30.cash": 42000.0, "EURJPY": 162.00,
-    }
-    vol_map = {
-        "EURUSD": 0.0008, "USDJPY": 0.15, "GBPJPY": 0.25, "XAUUSD": 5.0,
-        "GBPUSD": 0.0010, "XAGUSD": 0.15, "US30.cash": 50.0, "EURJPY": 0.20,
-    }
-
-    base = base_prices.get(symbol, 100.0)
-    vol = vol_map.get(symbol, base * 0.001)
-
-    tf_minutes = {"M5": 5, "M15": 15, "H1": 60, "H4": 240, "D1": 1440}
-    minutes = tf_minutes.get(timeframe, 15)
-
-    start_dt = pd.Timestamp(start)
-    end_dt = pd.Timestamp(end)
-    periods = int((end_dt - start_dt).total_seconds() / (minutes * 60))
-
-    np.random.seed(hash(symbol + timeframe) % 2**31)
-    idx = pd.date_range(start=start_dt, periods=periods, freq=f"{minutes}min")
-
-    # Filter out weekends
-    idx = idx[idx.weekday < 5]
-
-    prices = [base]
-    for _ in range(len(idx) - 1):
-        change = np.random.normal(0, vol)
-        prices.append(prices[-1] + change)
-
-    prices = np.array(prices[:len(idx)])
-
-    # Generate OHLC from close
-    high_spread = np.abs(np.random.normal(0, vol * 0.5, len(idx)))
-    low_spread = np.abs(np.random.normal(0, vol * 0.5, len(idx)))
-
-    df = pd.DataFrame({
-        "open": np.roll(prices, 1),
-        "high": prices + high_spread,
-        "low": prices - low_spread,
-        "close": prices,
-        "volume": np.random.randint(100, 10000, len(idx)),
-    }, index=idx)
-    df.iloc[0, df.columns.get_loc("open")] = base
-
-    # Ensure high >= max(open,close) and low <= min(open,close)
-    df["high"] = df[["open", "close", "high"]].max(axis=1)
-    df["low"] = df[["open", "close", "low"]].min(axis=1)
-
-    return df
-
-
 def calc_atr_series(df: pd.DataFrame, period: int = 14) -> pd.Series:
     """Calculate ATR as a Series."""
     high_low = df["high"] - df["low"]
@@ -641,15 +585,8 @@ def optimize_symbol(symbol: str) -> Dict[str, Any]:
     df_m15 = load_csv_data(symbol, "M15")
     df_m5 = load_csv_data(symbol, "M5")
 
-    if df_m15 is None:
-        print(f"  [!] No M15 data found for {symbol}, generating synthetic...")
-        df_m15 = generate_synthetic_data(symbol, "M15", BACKTEST_START, BACKTEST_END)
-    if df_h4 is None:
-        print(f"  [!] No H4 data, generating synthetic...")
-        df_h4 = generate_synthetic_data(symbol, "H4", "2025-06-01", BACKTEST_END)
-    if df_m5 is None:
-        print(f"  [!] No M5 data, generating synthetic...")
-        df_m5 = generate_synthetic_data(symbol, "M5", BACKTEST_START, BACKTEST_END)
+    if df_m15 is None or df_h4 is None or df_m5 is None:
+        raise SystemExit(f"{symbol}: no real H4/M15/M5 CSV found, nothing to optimise on")
 
     # Add ATR columns
     df_m15["atr"] = calc_atr_series(df_m15, 14)
@@ -682,6 +619,8 @@ def optimize_symbol(symbol: str) -> Dict[str, Any]:
                 symbol, h4_in, m15_in, m5_in, params,
                 capital=INITIAL_CAPITAL, risk_pct=RISK_PER_TRADE,
             )
+        except ImportError:
+            raise  # a broken script must not look like "no combination worked"
         except Exception:
             continue
 

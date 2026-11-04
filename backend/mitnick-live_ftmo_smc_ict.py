@@ -14,6 +14,9 @@ Configuration:
 - SL: LIQUIDITY (zones de liquidité)
 - Entry: LIMIT_PULLBACK
 """
+import os, sys
+if os.getenv("DRY_RUN", "true").strip().lower() != "false":
+    sys.exit("DRY_RUN=true: this legacy module sends real orders to MT5. Set DRY_RUN=false to run it.")
 
 import os
 import sys

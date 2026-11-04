@@ -972,3 +972,40 @@ def test_validation_skips_the_excluded_period():
     closed = [t for t in trades if t["exit_reason"] == "excluded_period"]
     assert len(closed) == 1 and closed[0]["exit_time"] < start
     assert pd.Timestamp(trades[-1]["entry_time"]) >= end
+
+
+# -- Prompts, legacy scripts ---------------------------------------------------
+
+def test_ai_prompt_uses_the_config_of_every_registered_strategy():
+    from strategies.strategy_factory import StrategyFactory
+    from strategies_prompt_config import STRATEGIES_CONFIG, STRATEGY_TIMEFRAMES
+
+    names = StrategyFactory.list_strategies()
+    assert "MovingAverage" in names and "VolumeProfile_FTMO" in names
+    assert [n for n in names if n.upper() not in STRATEGIES_CONFIG] == []
+    assert [n for n in names if n.upper() not in STRATEGY_TIMEFRAMES] == []
+
+
+def test_ai_prompt_falls_back_to_the_second_key():
+    from strategies_prompt_config import build_analysis_prompt
+
+    prompt = build_analysis_prompt({"strategy": "RSI", "error_message": "broker said no", "regime": "TREND_X"})
+    assert "broker said no" in prompt and "TREND_X" in prompt
+
+
+def test_optimizer_refuses_to_run_without_real_data(tmp_path, monkeypatch):
+    import optimize_trading_sasha as opt
+
+    monkeypatch.chdir(tmp_path)
+    assert not hasattr(opt, "generate_synthetic_data")
+    with pytest.raises(SystemExit, match="no real"):
+        opt.optimize_symbol("EURUSD")
+
+
+@pytest.mark.parametrize("script", ["mitnick-live_ftmo_smc_ict.py", "mitnick-live_ftmo_vp.py"])
+def test_legacy_live_scripts_stop_in_dry_run(script, monkeypatch):
+    monkeypatch.delenv("DRY_RUN", raising=False)
+    path = Path(__file__).resolve().parents[1] / script
+    spec = importlib.util.spec_from_file_location("legacy_live", path)
+    with pytest.raises(SystemExit, match="DRY_RUN=true"):
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))

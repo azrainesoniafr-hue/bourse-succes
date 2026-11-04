@@ -10,6 +10,9 @@ LIVE TRADING - Volume Profile Strategy - CONDITIONS FTMO
 - -8% total = stop définitif
 - Commissions et swaps FTMO inclus dans calculs
 """
+import os, sys
+if os.getenv("DRY_RUN", "true").strip().lower() != "false":
+    sys.exit("DRY_RUN=true: this legacy module sends real orders to MT5. Set DRY_RUN=false to run it.")
 
 import os
 import sys
