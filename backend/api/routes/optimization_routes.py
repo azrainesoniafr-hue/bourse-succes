@@ -318,7 +318,9 @@ async def run_monte_carlo(
 
         from optimization.monte_carlo import MonteCarloSimulator
         simulator = MonteCarloSimulator()
-        results = simulator.run_simulations(
+        # Thousands of pure-Python simulations: keep the event loop (paper monitor, API) free.
+        results = await asyncio.to_thread(
+            simulator.run_simulations,
             trades=trades,
             n_simulations=min(request.n_simulations, 10000),
             methods=request.methods,

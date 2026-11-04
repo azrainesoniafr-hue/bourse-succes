@@ -3,6 +3,10 @@ Active Position Manager - Gestion intelligente des positions ouvertes
 Surveille les signaux en temps réel et ferme automatiquement les positions
 quand le signal change (reversal detection)
 """
+import os, sys
+if os.getenv("DRY_RUN", "true").strip().lower() != "false":
+    sys.exit("DRY_RUN=true: this legacy module sends real orders to MT5. Set DRY_RUN=false to run it.")
+
 from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime, timezone
 import asyncio

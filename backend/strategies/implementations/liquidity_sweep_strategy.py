@@ -57,9 +57,12 @@ MAX_DAILY = 4
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+_CONFIGS_BY_UPPER = {k.upper(): v for k, v in SYMBOL_CONFIGS.items()}  # USOIL.cash is matched upper-cased
+
+
 def _cfg(symbol: str) -> Dict[str, Any]:
     s = symbol.upper().replace(" ", "")
-    return SYMBOL_CONFIGS.get(s, _DEFAULT_CFG)
+    return _CONFIGS_BY_UPPER.get(s, _DEFAULT_CFG)
 
 
 def _atr(df: pd.DataFrame, n: int = 14) -> float:

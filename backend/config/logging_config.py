@@ -33,6 +33,7 @@ def setup_logging(
     
     # Clear existing handlers
     logger.handlers.clear()
+    logger.propagate = False  # a root handler (basicConfig at import elsewhere) would print each line twice
     
     # Console handler
     console_handler = logging.StreamHandler(sys.stdout)

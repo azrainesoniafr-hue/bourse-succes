@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, 'backend')
 
 from backtesting.engine import BacktestEngine, BacktestConfig
-from backtesting.data_provider import DataProvider
+from backtesting.data_provider import make_backtest_data_provider
 from strategies.strategy_factory import StrategyFactory
 
 OUT_DIR = Path('backtest-data')
@@ -96,7 +96,7 @@ def score_for_selection(d):
 
 async def main():
     strategies = StrategyFactory.list_strategies()
-    provider = DataProvider(use_mock=True)
+    provider = make_backtest_data_provider()  # real HistData bars, never random ones
     engine = BacktestEngine(provider)
 
     d_start, d_end = range_dates(DISCOVERY_DAYS)

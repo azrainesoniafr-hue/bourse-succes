@@ -1,3 +1,7 @@
+import os, sys
+if os.getenv("DRY_RUN", "true").strip().lower() != "false":
+    sys.exit("DRY_RUN=true: this legacy module sends real orders to MT5. Set DRY_RUN=false to run it.")
+
 from fastapi import FastAPI, APIRouter, HTTPException, BackgroundTasks
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware

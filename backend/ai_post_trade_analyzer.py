@@ -21,7 +21,7 @@ from config.settings import get_settings
 logger = logging.getLogger(__name__)
 
 # ── AnythingLLM config ────────────────────────────────────────────────────────
-ANYTHINGLLM_BASE = "http://127.0.0.1:3001"
+ANYTHINGLLM_BASE = get_settings().anythingllm_base_url
 ANYTHINGLLM_API_KEY = get_settings().anythingllm_api_key  # from backend/.env
 
 WORKSPACE_TRADING = "mon-espace-de-travail"   # slug reel AnythingLLM "Trading Analysis"
@@ -84,6 +84,8 @@ def _call_workspace(workspace_slug: str, message: str) -> Optional[str]:
     Envoie un message à un workspace AnythingLLM.
     Retourne le texte de réponse ou None si erreur.
     """
+    if not ANYTHINGLLM_API_KEY:
+        return None
     url = f"{ANYTHINGLLM_BASE}/api/v1/workspace/{workspace_slug}/chat"
     payload = {
         "message": message,
@@ -259,6 +261,10 @@ class AIPostTradeAnalyzer:
         logger.info(f"🤖 AI trading-analysis pour {analysis.get('symbol')} #{analysis.get('ticket')}…")
         ta_prompt   = _build_trading_prompt(analysis)
         ta_raw      = _call_workspace(WORKSPACE_TRADING, ta_prompt)
+        if ta_raw is None:
+            # No model answered: there is no score to report, not a neutral one.
+            result["unavailable"] = True
+            return result
         ta_parsed   = _parse_trading_response(ta_raw)
         result["trading_analysis"] = ta_parsed
 

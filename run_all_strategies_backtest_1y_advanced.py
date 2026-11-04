@@ -9,7 +9,7 @@ sys.path.insert(0, "backend")
 
 from strategies.strategy_factory import StrategyFactory
 from backtesting.engine import BacktestEngine, BacktestConfig
-from backtesting.data_provider import DataProvider
+from backtesting.data_provider import make_backtest_data_provider
 
 OUT_DIR = Path("backtest-data")
 OUT_DIR.mkdir(exist_ok=True)
@@ -103,7 +103,7 @@ def safe_num(v, fallback=-10**9):
 
 async def main():
     strategies = StrategyFactory.list_strategies()
-    provider = DataProvider(use_mock=True)
+    provider = make_backtest_data_provider()  # real HistData bars, never random ones
     engine = BacktestEngine(provider)
 
     results = []

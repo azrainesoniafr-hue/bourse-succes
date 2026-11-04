@@ -83,7 +83,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_file: Optional[str] = None
 
-    # AnythingLLM (post-trade analysis)
+    # AnythingLLM (post-trade analysis). It runs on the host, not inside the backend container.
+    anythingllm_base_url: str = "http://host.docker.internal:3001"
     anythingllm_api_key: str = ""
 
     # NanoGPT (chart review requested from Telegram)

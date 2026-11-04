@@ -181,11 +181,12 @@ def _update_mongodb(analysis: Dict, ai_result: Dict) -> None:
                 "analyzed_at":       datetime.now(timezone.utc).isoformat(),
             }
         }
-        db.executed_trades.update_one(
+        res = db.executed_trades.update_one(
             {"ticket": analysis.get("ticket")},
             {"$set": doc},
         )
-        logger.info(f"🗄️  MongoDB updated for ticket #{analysis.get('ticket')}")
+        if res.matched_count:
+            logger.info(f"🗄️  MongoDB updated for ticket #{analysis.get('ticket')}")
         client.close()
     except Exception as e:
         logger.debug(f"MongoDB update skipped: {e}")
@@ -214,6 +215,10 @@ def _background_worker(analysis: Dict) -> None:
         ai_result = analyzer.analyze(analysis)
     except Exception as e:
         logger.error(f"AIPostTradeAnalyzer error: {e}")
+        return
+
+    if ai_result.get("unavailable"):
+        logger.info(f"AI analysis unavailable for {symbol} #{ticket}: nothing saved or sent")
         return
 
     # Save JSON

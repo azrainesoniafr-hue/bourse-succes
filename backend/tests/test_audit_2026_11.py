@@ -740,3 +740,62 @@ def test_synthetic_walk_forward_is_refused():
     with pytest.raises(HTTPException) as e:
         asyncio.run(run_walk_forward_backtest(SimpleNamespace(), SimpleNamespace(), None))
     assert e.value.status_code == 503
+
+
+# --- second pass: D1 balance, AI analysis, bridge filling, backtest scripts ---
+def test_d1_never_sizes_lots_without_a_real_balance(monkeypatch):
+    import d1_signal_engine as d1
+
+    async def no_answer(session, path):
+        return None
+
+    async def forbidden(*a, **k):
+        raise AssertionError("scan went on without a real balance")
+
+    monkeypatch.setattr(d1, "_get", no_answer)
+    monkeypatch.setattr(d1, "is_dangerous_session", lambda: False)
+    monkeypatch.setattr(d1, "check_ftmo_daily_dd", forbidden)
+    assert asyncio.run(d1.fetch_account_balance(None)) is None
+    assert asyncio.run(d1.scan_once(None, d1.DailyState(), {})) == 0
+
+
+def test_d1_balance_zero_is_not_replaced_by_a_default(monkeypatch):
+    import d1_signal_engine as d1
+
+    async def zero(session, path):
+        return {"success": True, "balance": 0}
+
+    monkeypatch.setattr(d1, "_get", zero)
+    assert asyncio.run(d1.fetch_account_balance(None)) is None
+
+
+def test_ai_analysis_absent_sends_nothing(monkeypatch):
+    import ai_analysis_scheduler as sched
+    import ai_post_trade_analyzer as analyzer
+
+    monkeypatch.setattr(analyzer, "_call_workspace", lambda slug, msg: None)
+    monkeypatch.setattr(sched, "_DELAY_SECONDS", 0)
+    monkeypatch.setattr(sched, "_save_ai_json", lambda *a: (_ for _ in ()).throw(AssertionError("saved")))
+    monkeypatch.setattr(sched, "_telegram_message_url", lambda: (_ for _ in ()).throw(AssertionError("sent")))
+    result = analyzer.AIPostTradeAnalyzer().analyze({"symbol": "EURUSD", "ticket": 1, "outcome": "SL"})
+    assert result["unavailable"] is True
+    sched._background_worker({"symbol": "EURUSD", "ticket": 1, "outcome": "SL"})
+
+
+def test_bridge_filling_mode_reads_the_symbol_flags(bridge):
+    bridge.mt5 = SimpleNamespace(ORDER_FILLING_FOK=0, ORDER_FILLING_IOC=1, ORDER_FILLING_RETURN=2)
+    pick = lambda flags: bridge._filling_mode(SimpleNamespace(filling_mode=flags))
+    assert pick(3) == 1  # FOK+IOC: the FTMO symbols, IOC as before
+    assert pick(2) == 1
+    assert pick(1) == 0  # FOK only was sent as IOC, which the broker refuses
+    assert pick(0) == 2
+
+
+def test_backtest_scripts_do_not_use_random_prices():
+    root = Path(__file__).resolve().parents[2]
+    scripts = ["run_all_strategies_backtest.py", "run_all_strategies_backtest_1y_advanced.py", "optimize_all_strategies_for_trades.py"]
+    if not (root / scripts[0]).exists():
+        pytest.skip("root scripts not mounted")
+    for name in scripts:
+        text = (root / name).read_text(encoding="utf-8")
+        assert "use_mock=True" not in text and "make_backtest_data_provider()" in text

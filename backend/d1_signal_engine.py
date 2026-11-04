@@ -73,7 +73,7 @@ load_dotenv(ROOT_DIR / "secrets.env", override=False)
 settings = get_settings()
 
 BRIDGE_URL        = settings.bridge_url
-ACCOUNT_BALANCE   = float(os.getenv("FTMO_BALANCE", "100000"))  # remplacé dynamiquement
+ACCOUNT_BALANCE   = 0.0  # set from MT5 before every scan: lots are never sized on a default
 # B11: centralized risk constants (config/risk_config.py) — values unchanged
 MAX_RISK_PCT      = D1_MAX_RISK_FRACTION              # 0.01 (fraction)
 D1_RISK_STATE     = Path(__file__).resolve().parent / "logs" / "d1_risk_state.json"
@@ -255,18 +255,16 @@ async def fetch_history_deals(session: aiohttp.ClientSession, hours_back: int = 
     return []
 
 
-async def fetch_account_balance(session: aiohttp.ClientSession) -> float:
-    """GET /mt5/account → balance dynamique depuis MT5."""
+async def fetch_account_balance(session: aiohttp.ClientSession) -> float | None:
+    """GET /mt5/account → real MT5 balance, or None: an assumed balance would size lots wrongly."""
     data = await _get(session, "/mt5/account")
     if data and isinstance(data, dict) and data.get("success"):
-        bal = float(data.get("balance", 100000))
-        if bal <= 0:
-            logger.warning("⚠️ MT5 returned balance=0, using fallback %s", os.getenv("FTMO_BALANCE", "100000"))
-            bal = float(os.getenv("FTMO_BALANCE", "100000"))
-        logger.info(f"Balance récupérée depuis MT5 : ${bal:,.2f}")
-        return bal
-    logger.warning("Impossible de récupérer la balance MT5 — utilisation FTMO_BALANCE env")
-    return float(os.getenv("FTMO_BALANCE", "100000"))
+        bal = float(data.get("balance") or 0)
+        if bal > 0:
+            logger.info(f"Balance récupérée depuis MT5 : ${bal:,.2f}")
+            return bal
+    logger.error("Balance MT5 indisponible")
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -655,6 +653,13 @@ async def scan_once(
         logger.info("Session dangereuse détectée — pas de trading")
         return 0
 
+    global ACCOUNT_BALANCE
+    balance = await fetch_account_balance(session)
+    if balance is None:
+        logger.error("Scan annulé : aucun lot n'est calculé sans balance MT5 réelle")
+        return 0
+    ACCOUNT_BALANCE = balance
+
     if not await check_ftmo_daily_dd(session, state):
         # FIX-11: 1 seul telegram par jour pour éviter le spam si scan retry
         if not state.dd_blocked_notified:
@@ -815,7 +820,7 @@ async def run_engine(dry_run: bool = False, target_symbol: str | None = None) ->
 
     connector = aiohttp.TCPConnector(limit=10, ttl_dns_cache=300)
     async with aiohttp.ClientSession(connector=connector) as session:
-        ACCOUNT_BALANCE = await fetch_account_balance(session)
+        ACCOUNT_BALANCE = await fetch_account_balance(session) or 0.0
         active_edges = await validate_symbols(session, target_symbol=target_symbol)  # TÂCHE 1
         if not active_edges:
             logger.error("Arrêt engine : aucun symbole valide")
@@ -896,7 +901,7 @@ def main() -> None:
             global ACCOUNT_BALANCE
             state = DailyState()
             async with aiohttp.ClientSession() as session:
-                ACCOUNT_BALANCE = await fetch_account_balance(session)
+                ACCOUNT_BALANCE = await fetch_account_balance(session) or 0.0
                 active_edges = await validate_symbols(session, target_symbol=args.symbol)
                 if not active_edges:
                     logger.error("Aucun symbole valide — abandon")
