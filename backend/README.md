@@ -1,3 +1,5 @@
+> **Attention (2026-11)** : document d'époque, pas à jour. Les ordres passent par `mt5_bridge_service.py` et restent bloqués par `DRY_RUN` (vrai par défaut). Les chiffres de performance ne sont pas mesurés.
+
 # MSI-Meta5 Trading System v2.0
 
 🚀 **Professional Forex Trading Bot** with MetaTrader 5 Integration

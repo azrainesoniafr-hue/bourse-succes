@@ -750,6 +750,12 @@ plus `QNN_REGIME` et `TRADING_SASHA` en passe de subir le même sort.
 
 ---
 
+## Étape 10 — Audit complet (2026-11-03/04, branche `audit/2026-11-03`)
+Détail, chiffres avant/après et points à valider : note Obsidian
+`Trading/Documentation/Fonctionnement-du-bot.md` et `git log pre-audit-2026-11-03..`.
+Principaux effets : `DRY_RUN` vrai par défaut au pont MT5, risque 1 % / 0,5 % en drawdown,
+coûts et look-ahead corrigés au backtest, validation avec Deflated Sharpe et trou de données 2023 exclu.
+---
 ## Biais et bugs identifiés (inventaire)
 
 | # | Sévérité | Fichier | Description | Statut |
