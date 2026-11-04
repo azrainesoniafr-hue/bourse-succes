@@ -1104,3 +1104,28 @@ def test_usdchf_fallback_pip_value_is_not_undersized():
 
     tick_value, tick_size, _ = FALLBACK_SYMBOL_SPECS["USDCHF"]
     assert tick_value / tick_size == pytest.approx(121_800)
+
+
+def test_validator_checks_stops_on_sunday_bars():
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation.validator import StrategyValidator, WARMUP_BARS
+
+    friday = pd.date_range(end="2025-03-07 20:00", periods=WARMUP_BARS + 3, freq="15min", tz="UTC")
+    idx = friday.append(pd.date_range("2025-03-09 23:00", periods=2, freq="15min", tz="UTC"))
+    n = len(idx)
+    df = pd.DataFrame({"open": [1.1] * n, "high": [1.1002] * n, "low": [1.0998] * n, "close": [1.1] * n, "volume": [0.0] * n}, index=idx)
+    df.iloc[-2, df.columns.get_loc("low")] = 1.05  # only the first Sunday bar reaches the stop
+
+    class BuyOnce:
+        symbol = "EURUSD"
+        done = False
+
+        def analyze(self, df, **kwargs):
+            if BuyOnce.done:
+                return StrategySignal(signal=Signal.HOLD, confidence=0)
+            BuyOnce.done = True
+            return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=1.1, stop_loss=1.09, take_profit=1.2)
+
+    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+    trades = StrategyValidator()._simulate(strategy=BuyOnce(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="EURUSD")
+    assert [t["exit_reason"] for t in trades] == ["stop_loss"]

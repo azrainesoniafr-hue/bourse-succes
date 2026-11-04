@@ -692,9 +692,6 @@ class StrategyValidator:
             price = float(bar["close"])
             current_time = df_m15.index[i]
 
-            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
-                continue
-
             try:
                 sim_date = current_time.date()
             except Exception:
