@@ -546,7 +546,7 @@ class PaperPositionMonitor:
 
             for symbol in symbols:
                 try:
-                    logger.info(f"[PAPER] Scanning {strategy_name} / {symbol} ...")
+                    logger.debug(f"[PAPER] Scanning {strategy_name} / {symbol} ...")
 
                     # Pre-compute timeframes once per symbol (needed for all signal log calls)
                     _sig_tfs = StrategyFactory.get_strategy_timeframes(strategy_name)

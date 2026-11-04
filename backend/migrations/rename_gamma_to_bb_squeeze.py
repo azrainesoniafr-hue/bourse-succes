@@ -23,7 +23,7 @@ import os
 from motor.motor_asyncio import AsyncIOMotorClient
 
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb://mongodb:27017")
-DB_NAME = os.environ.get("MONGO_DB", "trading_bot")
+DB_NAME = os.environ.get("MONGO_DB", "msi_meta5_db")
 
 OLD_NAME = "GAMMA_SCALPING"
 NEW_NAME = "BB_SQUEEZE_SCALPING"

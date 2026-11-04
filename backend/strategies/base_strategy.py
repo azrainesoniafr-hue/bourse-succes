@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional, Tuple
 from dataclasses import dataclass
 from enum import Enum
+import numpy as np
 import pandas as pd
 from config.logging_config import get_logger
 
@@ -16,6 +17,17 @@ class Signal(Enum):
     BUY = "BUY"
     SELL = "SELL"
     HOLD = "HOLD"
+
+
+def _plain(value: Any) -> Any:
+    """numpy scalars cannot be stored in MongoDB: a paper trade with np.True_ in its metadata never opened."""
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
 
 
 @dataclass
@@ -36,8 +48,7 @@ class StrategySignal:
     def __post_init__(self):
         if self.reasons is None:
             self.reasons = []
-        if self.metadata is None:
-            self.metadata = {}
+        self.metadata = _plain(self.metadata) if self.metadata else {}
         if self.entry_price is not None and (pd.isna(self.entry_price) or self.entry_price <= 0):
             raise ValueError(f"StrategySignal: invalid entry_price={self.entry_price}")
     

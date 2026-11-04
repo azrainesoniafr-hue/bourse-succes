@@ -799,3 +799,14 @@ def test_backtest_scripts_do_not_use_random_prices():
     for name in scripts:
         text = (root / name).read_text(encoding="utf-8")
         assert "use_mock=True" not in text and "make_backtest_data_provider()" in text
+
+
+def test_signal_metadata_can_be_stored_in_mongodb():
+    import bson
+    import numpy as np
+    from strategies.base_strategy import Signal, StrategySignal
+
+    sig = StrategySignal(signal=Signal.BUY, confidence=70, metadata={"a": np.True_, "b": [np.float64(1.5)], "c": {"d": np.int64(2)}})
+    assert sig.metadata == {"a": True, "b": [1.5], "c": {"d": 2}}
+    bson.encode(sig.metadata)
+    assert StrategySignal(signal=Signal.HOLD, confidence=0).metadata == {}

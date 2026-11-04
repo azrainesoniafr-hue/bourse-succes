@@ -4,6 +4,7 @@
 Mock MetaTrader5 module for development and testing
 This allows the system to run without actual MT5 connection
 """
+import zlib
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
@@ -207,7 +208,7 @@ def copy_rates_from_pos(symbol: str, timeframe: int, start_pos: int, count: int)
         timestamps.append(int(t.timestamp()))
     
     # Use consistent seed based on symbol AND timeframe for reproducibility
-    seed = hash(f"{symbol}_{timeframe}") % 2**32
+    seed = zlib.crc32(f"{symbol}_{timeframe}".encode())  # hash() of a str changes at every process start
     rng = np.random.RandomState(seed)
     
     # Generate MEAN-REVERTING prices (realistic market behavior)
@@ -339,7 +340,7 @@ def copy_rates_range(symbol: str, timeframe: int, date_from: datetime, date_to: 
         timestamps.append(int(t.timestamp()))
     
     # Generate realistic prices
-    seed = hash(f"{symbol}_{timeframe}") % 2**32
+    seed = zlib.crc32(f"{symbol}_{timeframe}".encode())  # hash() of a str changes at every process start
     rng = np.random.RandomState(seed)
     
     volatility = 0.001 if "JPY" not in symbol else 0.002

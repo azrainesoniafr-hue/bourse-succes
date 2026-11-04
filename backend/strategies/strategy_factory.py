@@ -382,7 +382,7 @@ class StrategyFactory:
             )
             # Store the registered name in the instance
             strategy._registered_name = strategy_name
-            logger.info(f"✅ Created strategy: {strategy_name} for {symbol}")
+            logger.debug(f"✅ Created strategy: {strategy_name} for {symbol}")
             return strategy
 
         except Exception as e:
