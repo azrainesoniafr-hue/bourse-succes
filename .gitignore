@@ -112,3 +112,6 @@ structure.txt
 files_list.txt
 # Local router config (may hold API keys)
 config.json
+
+# Local data backups before a data change
+backup/
