@@ -275,6 +275,15 @@ class ModifyPositionRequest(BaseModel):
     tp: float = 0.0
 
 # Health check
+def _filling_mode(symbol_info):
+    """symbol_info.filling_mode is a flag set where FOK=1 and IOC=2; ORDER_FILLING_* are other numbers."""
+    if symbol_info.filling_mode & 2:
+        return mt5.ORDER_FILLING_IOC
+    if symbol_info.filling_mode & 1:
+        return mt5.ORDER_FILLING_FOK
+    return mt5.ORDER_FILLING_RETURN
+
+
 @app.get("/")
 async def root():
     return {
@@ -843,11 +852,7 @@ async def send_order(request: MT5OrderRequest):
             price = request.price
         
         # Determine filling mode
-        filling_mode = mt5.ORDER_FILLING_IOC
-        if symbol_info.filling_mode & mt5.ORDER_FILLING_IOC:
-            filling_mode = mt5.ORDER_FILLING_IOC
-        elif symbol_info.filling_mode & mt5.ORDER_FILLING_FOK:
-            filling_mode = mt5.ORDER_FILLING_FOK
+        filling_mode = _filling_mode(symbol_info)
         
         # Prepare request
         mt5_request = {
@@ -880,7 +885,8 @@ async def send_order(request: MT5OrderRequest):
         
         retcode = result.retcode if hasattr(result, 'retcode') else result.get("retcode", -1)
         
-        if retcode != mt5.TRADE_RETCODE_DONE:
+        # DONE_PARTIAL: a position is open, so it must be reported, not called a failure.
+        if retcode not in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL):
             error_msg = result.comment if hasattr(result, 'comment') else 'Unknown error'
             logger.error(f"[ERROR] Order failed: retcode={retcode}, error={error_msg}")
             raise HTTPException(status_code=400, detail=f"Order failed: {error_msg} (retcode: {retcode})")
@@ -951,11 +957,7 @@ async def place_trade(request: Dict[str, Any]):
         mt5_type = mt5.ORDER_TYPE_BUY if order_type == 'BUY' else mt5.ORDER_TYPE_SELL
         
         # Filling mode
-        filling_mode = mt5.ORDER_FILLING_IOC
-        if symbol_info.filling_mode & mt5.ORDER_FILLING_IOC:
-            filling_mode = mt5.ORDER_FILLING_IOC
-        elif symbol_info.filling_mode & mt5.ORDER_FILLING_FOK:
-            filling_mode = mt5.ORDER_FILLING_FOK
+        filling_mode = _filling_mode(symbol_info)
         
         mt5_request = {
             "action": mt5.TRADE_ACTION_DEAL,
@@ -984,7 +986,7 @@ async def place_trade(request: Dict[str, Any]):
             logger.error(f"Trade failed: {error}")
             raise HTTPException(status_code=400, detail=f"Trade rejected: {str(error)}")
 
-        if result.retcode != mt5.TRADE_RETCODE_DONE:
+        if result.retcode not in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL):
             logger.error(f"Trade failed: {result.comment}")
             raise HTTPException(status_code=400, detail=f"Trade rejected: {result.comment} (retcode={result.retcode})")
 
@@ -1127,7 +1129,7 @@ async def close_position(request: ClosePositionRequest):
             "magic": 0,
             "comment": "Auto-close by bridge",
             "type_time": mt5.ORDER_TIME_GTC,
-            "type_filling": mt5.ORDER_FILLING_IOC,
+            "type_filling": _filling_mode(mt5.symbol_info(symbol)),
         }
         
         logger.info(f"[INFO] Sending close order...")
