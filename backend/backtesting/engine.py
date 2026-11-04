@@ -21,7 +21,7 @@ import random
 from dataclasses import dataclass, asdict
 
 from config.logging_config import get_logger
-from strategies.strategy_factory import StrategyFactory
+from strategies.strategy_factory import StrategyFactory, in_simulation
 from strategies.base_strategy import Signal
 from .metrics import BacktestMetrics
 from .data_provider import DataProvider
@@ -219,7 +219,7 @@ class BacktestEngine:
             # Run simulation in a worker thread: this loop never awaits and would
             # freeze the API, the paper monitor and the live loop for its whole duration.
             trades = await asyncio.to_thread(
-                lambda: asyncio.run(self._simulate_trading(
+                in_simulation(lambda: asyncio.run(self._simulate_trading(
                     df_m15=df_m15,
                     mtf_data=mtf_data,
                     strategy=strategy,
@@ -228,7 +228,7 @@ class BacktestEngine:
                     timeframe_int=tf_int,
                     basket_data=basket_data,
                     smt_data=smt_data,
-                ))
+                )))
             )
 
             result = self._calculate_results(trades, config, job_id)

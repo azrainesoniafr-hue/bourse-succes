@@ -19,7 +19,7 @@ import threading
 import pandas as pd
 import numpy as np
 
-from strategies.strategy_factory import StrategyFactory
+from strategies.strategy_factory import StrategyFactory, in_simulation
 from strategies.base_strategy import BaseStrategy
 from config.risk_config import M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
 from backtesting.engine import (
@@ -91,6 +91,7 @@ class StrategyValidator:
     def __init__(self, data_loader: Optional[CSVDataLoader] = None):
         self.loader = data_loader or CSVDataLoader()
         self._abort_event = threading.Event()
+        self._thread = threading.local()  # a timed-out thread must keep seeing its own abort
 
     def request_abort(self) -> None:
         """Demande l'arrêt coopératif de la validation en cours (thread)."""
@@ -110,7 +111,7 @@ class StrategyValidator:
         progress_callback(pct: int): optional callable, receives 0-100 progress.
         """
         self._progress_cb = progress_callback
-        self._abort_event.clear()
+        self._abort_event = self._thread.abort = threading.Event()
         logger.info(f"[Validator] Starting validation: {strategy_name} × {symbol}")
 
         df_m15 = self.loader.load(symbol, "M15")
@@ -577,6 +578,7 @@ class StrategyValidator:
 
     # ── Simulation loop ──────────────────────────────────────────────────────
 
+    @in_simulation
     def _simulate(
         self,
         strategy,
@@ -659,7 +661,7 @@ class StrategyValidator:
         for i in range(actual_start, end_idx):
             # Abort coopératif : l'engine ne peut pas tuer ce thread au
             # timeout — on sort proprement dès que request_abort() est appelé.
-            if self._abort_event.is_set():
+            if getattr(self._thread, "abort", self._abort_event).is_set():
                 raise _ValidationAborted(
                     f"{strategy_name}×{symbol}: aborted at bar {i}"
                 )

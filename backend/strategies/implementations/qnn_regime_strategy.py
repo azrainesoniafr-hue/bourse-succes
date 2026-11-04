@@ -296,8 +296,10 @@ def _batch_fill_pred_cache(symbol: str, df_h4_prefix: pd.DataFrame,
     feat = full[_QNN_FEAT_COLS].to_numpy()
     nan_mask = np.isnan(feat).any(axis=1)
 
+    if len(classes) < 2:
+        return  # one class in the labels: no usable probability, per-bar path answers NEUTRAL
     probas = model.predict_proba(feat)
-    idx_up = classes.index(1) if 1 in classes else 1
+    idx_up = classes.index(1)
     p_up = probas[:, idx_up]
 
     ema21 = full["qnn_ema21"].to_numpy()
@@ -340,7 +342,9 @@ def _predict_regime_uncached(symbol: str, df_h4: pd.DataFrame,
     if np.any(np.isnan(last_feat)):
         return 0, acc
 
-    idx_up  = classes.index(1) if 1 in classes else 1
+    if len(classes) < 2:
+        return 0, acc  # the labels had one class: probas[1] would not exist
+    idx_up  = classes.index(1)
     if precomputed:
         # n_jobs=1 : ~5x moins d'overhead joblib sur appel unitaire. Les
         # probas peuvent différer du mode live à ~1e-16 près (ordre de

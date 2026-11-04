@@ -56,7 +56,8 @@ class _DailyState:
     @classmethod
     def cleanup_old(cls, day: Optional[str] = None) -> None:
         today = day or date.today().isoformat()
-        cls._data = {k: v for k, v in cls._data.items() if v["date"] == today}
+        for k in [k for k, v in cls._data.items() if v["date"] != today]:
+            del cls._data[k]
 
 
 # ─── Indicator helpers ────────────────────────────────────────────────────────

@@ -1,14 +1,65 @@
 """
 Factory for creating strategy instances.
 """
+from collections.abc import MutableMapping
+from functools import wraps
 from typing import Dict, Any, Optional, List
 import importlib
 import pkgutil
+import threading
 
 from .base_strategy import BaseStrategy
 from config.logging_config import get_logger
 
 logger = get_logger("strategy_factory")
+
+
+_simulation = threading.local()
+_scope_lock = threading.Lock()
+
+
+class _SimulationScoped(MutableMapping):
+    """
+    Daily cap counters live in module globals, shared by the whole process. The nightly
+    validation runs beside the paper monitor: it wiped the paper caps every simulated day
+    and added its own signals to them. A simulated thread now sees a separate dict.
+    """
+
+    def __init__(self, live):
+        self._live = live
+        self._simulated = {}
+
+    def _current(self):
+        return self._simulated if getattr(_simulation, "active", False) else self._live
+
+    def __getitem__(self, key):
+        return self._current()[key]
+
+    def __setitem__(self, key, value):
+        self._current()[key] = value
+
+    def __delitem__(self, key):
+        del self._current()[key]
+
+    def __iter__(self):
+        return iter(self._current())
+
+    def __len__(self):
+        return len(self._current())
+
+
+def in_simulation(fn):
+    """Run fn with daily caps separate from live and paper. The caller's thread must be dedicated to it."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        StrategyFactory._scope_daily_state()
+        previous = getattr(_simulation, "active", False)
+        _simulation.active = True
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _simulation.active = previous
+    return wrapper
 
 
 class StrategyFactory:
@@ -240,7 +291,6 @@ class StrategyFactory:
     }
 
     _daily_state_dicts: Optional[List[dict]] = None
-    _daily_state_classes: Optional[List[type]] = None
 
     @classmethod
     def resolve_name(cls, strategy_name: str) -> str:
@@ -292,39 +342,40 @@ class StrategyFactory:
         return cls._RUNTIME_BAR_COUNTS.get(timeframe_name, default)
 
     @classmethod
+    def _scope_daily_state(cls) -> None:
+        """Give simulations their own view of every module-level daily counter (once)."""
+        if cls._daily_state_dicts is not None:
+            return
+        with _scope_lock:
+            if cls._daily_state_dicts is not None:
+                return
+            dicts: List[MutableMapping] = []
+            import strategies.implementations as _impls
+            for info in pkgutil.iter_modules(_impls.__path__):
+                try:
+                    mod = importlib.import_module(f"strategies.implementations.{info.name}")
+                except Exception as exc:
+                    logger.debug("Daily state scan skipped for %s: %s", info.name, exc)
+                    continue
+                for name in ("_daily_signals", "_daily_traded"):
+                    if hasattr(mod, name):
+                        scoped = _SimulationScoped(getattr(mod, name))
+                        setattr(mod, name, scoped)
+                        dicts.append(scoped)
+                daily_state = getattr(mod, "_DailyState", None)
+                if daily_state is not None and hasattr(daily_state, "_data"):
+                    daily_state._data = _SimulationScoped(daily_state._data)
+                    dicts.append(daily_state._data)
+            cls._daily_state_dicts = dicts
+
+    @classmethod
     def reset_strategy_daily_state(cls) -> None:
         """
         Reset module-level per-day state used by strategies during simulated runs.
         """
-        if cls._daily_state_dicts is None or cls._daily_state_classes is None:
-            dicts: List[dict] = []
-            state_classes: List[type] = []
-            try:
-                import strategies.implementations as _impls
-                for info in pkgutil.iter_modules(_impls.__path__):
-                    try:
-                        mod = importlib.import_module(f"strategies.implementations.{info.name}")
-                        if hasattr(mod, "_daily_signals"):
-                            dicts.append(mod._daily_signals)
-                        if hasattr(mod, "_daily_traded"):
-                            dicts.append(mod._daily_traded)
-                        daily_state = getattr(mod, "_DailyState", None)
-                        if daily_state is not None and hasattr(daily_state, "_data"):
-                            state_classes.append(daily_state)
-                    except Exception as exc:
-                        logger.debug("Daily state scan skipped for %s: %s", info.name, exc)
-            except Exception as exc:
-                logger.debug("Daily state init error: %s", exc)
-            cls._daily_state_dicts = dicts
-            cls._daily_state_classes = state_classes
-
+        cls._scope_daily_state()
         for state_dict in cls._daily_state_dicts or []:
             state_dict.clear()
-        for state_cls in cls._daily_state_classes or []:
-            try:
-                state_cls._data.clear()
-            except Exception:
-                pass
 
     @classmethod
     def register(cls, name: str):

@@ -481,11 +481,11 @@ class TJRStrategy(BaseStrategy):
         """
         n      = len(df)
         window = min(self.H4_SWEEP_LOOKBACK, n - 2)
-        sub    = df.iloc[-(window + 2):-1]  # exclude the very last unclosed candle
+        sub    = df.iloc[-(window + 1):]  # live, paper and validator only pass closed candles
 
         swing_h, swing_l = _swing_highs_lows(sub, lookback=3)
 
-        last = df.iloc[-2]  # last closed H4 candle
+        last = df.iloc[-1]  # last closed H4 candle
 
         # ── Bearish sweep: wick above prior swing high then close back below ──
         for hi in reversed(swing_h):

@@ -841,7 +841,8 @@ class TradingSashaStrategy(BaseStrategy):
 
     def __init__(self, symbol: str, timeframe: int, parameters: Dict[str, Any] = None):
         super().__init__(symbol, timeframe, parameters)
-        self.config = SYMBOL_CONFIGS.get(symbol, DEFAULT_CONFIG).copy()
+        by_upper = {k.upper(): v for k, v in SYMBOL_CONFIGS.items()}
+        self.config = by_upper.get(str(symbol).upper(), DEFAULT_CONFIG).copy()
         if parameters:
             self.config.update(parameters)
         self.min_confidence = 40

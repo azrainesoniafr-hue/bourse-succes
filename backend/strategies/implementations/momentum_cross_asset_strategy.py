@@ -199,6 +199,8 @@ class MomentumCrossAssetStrategy(BaseStrategy):
         entry = float(df["close"].iloc[-1])
 
         # ── Signal ────────────────────────────────────────────────────────────
+        if sym in top_long and sym in top_short:
+            return _hold(reasons + [f"MOM_CROSS: {sym} rank {rank}/{total} is in both lists — no edge"], conf=20)
         if sym in top_long:
             direction = "BUY"
             sl = entry * (1.0 - self.SL_PCT)

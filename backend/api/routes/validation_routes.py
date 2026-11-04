@@ -69,8 +69,7 @@ async def run_validations(
 @router.post("/stop", summary="Force-stop an in-progress validation run")
 async def stop_validations():
     """
-    Signal the running validation to stop after the current test finishes.
-    The current (possibly hung) test will be abandoned on timeout (max 10 min).
+    Stop the running validation: the current test aborts at its next bar.
     """
     prog = ValidationEngine.get_progress()
     if not prog["running"]:
@@ -78,7 +77,8 @@ async def stop_validations():
     # Signal stop by setting running=False — engine checks this between tests
     ValidationEngine._progress["running"] = False
     ValidationEngine._progress["current"] = "Stopping…"
-    return {"status": "stopping", "message": "Stop signal sent — will halt after current test"}
+    get_validation_engine()._validator.request_abort()
+    return {"status": "stopping", "message": "Stop signal sent"}
 
 
 async def _run_all_bg(engine, db, strategies=None, symbols=None) -> None:
