@@ -349,6 +349,41 @@ def test_validator_never_sees_the_forming_higher_timeframe_bar():
     assert list(sliced["close"]) == [1.0]
 
 
+def _m5_frame():
+    idx = pd.date_range("2024-01-08 10:00", periods=8, freq="5min", tz="UTC")
+    return pd.DataFrame({"close": range(8)}, index=idx)
+
+
+def test_validator_reads_other_timeframes_up_to_the_m15_close_like_live():
+    m5 = _m5_frame()
+    v = StrategyValidator.__new__(StrategyValidator)
+    bar = pd.Timestamp("2024-01-08 10:15", tz="UTC")  # the signal is known at 10:30
+    kwargs = v._build_runtime_kwargs(
+        {"runtime_spec": {"timeframes": {"df_m5": "M5"}}, "timeframes": {"M5": m5}}, bar,
+        {"M5": 0}, {"M5": m5.index}, {"M5": len(m5)}, {}, {}, {},
+        {"key": "__smt__", "positions": {}, "indexes": {}, "lengths": {}},
+    )
+    assert kwargs["current_time"] == bar
+    assert kwargs["df_m5"].index[-1] == pd.Timestamp("2024-01-08 10:25", tz="UTC")  # closes at 10:30
+
+
+def test_backtest_reads_other_timeframes_up_to_the_primary_close_like_live(monkeypatch):
+    from types import SimpleNamespace
+    from backtesting.engine import BacktestEngine
+    from strategies.strategy_factory import StrategyFactory
+
+    monkeypatch.setattr(StrategyFactory, "get_runtime_spec", lambda name: {"timeframes": {"df_m5": "M5"}})
+    m5 = _m5_frame()
+    engine = BacktestEngine.__new__(BacktestEngine)
+    bar = pd.Timestamp("2024-01-08 10:15", tz="UTC")
+    kwargs = engine._build_runtime_kwargs(
+        SimpleNamespace(strategy_name="X", timeframe="M15"), bar, {"M5": m5},
+        {"M5": 0}, {"M5": m5.index}, {"M5": len(m5)}, {},
+    )
+    assert kwargs["current_time"] == bar
+    assert kwargs["df_m5"].index[-1] == pd.Timestamp("2024-01-08 10:25", tz="UTC")
+
+
 def test_validator_charges_exit_costs_and_commission():
     v = StrategyValidator.__new__(StrategyValidator)
     position = {"direction": "buy", "entry_price": 1.1000, "lots": 1.0, "pip": 0.0001,
@@ -1031,6 +1066,16 @@ def test_sasha_reads_the_last_closed_m5_candle():
     df = _m5_bars(30)
     df.iloc[-1, df.columns.get_loc("open")] = df["close"].iloc[-1]  # doji on the last closed bar
     ok, reasons = _gate3_m5_confirm("BUY", df, df.index[-1], {})
+    assert not ok and reasons == ["M5 doji candle - no momentum"]
+
+
+def test_sasha_keeps_the_m5_candles_closed_inside_the_m15_bar():
+    from strategies.implementations.trading_sasha_strategy import _gate3_m5_confirm
+
+    df = _m5_bars(30)
+    df.iloc[-1, df.columns.get_loc("open")] = df["close"].iloc[-1]  # doji on the last closed bar
+    # current_time is the M15 open, as live passes it: the two M5 after it are closed.
+    ok, reasons = _gate3_m5_confirm("BUY", df, df.index[-3], {})
     assert not ok and reasons == ["M5 doji candle - no momentum"]
 
 

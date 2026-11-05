@@ -528,13 +528,16 @@ class StrategyValidator:
     ) -> Dict[str, Any]:
         runtime_spec = runtime_context["runtime_spec"]
         kwargs: Dict[str, Any] = {"current_time": current_time}
+        # The signal is known at the close of the M15 bar: like live, the other timeframes
+        # are read up to that close. current_time stays the bar's stamp, as live passes it.
+        closed_at = current_time + _TF_BAR_DURATION["M15"]
 
         for kwarg_name, tf_name in runtime_spec.get("timeframes", {}).items():
             tf_df = runtime_context["timeframes"].get(tf_name)
             tf_slice = self._slice_named_dataframe_until(
                 tf_df,
                 tf_name,
-                current_time,
+                closed_at,
                 tf_positions,
                 tf_indexes,
                 tf_lengths,
@@ -550,7 +553,7 @@ class StrategyValidator:
                 basket_slice = self._slice_named_dataframe_until(
                     basket_df,
                     basket_symbol,
-                    current_time,
+                    closed_at,
                     basket_positions,
                     basket_indexes,
                     basket_lengths,
@@ -567,7 +570,7 @@ class StrategyValidator:
             smt_slice = self._slice_named_dataframe_until(
                 smt_df,
                 smt_state["key"],
-                current_time,
+                closed_at,
                 smt_state["positions"],
                 smt_state["indexes"],
                 smt_state["lengths"],

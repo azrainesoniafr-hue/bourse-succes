@@ -632,7 +632,7 @@ def _gate3_m5_confirm(direction: str, df_m5, current_time,
     if df_m5 is None or len(df_m5) < 20:
         return False, ["M5 data insufficient"]
 
-    m5_data = _safe_filter_by_time(df_m5, current_time)
+    m5_data = df_m5
     if m5_data is None or len(m5_data) < 22:
         return False, ["M5 not enough bars after time filter"]
 

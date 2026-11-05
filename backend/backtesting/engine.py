@@ -661,10 +661,13 @@ class BacktestEngine:
     ) -> Dict[str, Any]:
         kwargs: Dict[str, Any] = {"current_time": current_time}
         runtime_spec = StrategyFactory.get_runtime_spec(config.strategy_name)
+        # The signal is known at the close of the primary bar: like live, the other timeframes
+        # are read up to that close. current_time stays the bar's stamp, as live passes it.
+        closed_at = current_time + _TF_BAR_DURATION[config.timeframe]
 
         for kwarg_name, tf_name in runtime_spec.get("timeframes", {}).items():
             tf_slice = self._slice_timeframe_until(
-                mtf_data.get(tf_name), tf_name, current_time, tf_positions, tf_indexes, tf_lengths
+                mtf_data.get(tf_name), tf_name, closed_at, tf_positions, tf_indexes, tf_lengths
             )
             if tf_slice is not None and len(tf_slice) > 0:
                 kwargs[kwarg_name] = tf_slice
@@ -679,9 +682,9 @@ class BacktestEngine:
                 if not isinstance(df, pd.DataFrame) or len(df) == 0:
                     continue
                 if basket_duration is not None:
-                    sliced = df.loc[df.index + basket_duration <= current_time]
+                    sliced = df.loc[df.index + basket_duration <= closed_at]
                 else:
-                    sliced = df.loc[df.index <= current_time]
+                    sliced = df.loc[df.index <= closed_at]
                 if len(sliced) > 0:
                     sliced_basket[symbol] = sliced
             if sliced_basket:
@@ -691,7 +694,7 @@ class BacktestEngine:
         if smt_cfg and isinstance(smt_data, pd.DataFrame) and len(smt_data) > 0:
             tf_name = smt_cfg.get("timeframe", "H4")
             tf_slice = self._slice_timeframe_until(
-                smt_data, tf_name, current_time, tf_positions, tf_indexes, tf_lengths
+                smt_data, tf_name, closed_at, tf_positions, tf_indexes, tf_lengths
             )
             if tf_slice is not None and len(tf_slice) > 0:
                 kwargs[smt_cfg.get("kwarg", "df_smt")] = tf_slice
