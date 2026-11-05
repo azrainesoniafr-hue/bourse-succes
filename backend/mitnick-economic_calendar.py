@@ -43,6 +43,7 @@ class EconomicCalendar:
         self._high_impact_events: List[Dict] = []  # ✅ NEW: Pre-filtered
         self.last_update: Optional[datetime] = None
         self.cache_duration_minutes = 30
+        self._retry_after: Optional[datetime] = None  # ForexFactory answers 429 when polled in a loop
         
         # Configuration
         self.block_high_impact = True
@@ -190,6 +191,9 @@ class EconomicCalendar:
                     logger.debug(f"📅 Cache still valid ({age_minutes:.1f}min old)")
                     return True
             
+            if not force and self._retry_after and datetime.now(timezone.utc) < self._retry_after:
+                return False
+
             logger.info("📅 Updating economic calendar...")
             
             # Fetch fresh events
@@ -197,6 +201,7 @@ class EconomicCalendar:
             
             if not events:
                 logger.warning("⚠️ No events fetched, keeping old cache")
+                self._retry_after = datetime.now(timezone.utc) + timedelta(minutes=5)
                 return False
             
             # Keep what _parse_event kept (-1h to +7 days): an event just released

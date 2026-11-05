@@ -588,6 +588,25 @@ def test_calendar_keeps_blocking_after_a_refresh(monkeypatch):
     assert len(cal.get_upcoming_events(hours=168)) == 1
 
 
+def test_calendar_waits_before_asking_again_after_a_failure(monkeypatch):
+    from datetime import datetime, timezone
+
+    _, cal = _calendar_at(monkeypatch, datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc))
+    calls = []
+
+    async def fetch():
+        calls.append(1)
+        return []
+
+    cal.fetch_events = fetch
+    assert run(cal.update_events()) is False
+    assert run(cal.update_events()) is False
+    assert len(calls) == 1
+    # The start of the trading loop still asks
+    run(cal.update_events(force=True))
+    assert len(calls) == 2
+
+
 def test_calendar_blocks_news_on_sunday_evening_only(monkeypatch):
     from datetime import datetime, timedelta, timezone
 
