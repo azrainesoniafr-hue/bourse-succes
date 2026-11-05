@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import logging
 import os
 import sys
@@ -239,12 +240,13 @@ async def fetch_rates(
         return None
 
 
-async def fetch_open_positions(session: aiohttp.ClientSession) -> list[dict]:
-    """GET /mt5/positions → {"success": bool, "positions": [...]}"""
+async def fetch_open_positions(session: aiohttp.ClientSession) -> list[dict] | None:
+    """GET /mt5/positions → {"success": bool, "positions": [...]}. None on failure: unknown is not "no position"."""
     data = await _get(session, "/mt5/positions")
     if data and isinstance(data, dict) and data.get("success"):
         return data.get("positions", [])
-    return []
+    logger.error("Positions MT5 indisponibles")
+    return None
 
 
 async def fetch_history_deals(session: aiohttp.ClientSession, hours_back: int = 24) -> list[dict]:
@@ -336,30 +338,29 @@ def calc_lot_size(entry: float, sl: float, sym_info: dict, risk_amount: float) -
     """Sizing via trade_tick_value / trade_tick_size depuis POST /mt5/symbol_info."""
     sl_pips = abs(entry - sl)
     if sl_pips <= 0:
-        return 0.01
+        return 0.0
     tick_value = float(sym_info.get("trade_tick_value", 10.0))
     tick_size  = float(sym_info.get("trade_tick_size", 0.0001))
     vol_min    = float(sym_info.get("volume_min", 0.01))
     if vol_min <= 0:  # FIX-10: éviter ZeroDivisionError
         vol_min = 0.01
     if tick_size <= 0 or tick_value <= 0:
-        return vol_min
+        return 0.0  # unknown risk: refused rather than guessed
     pips_dist = sl_pips / tick_size
-    if pips_dist <= 0:
-        return vol_min
     vol_step = float(sym_info.get("volume_step", vol_min)) or vol_min
     if vol_step <= 0:
         vol_step = vol_min
 
     lot = risk_amount / (pips_dist * tick_value)
-    lot = round(lot / vol_step) * vol_step
+    lot = math.floor(round(lot / vol_step, 8)) * vol_step  # down, never above the risk cap
 
     # Respect broker precision derived from volume_step (not always 2 decimals)
     step_txt = f"{vol_step:.10f}".rstrip("0")
     decimals = len(step_txt.split(".")[1]) if "." in step_txt else 0
 
-    clamped = max(vol_min, min(10.0, lot))
-    return round(clamped, decimals)
+    clamped = round(max(vol_min, min(10.0, lot)), decimals)
+    # The broker's minimum must not override the risk limit (same rule as the M15 engine).
+    return clamped if clamped * pips_dist * tick_value <= risk_amount * (1 + 1e-6) else 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -544,7 +545,7 @@ def fmt_signal_msg(sig: Signal) -> str:
 # MOD-5: rapport journalier
 async def send_daily_report(session: aiohttp.ClientSession, state: DailyState) -> None:
     """Envoie un bilan journalier à 22h UTC."""
-    positions = await fetch_open_positions(session)
+    positions = await fetch_open_positions(session) or []
     deals     = await fetch_history_deals(session, hours_back=24)
     closed    = [d for d in deals if isinstance(d, dict) and d.get("profit") is not None]
     wins      = [d for d in closed if float(d.get("profit", 0)) > 0]
@@ -668,6 +669,9 @@ async def scan_once(
         return 0
 
     open_positions = await fetch_open_positions(session)
+    if open_positions is None:
+        logger.error("Scan annulé : exposition inconnue")
+        return 0
     # NOTE: manage_open_positions déplacé dans la boucle principale (toutes les 5 min)
 
     # MOD-4: limite globale de positions
@@ -716,7 +720,13 @@ async def scan_once(
             logger.warning(f"{symbol}: impossible de récupérer symbol_info, skip")
             continue
 
-        sig.lot_size = calc_lot_size(sig.entry, sig.sl, sym_info, ACCOUNT_BALANCE * d1_risk_fraction(ACCOUNT_BALANCE))
+        # The order fills at the market, up to a day after the close that gave the signal.
+        market = float(sym_info.get("ask" if sig.direction == "BUY" else "bid") or 0)
+        if market <= 0 or ((market <= sig.sl) if sig.direction == "BUY" else (market >= sig.sl)):
+            logger.warning(f"{symbol}: prix {market} absent ou déjà au-delà du SL {sig.sl}, skip")
+            continue
+        sizing_entry = market if abs(market - sig.sl) > abs(sig.entry - sig.sl) else sig.entry
+        sig.lot_size = calc_lot_size(sizing_entry, sig.sl, sym_info, ACCOUNT_BALANCE * d1_risk_fraction(ACCOUNT_BALANCE))
         if sig.lot_size <= 0:
             logger.warning(f"{symbol}: lot size invalide, skip")
             continue

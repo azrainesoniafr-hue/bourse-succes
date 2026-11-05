@@ -1332,3 +1332,82 @@ def test_sentiment_opposite_directions_do_not_freeze_each_other():
     f = SentimentFilter(scorer=SimpleNamespace(score=lambda h: 0.6), provider=Provider())
     decisions = [run(f.evaluate("US100.cash", d, "T"))["decision"] for d in ("SELL", "BUY") * 6]
     assert decisions == ["BLOCK", "ALLOW"] * 6
+
+
+# ── D1 engine: second review, 2026-11-05 ──────────────────────────────────────
+
+D1_EURUSD = {"trade_tick_value": 1.0, "trade_tick_size": 0.00001, "volume_min": 0.01, "volume_step": 0.01}
+
+
+def test_d1_lot_rounds_down_and_refuses_what_it_cannot_size():
+    import d1_signal_engine as d1
+    assert d1.calc_lot_size(1.10, 1.049, D1_EURUSD, 100.0) == pytest.approx(0.01)  # 0.0196 lot, not 0.02
+    assert d1.calc_lot_size(1.10, 0.998, D1_EURUSD, 100.0) == 0.0  # minimum lot would risk 1.02 %
+    assert d1.calc_lot_size(1.10, 1.10, D1_EURUSD, 100.0) == 0.0  # no stop distance
+    assert d1.calc_lot_size(1.10, 1.09, {**D1_EURUSD, "trade_tick_value": 0}, 100.0) == 0.0  # no specs
+
+
+def _d1_scan(monkeypatch, positions, quote):
+    import numpy as np
+    import d1_signal_engine as d1
+    import sentiment_filter
+    state, sent, sizes = d1.DailyState(), [], []
+    sig = d1.Signal("EURUSD", "BUY", 1.10, 1.09, 1.12, 0.0, "T", "r")
+
+    async def balance(session):
+        return 10_000.0
+
+    async def dd(session, state):
+        return True
+
+    async def open_pos(session):
+        return positions
+
+    async def rates(session, symbol, timeframe, count=250):
+        fields = [("time", np.int64), ("open", float), ("high", float), ("low", float), ("close", float), ("volume", float)]
+        return np.array([(1, 1.1, 1.1, 1.1, 1.1, 0.0)], dtype=fields)
+
+    async def post(session, path, payload):
+        return {"success": True, **D1_EURUSD, **quote}
+
+    async def tg(session, text):
+        pass
+
+    async def execute(session, s, state, dry_run=False):
+        sent.append(s)
+        return True
+
+    real_size = d1.calc_lot_size
+
+    def size(entry, sl, info, risk):
+        sizes.append(abs(entry - sl))
+        return real_size(entry, sl, info, risk)
+
+    class Filter:
+        async def evaluate(self, **k):
+            return {"decision": "ALLOW", "volume_multiplier": 1.0, "score": 0.0}
+
+    for name, value in (("is_dangerous_session", lambda: False), ("fetch_account_balance", balance), ("check_ftmo_daily_dd", dd),
+                        ("fetch_open_positions", open_pos), ("fetch_rates", rates), ("_post", post), ("telegram_send", tg),
+                        ("execute_signal", execute), ("compute_signal", lambda *a: sig), ("calc_lot_size", size),
+                        ("d1_risk_fraction", lambda b: 0.01)):
+        monkeypatch.setattr(d1, name, value)
+    monkeypatch.setattr(sentiment_filter, "get_sentiment_filter", lambda: Filter())
+    run(d1.scan_once(object(), state, {"EURUSD": {"timeframe": "D1", "max_concurrent": 1}}))
+    return sent, sizes
+
+
+def test_d1_scan_stops_when_exposure_is_unknown(monkeypatch):
+    sent, sizes = _d1_scan(monkeypatch, None, {"bid": 1.10, "ask": 1.10})
+    assert sent == [] and sizes == []
+
+
+def test_d1_sizes_on_the_market_when_it_is_further_from_the_stop(monkeypatch):
+    sent, sizes = _d1_scan(monkeypatch, [], {"bid": 1.1048, "ask": 1.105})
+    assert sizes == [pytest.approx(0.015)] and len(sent) == 1
+
+
+@pytest.mark.parametrize("quote", [{"bid": 0, "ask": 0}, {"bid": 1.0848, "ask": 1.085}])
+def test_d1_refuses_without_price_or_past_the_stop(monkeypatch, quote):
+    sent, sizes = _d1_scan(monkeypatch, [], quote)
+    assert sent == [] and sizes == []
