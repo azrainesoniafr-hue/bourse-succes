@@ -740,15 +740,22 @@ async def execute_test_trade(
         from utils.constants import OrderType as OT
         action = OT.BUY if order_type == "BUY" else OT.SELL
 
-        result = await engine.order_executor.execute_order(
-            symbol=symbol,
-            action=action,
-            volume=volume,
-            price=entry_price,
-            sl=sl_price,
-            tp=tp_price,
-            comment="TEST_TRADE"
-        )
+        # A click sends one order, on a demo account only: the bridge refuses to arm anything else.
+        if not await engine._set_order_arming(True):
+            return {"success": False, "error": engine._last_status_message or "DRY_RUN=true: orders not armed"}
+        try:
+            result = await engine.order_executor.execute_order(
+                symbol=symbol,
+                action=action,
+                volume=volume,
+                price=entry_price,
+                sl=sl_price,
+                tp=tp_price,
+                comment="TEST_TRADE"
+            )
+        finally:
+            if not engine.is_running:
+                await engine._set_order_arming(False)
 
         if result.get("success"):
             return {

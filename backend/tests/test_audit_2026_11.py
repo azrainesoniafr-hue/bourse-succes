@@ -1679,12 +1679,50 @@ def test_test_trade_route_keeps_the_smallest_lot_and_refuses_odd_stops():
     engine = SimpleNamespace(
         mt5_conn=SimpleNamespace(is_connected=True, is_bridge_mode=False, mt5=SimpleNamespace(symbol_info_tick=lambda s: tick)),
         order_executor=SimpleNamespace(execute_order=execute_order),
+        is_running=False,
     )
+
+    async def set_arming(armed):
+        return True
+
+    engine._set_order_arming = set_arming
     assert asyncio.run(execute_test_trade({"volume": 1.0}, engine))["success"] is True
     assert sent["volume"] == 0.01
     for bad in ({"sl_percent": 0}, {"sl_percent": 50}, {"tp_percent": -1}):
         with pytest.raises(HTTPException):
             asyncio.run(execute_test_trade(bad, engine))
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_test_trade_sends_one_order_on_demo_and_restores_the_arming(running):
+    from api.routes.live_trading_routes import execute_test_trade
+
+    engine, calls = live_engine({"success": True})
+    engine._is_running = running
+
+    async def tick(symbol):
+        return SimpleNamespace(ask=1.1, bid=1.0999)
+
+    engine.mt5_conn.mt5.symbol_info_tick = tick
+    assert run(execute_test_trade({}, engine))["success"] is True
+    assert len(engine.mt5_conn.mt5.sent) == 1
+    assert calls == ([True] if running else [True, False])
+    assert engine.order_executor.armed is running
+
+
+def test_test_trade_sends_nothing_when_the_account_is_not_demo():
+    from api.routes.live_trading_routes import execute_test_trade
+
+    engine, _ = live_engine({"success": False, "error": "Not a demo account"})
+    engine._is_running = False
+
+    async def tick(symbol):
+        return SimpleNamespace(ask=1.1, bid=1.0999)
+
+    engine.mt5_conn.mt5.symbol_info_tick = tick
+    result = run(execute_test_trade({}, engine))
+    assert result["success"] is False and "Not a demo account" in result["error"]
+    assert engine.mt5_conn.mt5.sent == []
 
 
 def test_bridge_positions_get_honours_the_symbol():
