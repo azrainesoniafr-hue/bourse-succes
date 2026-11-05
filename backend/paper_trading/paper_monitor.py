@@ -803,6 +803,14 @@ class PaperPositionMonitor:
                         continue
 
                     volume   = self._calc_volume(account, signal, extra_kwargs.get("df_h4"), current_symbol=symbol, actual_entry=actual_entry)
+                    if volume <= 0:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, actual_entry, False,
+                            "Rejected: minimum lot above the risk limit, or size unknown", reasons,
+                            timeframes=sig_timeframes,
+                        )
+                        continue
                     if volume_multiplier != 1.0:
                         volume = max(0.01, round(volume * volume_multiplier, 2))
                         logger.info(
@@ -998,9 +1006,9 @@ class PaperPositionMonitor:
             if sl_dist < 1e-8:
                 logger.warning(
                     f"[PAPER] _calc_volume: sl_dist=0 for {current_symbol} "
-                    f"balance={balance} risk_pct={risk_pct*100}% → returning 0.01 (min lot)"
+                    f"balance={balance} risk_pct={risk_pct*100}%: no size"
                 )
-                return 0.01
+                return 0.0
 
             # Prefer signal.symbol, fall back to current_symbol from the loop
             symbol   = getattr(signal, "symbol", "") or current_symbol or ""
@@ -1031,6 +1039,14 @@ class PaperPositionMonitor:
             # Down, never up: rounding up put the risk above the owner's cap (1.11 % measured).
             final_vol = max(0.01, min(math.floor(round(raw_vol * 100, 8)) / 100, max_lots))
 
+            # Same rule as live: the minimum lot must not override the risk limit.
+            if final_vol * sl_pips * pip_val > risk_usd * (1 + 1e-6):
+                logger.warning(
+                    f"[PAPER] {symbol}: {final_vol} lot would risk ${final_vol * sl_pips * pip_val:.2f}, "
+                    f"limit ${risk_usd:.2f}: trade refused"
+                )
+                return 0.0
+
             logger.info(
                 f"[PAPER] _calc_volume | sym={symbol} "
                 f"balance=${balance} risk={risk_pct*100:.1f}% "
@@ -1042,10 +1058,10 @@ class PaperPositionMonitor:
             return final_vol
         except Exception as e:
             logger.warning(
-                f"[PAPER] _calc_volume EXCEPTION — falling back to min lot 0.01 "
+                f"[PAPER] _calc_volume EXCEPTION: no size "
                 f"for symbol={getattr(signal, 'symbol', current_symbol)}: {e}"
             )
-            return 0.01
+            return 0.0
 
     # ── Market data fetch (same pattern as live_trading_engine._get_market_data) ──
 

@@ -1421,7 +1421,7 @@ def test_d1_refuses_without_price_or_past_the_stop(monkeypatch, quote):
     ("EURUSD", 1.10, 1.08, 0.05),        # 200 pips, wider than the minimum: the real stop
     ("XAUUSD", 2700.0, 2698.0, 0.20),    # $2, sized on the $5 minimum: $100 / $500 per lot
     ("US100.cash", 20000.0, 19990.0, 2.0),  # 10 points, sized on the 50 point minimum: $100 / $50 per lot
-    ("EURUSD", 1.10, 0.80, 0.01),        # stop over 20 % away: the real distance, then the minimum lot
+    ("EURUSD", 1.10, 0.80, 0.0),         # 3 000 pips: the minimum lot would risk 3 %, refused like live
 ])
 def test_paper_tight_stop_is_sized_like_live(symbol, entry, stop, lots):
     from paper_trading.paper_monitor import PaperPositionMonitor as M
@@ -1429,3 +1429,16 @@ def test_paper_tight_stop_is_sized_like_live(symbol, entry, stop, lots):
     me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
     account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
     assert M._calc_volume(me, account, sig, None, current_symbol=symbol, actual_entry=entry) == pytest.approx(lots)
+
+
+def test_paper_refuses_a_minimum_lot_above_the_limit():
+    assert _paper_volume(2_100.0) == pytest.approx(0.01)  # 0.5 % = $10.50, 0.01 lot risks $10
+    assert _paper_volume(1_474.43) == 0.0  # 0.5 % = $7.37, 0.01 lot risks $10
+    assert _paper_volume(0.0) == 0.0
+
+
+def test_paper_does_not_open_a_refused_size():
+    import inspect
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    source = inspect.getsource(M._check_signals)
+    assert source.index("if volume <= 0:") < source.index("volume * volume_multiplier")  # the multiplier floors at 0.01
