@@ -118,7 +118,8 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "re-touches the MA20 in a confirmed trend, or (B) crossover entry "
             "(MA20 crosses MA50). "
             "Trend = MA20 > MA50 for uptrend. "
-            "SL = beyond MA50 + ATR buffer; TP = RR 2.5. "
+            "Pullback: SL beyond MA50 by ATR×0.3, at least ATR×1.2 from entry; TP = RR 2.5. "
+            "Crossover: SL beyond MA50 by ATR×0.3, at least ATR×1.0 from entry; TP = RR 3.0. "
             "Sessions: London+NY, max 3/day."
         ),
         "indicators": [
@@ -131,15 +132,15 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
         "key_levels": [
             "MA20 zone (entry area)",
             "MA50 (trend line + SL reference)",
-            "ATR×1.5 SL buffer",
-            "Previous swing high/low (TP target)",
+            "ATR×0.3 buffer beyond MA50 (SL)",
+            "RR-based TP (2.5 pullback, 3.0 crossover)",
         ],
         "checklist": [
             "Was price in a confirmed trend (MA20 > MA50 or MA20 < MA50) at the time of entry?",
             "Did price pull back to the MA20 zone before the entry signal candle?",
             "Is the entry candle a valid bounce (bullish engulfing, hammer, or close back above MA)?",
             "Is SL placed correctly beyond MA50 with an ATR buffer?",
-            "Did the trade achieve the minimum 2.5:1 RR at the target?",
+            "Is the TP at RR 2.5 (pullback) or RR 3.0 (crossover)?",
         ],
     },
 
@@ -185,22 +186,22 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Asian Range Breakout — London open triggers the range built during Asian session. "
             "STEP1: build Asian range 01:00-09:00 UTC+1. "
             "STEP2: confirm M15 close above Asian High (BUY) or below Asian Low (SELL). "
-            "STEP3: H4 EMA20 trend must align with the breakout. "
-            "STEP4: retracement entry at 50% of breakout candle body. "
+            "STEP3: H4 trend must align with the breakout (price, EMA20 and EMA50 stacked). "
+            "STEP4: market entry at the close of the breakout candle or of the next one. "
             "SL = opposite side of range + ATR buffer; TP = nearest H4 swing high/low (min RR 2.5). "
-            "Sessions: London open only, max 2/day across all symbols."
+            "Active 08:45-12:00 UTC+1, max 4/day across all symbols."
         ),
         "indicators": [
             "Asian range (high / low of 01:00-09:00 UTC+1)",
             "M15 breakout candle close",
             "H4 EMA20 trend",
-            "Breakout candle body midpoint (retacement entry)",
+            "Breakout candle close (entry)",
             "ATR(14)",
             "H4 swing high/low (TP target)",
         ],
         "key_levels": [
             "Asian High / Low",
-            "Breakout candle body 50% level",
+            "Breakout candle close",
             "H4 EMA20",
             "ATR-based SL and TP",
         ],
@@ -208,7 +209,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Was the Asian range correctly identified (01:00-09:00 UTC+1 window)?",
             "Was the breakout candle a clear close beyond the Asian High/Low, not just a wick?",
             "Is the H4 EMA20 aligned with the breakout direction?",
-            "Was the retracement entry at the 50% level of the breakout candle body?",
+            "Was the entry at market on the close of the breakout candle or of the next one?",
             "Is TP targeting the nearest H4 swing high/low with a minimum 2.5:1 RR?",
         ],
     },
@@ -253,11 +254,11 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
         "description": (
             "EMA Pullback Trend — trend-following strategy. "
             "H4 EMA stack (EMA20 > EMA50 > EMA200) confirms the trend. "
-            "ADX(14) > 25 confirms the market is trending (not ranging). "
+            "ADX(14) above the symbol threshold (18-22) confirms the market is trending. "
             "Entry: price inside EMA20-50 zone on M15. "
             "M5 reversal candle (engulfing/hammer) triggers entry. "
             "SL = below EMA50 + ATR×1.5; TP = previous H4 swing high/low (min RR 2.5). "
-            "Sessions: London+NY, max 3/day across all symbols."
+            "Sessions: 08:00-21:00 bar time, max 3/day per symbol."
         ),
         "indicators": [
             "H4 EMA20 / EMA50 / EMA200 stack",
@@ -269,14 +270,14 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
         ],
         "key_levels": [
             "H4 EMA stack alignment",
-            "ADX threshold (25)",
+            "ADX threshold (18-22 by symbol)",
             "M15 EMA20-50 pullback zone",
             "M5 reversal candle",
             "Previous H4 swing high/low",
         ],
         "checklist": [
             "Is the H4 EMA stack clearly aligned (EMA20 > EMA50 > EMA200 for BUY, or the inverse for SELL)?",
-            "Is ADX(14) above 25 on H4, confirming a trending market?",
+            "Is ADX(14) on H4 above the symbol threshold (18-22), confirming a trending market?",
             "Was the entry made inside the EMA20-50 zone on M15 (pullback zone), not at the top of the move?",
             "Is the M5 candle a clear reversal pattern (engulfing or hammer)?",
             "Is TP targeting the previous H4 swing high/low with a minimum 2.5:1 RR?",
@@ -399,12 +400,12 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "ICT_SILVER_BULLET": {
         "description": (
             "ICT Silver Bullet — precision intraday strategy. "
-            "Three 1-hour windows per day: London 11:00-12:00, NY AM 16:00-17:00, NY PM 20:00-21:00 UTC+1. "
+            "Three 1-hour windows per day, checked on the bar clock: 10:00-11:00, 15:00-16:00, 19:00-20:00. "
             "H4/D1 EMA200 sets daily bias. "
             "M5: liquidity sweep + Market Structure Shift (MSS) + FVG after the sweep. "
             "Entry at FVG midpoint after MSS confirmation. "
             "SL beyond sweep extreme + buffer; TP = DoL level (min RR 2.5). "
-            "Max 3/day (one per window), 1 per symbol per window."
+            "Max 4/day across all symbols, 1 per symbol per window."
         ),
         "indicators": [
             "Silver Bullet kill windows",
@@ -438,15 +439,15 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "ICT_KILLZONE_JUDAS": {
         "description": (
             "Killzone + Judas Swing — anti-liquidity strategy. "
-            "Trade only in NY killzones (14:00-17:00 UTC+1). "
-            "H4 + previous daily range sets the bias. "
+            "Trade in four New York time killzones: Asian 19-21, London 02-05, NY 08-11, London Close 11-13. "
+            "H4 close vs EMA50 sets the bias; the previous daily range gives levels to sweep. "
             "Wait for Judas sweep (wicks past major level against the bias) → price reverses. "
             "Entry requires: MSS + displacement + FVG/OTE confluence. "
-            "SL = beyond sweep + buffer; TP = DoL level (RR 2.5). "
-            "Max 2/day/symbol."
+            "SL = beyond sweep + buffer; TP = liquidity level, at least RR 2.5. "
+            "No daily cap is coded."
         ),
         "indicators": [
-            "NY killzone window",
+            "Killzone window (Asian / London / NY / London Close)",
             "H4 bias + previous daily range high/low",
             "Judas sweep (wick against bias)",
             "MSS + displacement candle",
@@ -455,7 +456,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "H4 DoL",
         ],
         "key_levels": [
-            "NY killzone active window",
+            "Active killzone window",
             "Judas sweep level",
             "H4 bias",
             "MSS + displacement confirmation",
@@ -463,8 +464,8 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "H4 DoL",
         ],
         "checklist": [
-            "Was the Judas sweep triggered during an active NY killzone?",
-            "Did the sweep happen against the H4 bias (price swept above swing high for BUY, below swing low for SELL)?",
+            "Was the Judas sweep triggered during an active killzone?",
+            "Did the sweep happen against the H4 bias (price swept below a low for BUY, above a high for SELL)?",
             "Was there an MSS + displacement candle following the sweep, confirming reversal?",
             "Is there a FVG or OTE confluence zone near the entry?",
             "Is TP targeting a H4 DoL level with a minimum 2.5:1 RR?",
@@ -483,7 +484,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP3: detect liquidity sweep on M15 (wick past major level + close back inside). "
             "STEP4: M5 displacement confirms entry. "
             "Entry after displacement candle close. "
-            "SL = ATR×2.0; TP = nearest M15/M5 FVG/OB/DoL (min RR 3.0). "
+            "SL beyond the sweep extreme by max(ATR×0.15, 3× spread); TP = opposing Draw on Liquidity, at least RR 3.0. "
             "Max 4/day."
         ),
         "indicators": [
@@ -502,19 +503,20 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Sweep level",
             "M5 displacement candle",
             "M5 FVG / OB zone",
-            "ATR×2.0 SL distance",
+            "Sweep extreme (SL reference)",
         ],
         "checklist": [
             "Was the H4 EMA200 clearly BULL or BEAR at the time of the sweep?",
             "Was there a liquidity sweep (wick past a major level) before the signal — and did price close back inside the structure?",
             "Was the H4 bias aligned with the sweep direction (or was this a counter-trend trade)?",
             "Was the M5 displacement candle a body > ATR confirming institutional participation?",
-            "Is TP targeting a FVG/OB/DoL zone with a minimum 3:1 RR?",
+            "Is TP targeting the opposing Draw on Liquidity with a minimum 3:1 RR?",
             "Was this a counter-trend trade — if so, was there a pullback of at least 50% of the sweep distance to justify entry?",
         ],
     },
 
-    # �QUOI_DU_SKIP : même structure que ICT_KILLZONE_JUDAS mais sans killzone filter
+    # ══════════════════════════════════════════════════════════════════════
+    # 13  TRADING_SASHA
     # ══════════════════════════════════════════════════════════════════════
     "TRADING_SASHA": {
         "description": (
@@ -683,7 +685,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP3: M15 QWI crossover in regime direction. "
             "STEP4: RSI not extreme at entry. "
             "STEP5: M5 displacement candle body >1× ATR. "
-            "SL = ATR-based beyond swing; TP = RR ≥2.5. "
+            "SL = M15 ATR×1.5 (at least the symbol minimum) + spread; TP = 2.5× that ATR distance. "
             "Max 1/day/symbol."
         ),
         "indicators": [
@@ -700,7 +702,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "H4 regime decision",
             "M15 QWI crossover",
             "M5 displacement body vs ATR",
-            "H4 swing high/low (SL reference)",
+            "M15 ATR×1.5 (SL distance)",
         ],
         "checklist": [
             "Was the H4 RandomForest regime clearly BULL or BEAR (not NEUTRAL)?",
@@ -840,7 +842,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "  Middle → HOLD "
             "Momentum = (Price[t-21] - Price[t-252]) / Price[t-252]. "
             "Rebalance: day 1 of each month at hour 0 UTC only. "
-            "Max 2 positions at a time. "
+            "Up to 2 longs and 2 shorts. "
             "SL: 3% stop, TP: 9% target (3:1 RR)."
         ),
         "indicators": [
@@ -873,8 +875,8 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP1: H1 VWAP (≈SMA50) + EMA200 pre-news bias. "
             "STEP2: wait for news spike direction on M5. "
             "STEP3: wait for M5 FVG retracement after spike. "
-            "Entry at 50% of M5 FVG. SL = 10-20 pips. Expected RR: 1:10 to 1:20. "
-            "Max 2-5 trades/month."
+            "Entry at 50% of M5 FVG. SL = 15 pips. TP = 10× the SL distance. "
+            "Expected 2-5 trades/month; no cap is coded."
         ),
         "indicators": [
             "High-impact news event (NFP / CPI / FOMC / etc.)",
@@ -888,14 +890,14 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Pre-news H1 VWAP/EMA200 bias",
             "M5 spike extreme",
             "M5 FVG 50% level",
-            "10-20 pip SL",
+            "15 pip SL",
         ],
         "checklist": [
-            "Was a high-impact news event present within 2h before the trade?",
+            "Was the trade inside the window: from 2h before to 30min after a high-impact event?",
             "Was the spike direction on M5 aligned with the pre-news H1 bias?",
             "Was entry at the 50% retracement level of the M5 FVG — not at the spike extreme?",
-            "Was the SL tight (10-20 pips) — and was it respected or hit by noise?",
-            "Is the RR genuinely 10:1 to 20:1, or was the TP also tight?",
+            "Was the 15 pip SL respected or hit by noise?",
+            "Was the 10:1 target realistic for this event, or did price reverse first?",
         ],
     },
 
@@ -943,8 +945,8 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP1: H1 EMA20 bias. STEP2: H1 2 nearest S/R levels. "
             "STEP3: M5 BB(20,2) outer touch + RSI(14) divergence. "
             "STEP4: M5 next candle body in reversal direction. "
-            "Entry: market at next candle open. SL = 10-15 pips. TP = 10-15 pips (RRR 1:1). "
-            "Risk: 0.5%/trade. "
+            "Entry: market at the close of that candle. SL = 12 pips. TP = 12 pips (RRR 1:1). "
+            "Position size comes from the account risk setting. "
             "Sessions: London Open (8-12:30 UTC+1) / NY Open (13-17:30 UTC+1)."
         ),
         "indicators": [
@@ -959,13 +961,13 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "H1 S/R levels",
             "M5 BB outer band touch",
             "M5 RSI divergence",
-            "10-15 pip SL/TP",
+            "12 pip SL/TP",
         ],
         "checklist": [
             "Was H1 EMA20 aligned with the scalping direction?",
             "Was the M5 candle at the BB outer band with RSI divergence — a clear reversal setup?",
             "Was the entry triggered on the NEXT candle after the divergence, not the same candle?",
-            "Was the 1:1 RR (10-15 pip SL/TP) achieved — or did the market retrace after the entry candle?",
+            "Was the 1:1 RR (12 pip SL/TP) achieved — or did the market retrace after the entry candle?",
             "Was this trade within the limit of 3 trades per day?",
         ],
     },
@@ -981,7 +983,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP3: M5 CHoCH for precise entry. "
             "The pyramid levels (+1R, +2R, 50% close at +3R) are reported only: nothing adds to or partly closes the position. "
             "SL: below last M5 swing low (long) / above swing high (short). "
-            "TP: next H4 liquidity pool. "
+            "TP: 2× ATR beyond the H4 BOS level, or 2.5× the SL distance when that gives less than RR 1.5. "
             "Sessions: London (wait 15min after open) / NY (wait 15min after 9:30 EST)."
         ),
         "indicators": [
@@ -1058,7 +1060,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "STEP2 (M15): first confirmation: BOS/CHoCH/FVG/IFVG/79% extension. "
             "STEP3 (M15): continuation zone: FVG/OB/Breaker Block/EQ (50%). "
             "STEP4 (M5): micro-confirmation: BOS/CHoCH/FVG on lower TF. "
-            "STEP5: entry logic. SL beyond invalidation, 1% risk. "
+            "STEP5: entry logic. SL beyond invalidation; size comes from the account risk setting. "
             "STEP6: target nearest DoL at min 2.0 RR. "
             "SMT divergence pairs: EURUSD↔GBPUSD, USDJPY↔GBPJPY, XAUUSD↔XAGUSD."
         ),
@@ -1186,7 +1188,8 @@ def _arrow(direction: str) -> str:
 def _score_bar(score: float, max_score: float = 30.0) -> str:
     """Return visual score bar e.g. '[██░░░░░] 18/30'."""
     try:
-        pct = max(0.0, min(1.0, float(score) / float(max_score)))
+        score = float(score)
+        pct = max(0.0, min(1.0, score / float(max_score)))
         filled = round(pct * 10)
         empty = 10 - filled
         bar = "█" * filled + "░" * empty
@@ -1225,8 +1228,13 @@ def build_analysis_prompt(trade_data: Dict) -> str:
         )
 
     # ── Normalize key names (handles both naming conventions) ─────────────
+    # Strategies put regime, session, zone... in their signal metadata
+    signal_meta = trade_data.get("signal_metadata") or {}
+    meta = {**(signal_meta.get("htf_analysis") or {}), **signal_meta}
+
     def _f(key: str):
-        return _safe(trade_data.get(key))
+        value = trade_data.get(key)
+        return _safe(meta.get(key) if value is None else value)
 
     def _first(*keys):
         # _safe turns a missing value into "N/A", which `or` would keep
@@ -1241,11 +1249,11 @@ def build_analysis_prompt(trade_data: Dict) -> str:
     entry       = _f("entry")
     sl          = _f("sl")
     tp          = _f("tp")
-    reason      = _f("reason")
+    reason      = _first("reason", "main_reason")
     timeframes  = STRATEGY_TIMEFRAMES.get(strategy) or DEFAULT_TIMEFRAMES
     rr          = _f("rr")
     h4_dir      = _f("h4_direction")
-    h4_zone     = _f("h4_zone")
+    h4_zone     = _first("h4_zone", "zone")
     h4_conf     = _f("h4_confluence")
     h4_opp      = _f("h4_opposing")
     m15_conf    = _f("m15_confluence")
@@ -1255,7 +1263,7 @@ def build_analysis_prompt(trade_data: Dict) -> str:
     g2          = _f("g2_score")
     g3          = _f("g3_score")
     total_score = _f("total_score")
-    htf_trend   = _f("htf_trend")
+    htf_trend   = _first("htf_trend", "trend", "h4_direction")
     zone        = _f("zone")
     price_pos   = _f("price_position")
 
@@ -1264,9 +1272,10 @@ def build_analysis_prompt(trade_data: Dict) -> str:
     zones_str = _join([_f(k) for k in zone_keys])
 
     # ── Signal / execution context ─────────────────────────────────────────
-    sig        = _f("signal")
-    exec_status = _f("signal_executed")
-    exec_icon   = "✅ EXECUTED" if exec_status.lower() in ("true", "1", "yes") else "❌ NOT EXECUTED"
+    sig        = _first("signal", "action")
+    # A trade with a ticket reached the market unless told otherwise
+    executed    = trade_data.get("signal_executed", ticket != "N/A")
+    exec_icon   = "✅ EXECUTED" if str(executed).lower() in ("true", "1", "yes") else "❌ NOT EXECUTED"
     reject_rsn = _first("rejection_reason", "error_message")
 
     # ── Market regime ───────────────────────────────────────────────────────
@@ -1278,7 +1287,7 @@ def build_analysis_prompt(trade_data: Dict) -> str:
     # ── Risk / money management ──────────────────────────────────────────────
     risk_used  = _first("risk_per_trade", "risk_pct")
     cap_used   = _f("capital_used") or "N/A"
-    lots       = _f("lots") or "N/A"
+    lots       = _first("lots", "volume")
 
     # ── Entry method ────────────────────────────────────────────────────────
     entry_type = _f("entry_type") or "N/A"

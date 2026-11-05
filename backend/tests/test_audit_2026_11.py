@@ -1192,6 +1192,26 @@ def test_ai_prompt_falls_back_to_the_second_key():
     assert "broker said no" in prompt and "TREND_X" in prompt
 
 
+def test_ai_prompt_reads_the_fields_of_a_closed_trade():
+    from post_trade_notifier import build_analysis
+    from strategies_prompt_config import build_analysis_prompt
+
+    analysis = build_analysis({
+        "ticket": 7, "symbol": "EURUSD", "action": "BUY", "strategy": "TRADING_SASHA", "volume": 0.05,
+        "entry_price": 1.1, "exit_price": 1.12, "stop_loss": 1.09, "take_profit": 1.12, "profit": 40.0,
+        "signal_metadata": {"session": "london", "h4_direction": "BULL", "htf_analysis": {"zone": "DISCOUNT"},
+                            "g1_score": 8, "g2_score": 7, "g3_score": 6},
+        "signal_reasons": ["bullish FVG"],
+    })
+    prompt = build_analysis_prompt(analysis)
+    assert "NOT EXECUTED" not in prompt and "✅ EXECUTED" in prompt
+    assert "Signal      : BUY" in prompt and "Lots        : 0.05" in prompt
+    assert "Session     : london" in prompt and "Zone      : DISCOUNT" in prompt
+    assert f"  {analysis['main_reason']}" in prompt
+    assert "/30" in prompt and "?/30" not in prompt
+    assert "NOT EXECUTED" in build_analysis_prompt({"strategy": "RSI", "ticket": 7, "signal_executed": False})
+
+
 def test_optimizer_refuses_to_run_without_real_data(tmp_path, monkeypatch):
     import optimize_trading_sasha as opt
 
