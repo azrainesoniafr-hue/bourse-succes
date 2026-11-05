@@ -971,12 +971,6 @@ class PaperPositionMonitor:
 
             # Guard: use stop_loss only if it's a meaningful non-zero price
             sl_raw = getattr(signal, "stop_loss", None) or 0
-            if sl_raw and sl_raw > 0 and entry > 0:
-                sl_dist = abs(entry - sl_raw)
-                # Reject SL if too far (>20%) OR too close (<0.2%) from entry.
-                # A too-close SL (e.g. 0.5 pips) makes sl_pips → tiny → volume explodes.
-                if sl_dist > entry * 0.20 or sl_dist < entry * 0.002:
-                    sl_raw = None  # treat as missing
 
             sl_source = "signal"
             if not sl_raw or sl_raw <= 0:
@@ -997,7 +991,14 @@ class PaperPositionMonitor:
                     sl_dist = entry * 0.01  # 1% of price fallback
                     sl_source = "price_1pct"
             else:
-                sl_dist = abs(entry - sl_raw)
+                # Same floor as live, so a tiny stop cannot make the lot explode. In price units:
+                # the pip sizes of the paper tables differ from the live ones (XAUUSD 0.01 / 0.10).
+                from trading.risk_manager import RiskManager
+                sl_symbol = getattr(signal, "symbol", "") or current_symbol or ""
+                min_dist = RiskManager._get_min_sl_pips(sl_symbol) * RiskManager._get_fallback_specs(sl_symbol)[2]
+                sl_dist = max(abs(entry - sl_raw), min_dist)
+                if sl_dist > abs(entry - sl_raw):
+                    sl_source = "min_stop"
 
             if sl_dist < 1e-8:
                 logger.warning(

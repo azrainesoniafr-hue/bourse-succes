@@ -1411,3 +1411,20 @@ def test_d1_sizes_on_the_market_when_it_is_further_from_the_stop(monkeypatch):
 def test_d1_refuses_without_price_or_past_the_stop(monkeypatch, quote):
     sent, sizes = _d1_scan(monkeypatch, [], quote)
     assert sent == [] and sizes == []
+
+
+# ── Paper sizing follows the live rules (owner's decision, 2026-11-05) ────────
+
+@pytest.mark.parametrize("symbol, entry, stop, lots", [
+    ("EURUSD", 1.10, 1.099, 0.66),       # 10 pips, sized on the 15 pip minimum: $100 / $150 per lot
+    ("EURUSD", 1.10, 1.08, 0.05),        # 200 pips, wider than the minimum: the real stop
+    ("XAUUSD", 2700.0, 2698.0, 0.20),    # $2, sized on the $5 minimum: $100 / $500 per lot
+    ("US100.cash", 20000.0, 19990.0, 2.0),  # 10 points, sized on the 50 point minimum: $100 / $50 per lot
+    ("EURUSD", 1.10, 0.80, 0.01),        # stop over 20 % away: the real distance, then the minimum lot
+])
+def test_paper_tight_stop_is_sized_like_live(symbol, entry, stop, lots):
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    sig = SimpleNamespace(symbol=symbol, entry_price=entry, stop_loss=stop)
+    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
+    assert M._calc_volume(me, account, sig, None, current_symbol=symbol, actual_entry=entry) == pytest.approx(lots)

@@ -485,12 +485,14 @@ class RiskManager:
         else:
             return SAFETY_LOT_CAP["FOREX"]
 
-    def _get_min_sl_pips(self, symbol: str) -> float:
+    @staticmethod
+    def _get_min_sl_pips(symbol: str) -> float:
         """Get minimum SL distance in pips for a given symbol."""
         sym = symbol.upper().replace(".CASH", "").replace(".SPOT", "")
         return MIN_SL_PIPS.get(sym, DEFAULT_MIN_SL_PIPS)
 
-    def _get_fallback_specs(self, symbol: str) -> tuple:
+    @staticmethod
+    def _get_fallback_specs(symbol: str) -> tuple:
         """Get fallback (tick_value, tick_size, pip_size) when MT5 is unavailable."""
         sym = symbol.upper().replace(".CASH", "").replace(".SPOT", "")
         if sym in FALLBACK_SYMBOL_SPECS:
