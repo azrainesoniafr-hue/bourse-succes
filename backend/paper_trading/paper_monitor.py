@@ -952,19 +952,14 @@ class PaperPositionMonitor:
         try:
             from paper_trading.paper_engine import _pip_size, _pip_value_per_lot
 
-            # FIX: use initial_balance as the risk basis (fixed fractional sizing).
-            # This matches FTMO's fixed-risk model: 1% of starting capital, NOT current equity.
-            # When equity drops from losses, the risk dollar stays the same.
-            initial_balance = account.get("initial_balance", 0.0)
-            current_balance = account.get("balance", 10_000.0)
-            # If no initial_balance stored (legacy accounts), fall back to current balance
-            sizing_balance = initial_balance if initial_balance > 0 else current_balance
-
-            balance   = current_balance
+            # Same basis as live and validation: the current balance (owner's decision, 2026-11-05).
+            balance   = account.get("balance", 10_000.0)
+            # Legacy accounts have no initial_balance: no drawdown can be seen on them
+            initial_balance = account.get("initial_balance", 0.0) or balance
             risk_pct  = min(account.get("risk_pct", 1.0), M15_MAX_RISK_PCT) / 100  # owner cap, whatever the form sent
-            if balance < sizing_balance:  # owner policy: 0.5 % in drawdown, same as live
+            if balance < initial_balance:  # owner policy: 0.5 % in drawdown, same as live
                 risk_pct = min(risk_pct, M15_RISK_DRAWDOWN_PCT / 100)
-            risk_usd  = sizing_balance * risk_pct  # FIX: fixed fraction on initial balance
+            risk_usd  = balance * risk_pct
 
             # Use actual fill price for sl_dist when provided, else signal entry
             entry = actual_entry if actual_entry > 0 else (signal.entry_price or 0)
@@ -1038,7 +1033,7 @@ class PaperPositionMonitor:
 
             logger.info(
                 f"[PAPER] _calc_volume | sym={symbol} "
-                f"initial_bal=${sizing_balance} risk={risk_pct*100:.1f}% "
+                f"balance=${balance} risk={risk_pct*100:.1f}% "
                 f"entry={entry} sl_dist={sl_dist:.5g} sl_src={sl_source}"
                 f" sl_pips={sl_pips:.1f} pip_val=${pip_val:.3f}"
                 f" risk_usd=${risk_usd:.2f} raw_vol={raw_vol:.4f}"

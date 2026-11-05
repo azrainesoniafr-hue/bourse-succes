@@ -666,9 +666,10 @@ def _paper_volume(balance, atr_ratio_low=False):
     return M._calc_volume(me, account, sig, h4, current_symbol="EURUSD", actual_entry=1.10)
 
 
-def test_paper_risk_is_one_percent_and_half_in_drawdown():
+def test_paper_risk_is_on_the_current_balance_and_half_in_drawdown():
     assert _paper_volume(10_000.0) == pytest.approx(0.10)
-    assert _paper_volume(9_000.0) == pytest.approx(0.05)
+    assert _paper_volume(12_000.0) == pytest.approx(0.12)  # 1 % of the balance, above the initial one
+    assert _paper_volume(9_000.0) == pytest.approx(0.04)   # 0.5 % of 9 000 = 45 $, 0.045 lot floored
 
 
 def test_low_volatility_never_raises_the_risk():

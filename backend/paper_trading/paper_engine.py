@@ -363,8 +363,7 @@ class PaperTradingEngine:
             update["symbols"] = symbols
         if risk_pct is not None:
             update["risk_pct"] = risk_pct
-            # Always recalculate risk_amount on initial_balance (fixed fraction).
-            # This prevents risk from eroding with losses (FTMO model).
+            # Indicative, on the initial balance: the lot is sized on the current one (_calc_volume).
             try:
                 acc = await self.get_account(db, account_id)
                 if acc:
