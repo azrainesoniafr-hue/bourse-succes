@@ -433,6 +433,7 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
 
     try {
       setLoadingCandles(true);
+      setFetchError(null); // an old failure must not hide the next symbol's chart
       const timeframe = activeTimeframe || log.timeframe || "M15";
       console.log(`Fetching candles for ${log.symbol} on ${timeframe}...`);
       const response = await axios.get(`${API}/live/candles/${log.symbol}?timeframe=${timeframe}&bars=1000`);
@@ -1884,7 +1885,8 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
             Fibs
           </Button>
           <Button
-            onClick={() => setIndicatorSettings(prev => ({ ...prev, showKillzones: !prev.showKillzones }))}
+            disabled
+            title="Not drawn yet"
             size="sm"
             variant={indicatorSettings.showKillzones ? 'default' : 'outline'}
             className={indicatorSettings.showKillzones ? 'bg-teal-500 text-white' : 'bg-white/10 hover:bg-white/20 text-white border-white/20'}

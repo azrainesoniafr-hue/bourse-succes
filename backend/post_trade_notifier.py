@@ -10,6 +10,7 @@ Appelé depuis live_trading_engine._log_closed_trade() en remplacement de
 _send_telegram_closed_trade().
 """
 
+import html
 import json
 import logging
 import asyncio
@@ -373,6 +374,8 @@ def build_analysis(trade_data: Dict) -> Dict:
 
 def build_telegram_message(a: Dict) -> str:
     """Construit le message Telegram détaillé depuis le dict d'analyse."""
+    # Telegram refuses the whole HTML message for one stray '<', and strategy reasons contain some.
+    a = {k: html.escape(v, quote=False) if isinstance(v, str) else v for k, v in a.items()}
     win   = a["profit"] >= 0
     emoji = "✅" if win else "❌"
     label = "TRADE WIN" if win else "TRADE LOSS"

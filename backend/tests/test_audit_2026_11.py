@@ -1577,3 +1577,25 @@ def test_test_trade_route_keeps_the_smallest_lot_and_refuses_odd_stops():
     for bad in ({"sl_percent": 0}, {"sl_percent": 50}, {"tp_percent": -1}):
         with pytest.raises(HTTPException):
             asyncio.run(execute_test_trade(bad, engine))
+
+
+def test_bridge_positions_get_honours_the_symbol():
+    from mt5.bridge_client import MT5BridgeClient
+
+    client = MT5BridgeClient.__new__(MT5BridgeClient)
+
+    async def fake_post(endpoint, data):
+        return {"success": True, "positions": [{"symbol": "EURUSD", "ticket": 1}, {"symbol": "XAUUSD", "ticket": 2}]}
+
+    client._post = fake_post
+    assert [p.ticket for p in run(client.positions_get("XAUUSD"))] == [2]
+    assert len(run(client.positions_get())) == 2
+
+
+def test_post_trade_message_cannot_break_telegram_html():
+    from post_trade_notifier import build_analysis, build_telegram_message
+
+    analysis = build_analysis({"symbol": "EURUSD", "action": "SELL", "profit": -5.0, "signal_reasons": ["wick 1.1 > 1.09, close 1.08 < 1.09"]})
+    message = build_telegram_message(analysis)
+    assert "close 1.08 &lt; 1.09" in message
+    assert "<b>" in message

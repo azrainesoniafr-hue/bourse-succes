@@ -158,6 +158,8 @@ class MT5BridgeClient:
         result = await self._post('/get_positions', {"symbol": symbol or ""})
         if result.get("success"):
             positions = result.get("positions", [])
+            if symbol:  # the bridge route returns every position, whatever the symbol asked
+                positions = [p for p in positions if p.get("symbol") == symbol]
             # Convert to tuple of position-like objects
             class Position:
                 def __init__(self, data):
