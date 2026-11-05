@@ -481,6 +481,54 @@ def live_engine(arming_result):
     return engine, calls
 
 
+def test_unvalidated_strategies_trade_only_on_a_demo_account():
+    engine, _ = live_engine({"success": True})
+    assert engine._demo_trades_unvalidated() is False  # not started
+
+    run(engine._set_order_arming(True))
+    assert engine._demo_trades_unvalidated() is True
+
+    run(engine._set_order_arming(False))
+    assert engine._demo_trades_unvalidated() is False
+
+    refused, _ = live_engine({"success": False, "error": "Not a demo account"})
+    run(refused._set_order_arming(True))
+    assert refused._demo_trades_unvalidated() is False
+
+    real, _ = live_engine({"success": True})
+    real.settings = SimpleNamespace(dry_run=False)
+    run(real._set_order_arming(True))
+    assert real._demo_trades_unvalidated() is False
+
+
+@pytest.mark.parametrize("arming, passes_the_gate", [(True, True), (False, False)])
+def test_validation_gate_lets_an_unvalidated_strategy_through_on_demo_only(arming, passes_the_gate):
+    engine, _ = live_engine({"success": True})
+    run(engine._set_order_arming(arming))
+    logged = []
+
+    async def positions(strict=True):
+        return []
+
+    async def not_approved(name, symbol):
+        return False
+
+    async def log_signal(symbol, strategy, signal, executed, reason):
+        logged.append(reason)
+
+    engine._processed_signals = set()
+    engine.position_manager = SimpleNamespace(get_open_positions=positions)
+    engine.economic_calendar = SimpleNamespace(can_trade_now=lambda symbol: (True, "ok"))
+    engine.validation_repo = SimpleNamespace(is_strategy_approved=not_approved)
+    engine._log_signal = log_signal
+    # validate_signal refuses, so the run stops right after the gate
+    strategy = SimpleNamespace(get_name=lambda: "RSI", validate_signal=lambda signal: False, min_confidence=0)
+    signal = SimpleNamespace(signal=SimpleNamespace(value="BUY"), confidence=70.0, stop_loss=1.0, take_profit=2.0)
+
+    assert run(engine._process_signal("EURUSD", strategy, signal, {})) is False
+    assert ("not validated" in logged[0]) is not passes_the_gate
+
+
 def test_start_arms_orders_and_stop_disarms():
     engine, calls = live_engine({"success": True})
     assert run(engine._set_order_arming(True)) is True

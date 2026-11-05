@@ -319,6 +319,14 @@ class LiveTradingEngine:
 
         logger.info("✅ Live trading stopped")
 
+    def _demo_trades_unvalidated(self) -> bool:
+        """Owner's decision 2026-11-05: a demo account may trade strategies that failed validation.
+
+        Under DRY_RUN, armed means the bridge found a demo account, and it checks again on every
+        order. With DRY_RUN=false real orders are possible, so the validation gate stays.
+        """
+        return self.settings.dry_run and self.order_executor.armed
+
     async def _set_order_arming(self, armed: bool) -> bool:
         """Allow or forbid orders for this run. False if arming was refused."""
         if not self.mt5_conn.is_bridge_mode:
@@ -717,7 +725,9 @@ class LiveTradingEngine:
                 is_approved = await self.validation_repo.is_strategy_approved(
                     strategy.get_name(), symbol
                 )
-                if not is_approved:
+                if not is_approved and self._demo_trades_unvalidated():
+                    logger.warning(f"🧪 {strategy.get_name()} not validated for {symbol}: allowed on the demo account")
+                elif not is_approved:
                     reason = f"Strategy {strategy.get_name()} not validated for {symbol}"
                     logger.warning(f"⛔ {reason}")
                     await self._log_signal(symbol, strategy, signal,
