@@ -17,6 +17,9 @@ export const runValidations = (strategies = null, symbols = null) =>
 /**
  * Force-stop an in-progress validation run.
  */
+export const getForwardTest = () =>
+  axios.get(`${API}/forward`);
+
 export const stopValidations = () =>
   axios.post(`${API}/stop`);
 

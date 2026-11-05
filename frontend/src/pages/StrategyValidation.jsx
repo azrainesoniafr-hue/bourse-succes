@@ -58,6 +58,7 @@ import {
   getResults,
   getLeaderboard,
   getChartData,
+  getForwardTest,
 } from "@/api/strategyValidationApi";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -95,6 +96,8 @@ export default function StrategyValidation() {
   // Per-strategy run selection
   const [selectedStrategy, setSelectedStrategy] = useState("all");
   const [selectedSymbol, setSelectedSymbol]     = useState("all");
+
+  const [forward, setForward] = useState(null);
 
   // Chart modal
   const [chartOpen, setChartOpen]       = useState(false);
@@ -182,6 +185,7 @@ export default function StrategyValidation() {
 
   // Initial load
   useEffect(() => {
+    getForwardTest().then((res) => setForward(res.data)).catch(() => setForward(null));
     fetchValidationOptions();
     fetchLeaderboard();
     fetchResults();
@@ -486,6 +490,59 @@ export default function StrategyValidation() {
       )}
 
       {/* Leaderboard */}
+      {/* Forward test */}
+      {forward && (
+        <Card className="border-slate-700 bg-slate-900">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-slate-200 text-base">Forward test: data never seen</CardTitle>
+            <p className="text-xs text-slate-400">
+              Paper trades opened since {new Date(forward.forward_start).toLocaleDateString()}, strategies frozen.
+              Passes with at least {forward.rule.min_trades} trades, a profit, p &lt; {forward.rule.max_p_value} and
+              Deflated Sharpe ≥ {forward.rule.min_deflated_sharpe}. Changing a strategy or resetting its account restarts its count.
+            </p>
+          </CardHeader>
+          <CardContent>
+            <div className="max-h-72 overflow-y-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-slate-700">
+                    <TableHead className="text-slate-400">Strategy</TableHead>
+                    <TableHead className="text-slate-400 text-right">Trades</TableHead>
+                    <TableHead className="text-slate-400 text-right">Win %</TableHead>
+                    <TableHead className="text-slate-400 text-right">P&amp;L</TableHead>
+                    <TableHead className="text-slate-400 text-right">Sharpe</TableHead>
+                    <TableHead className="text-slate-400 text-right">p</TableHead>
+                    <TableHead className="text-slate-400 text-right">Deflated</TableHead>
+                    <TableHead className="text-slate-400 text-center">Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {forward.strategies.map((row) => (
+                    <TableRow key={row.strategy} className="border-slate-700">
+                      <TableCell className="font-mono text-slate-200 text-sm">{row.strategy}</TableCell>
+                      <TableCell className="text-right text-slate-300 text-sm">{row.trades}</TableCell>
+                      <TableCell className="text-right text-slate-300 text-sm">{fmt(row.win_rate, 1)}</TableCell>
+                      <TableCell className={`text-right text-sm ${row.profit >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                        {row.profit >= 0 ? "+" : "-"}${Math.abs(row.profit).toFixed(2)}
+                      </TableCell>
+                      <TableCell className="text-right text-slate-300 text-sm">{fmt(row.sharpe)}</TableCell>
+                      <TableCell className="text-right text-slate-300 text-sm">{fmt(row.p_value, 3)}</TableCell>
+                      <TableCell className="text-right text-slate-300 text-sm">{fmt(row.deflated_sharpe, 3)}</TableCell>
+                      <TableCell className="text-center text-xs">
+                        {row.status === "waiting" && <span className="text-slate-400">{row.trades}/{forward.rule.min_trades} trades</span>}
+                        {row.status === "passed" && <span className="text-emerald-400">Passed</span>}
+                        {row.status === "not_proven" && <span className="text-amber-400">Not proven</span>}
+                        {row.status === "modified" && <span className="text-red-400">Modified since freeze</span>}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <ValidationLeaderboard
         leaderboard={leaderboard}
         loading={leaderboard.length === 0 && loadingData}

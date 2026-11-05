@@ -22,6 +22,7 @@ from strategy_validation.validation_engine import (
     get_validation_symbols,
 )
 from database.repositories.validation_repository import ValidationRepository
+from strategy_validation.forward_test import forward_report
 
 logger = get_logger("validation_routes")
 router = APIRouter(prefix="/strategy-validation", tags=["Strategy Validation"])
@@ -104,6 +105,15 @@ async def get_validation_options():
 async def get_status():
     """Return current validation progress (total, done, running, current test)."""
     return ValidationEngine.get_progress()
+
+
+# ── GET /forward ──────────────────────────────────────────────────────────────
+
+@router.get("/forward", summary="Forward test: paper trades opened after the strategies were frozen")
+async def get_forward_test(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+    return await forward_report(db)
 
 
 # ── GET /results ─────────────────────────────────────────────────────────────

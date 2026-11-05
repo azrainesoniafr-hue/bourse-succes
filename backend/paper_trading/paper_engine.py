@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-from backtesting.engine import commission_per_lot  # single source for costs
+from backtesting.engine import commission_per_lot, server_time, swap_amount  # single source for costs
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 TICKET_OFFSET      = 900_000  # paper tickets start here to avoid MT5 collision
@@ -179,6 +179,15 @@ def _calc_profit(entry: float, exit_p: float, action: str,
 # ─────────────────────────────────────────────────────────────────────────────
 # PaperTradingEngine
 # ─────────────────────────────────────────────────────────────────────────────
+
+def _position_swap(pos: Dict, now: datetime) -> float:
+    """Swap the position owes so far. An old position without an open time owes nothing."""
+    try:
+        opened = datetime.fromisoformat(pos["opened_at"])
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+    return swap_amount(pos["symbol"], pos["action"], pos["volume"], server_time(opened), server_time(now), pos["entry_price"])
+
 
 class PaperTradingEngine:
     """
@@ -498,7 +507,8 @@ class PaperTradingEngine:
         gross_profit     = _calc_profit(entry, exit_price, action, volume, symbol)
         pips             = _calc_pips(entry, exit_price, action, symbol)
         # The opening half already left the balance when the position opened.
-        balance_change   = round(gross_profit - commission_close, 2)
+        swap             = _position_swap(pos, datetime.now(timezone.utc))
+        balance_change   = round(gross_profit - commission_close + swap, 2)
         net_profit       = round(balance_change - pos.get("commission", 0), 2)
 
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -510,6 +520,7 @@ class PaperTradingEngine:
             **pos,
             "exit_price":      exit_price,
             "gross_profit":    gross_profit,
+            "swap":            swap,
             "commission":      round(pos.get("commission", 0) + commission_close, 2),
             "profit":          net_profit,
             "pips":            pips,
@@ -572,7 +583,7 @@ class PaperTradingEngine:
         volume = pos["volume"]
         symbol = pos["symbol"]
 
-        upnl   = _calc_profit(entry, current_price, action, volume, symbol)
+        upnl   = round(_calc_profit(entry, current_price, action, volume, symbol) + _position_swap(pos, datetime.now(timezone.utc)), 2)
         await db[self.COL_POSITIONS].update_one(
             query,
             {"$set": {"unrealized_pnl": upnl, "current_price": current_price}},

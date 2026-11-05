@@ -12,6 +12,7 @@ Key features:
 import asyncio
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 import importlib
 import pkgutil
 import pandas as pd
@@ -68,6 +69,47 @@ COMMISSION_PER_LOT = 6.0
 def commission_per_lot(symbol: str) -> float:
     return 0.0 if symbol.endswith(".cash") and "OIL" not in symbol else COMMISSION_PER_LOT
 
+
+# Swap in dollars per lot per night (long, short). Read 2026-11-05 from the FTMO terminal:
+# swap points x tick value. Positive is paid to the account.
+# shortcut: today's rates over the whole history, rates were different in 2020-2021;
+# upgrade if the broker's past swaps can be found.
+SWAP_PER_LOT: Dict[str, Tuple[float, float]] = {
+    "EURUSD": (-10.06, 0.40), "GBPUSD": (-4.88, -5.04), "AUDUSD": (-2.57, -6.37), "NZDUSD": (-4.67, -0.09),
+    "USDCAD": (0.41, -7.45), "USDCHF": (2.30, -16.18), "USDJPY": (2.16, -11.03), "EURJPY": (0.81, -6.50),
+    "GBPJPY": (3.02, -14.74), "AUDJPY": (2.39, -8.84), "XAUUSD": (-59.96, -4.20), "XAGUSD": (-65.75, -0.55),
+    "US30.cash": (-13.23, 0.42), "US100.cash": (-6.18, -0.65), "US500.cash": (-1.32, -0.52),
+    "USOIL.cash": (0.91, -5.20), "UKOIL.cash": (5.07, -23.36),
+}
+BTC_SWAP_PCT_PER_YEAR = -30.0  # BTCUSD is charged as interest on the position value, both ways
+
+
+def rollover_charges(symbol: str, opened, closed) -> int:
+    """Nights charged between two server times: 3 on the triple day, none after Saturday or Sunday."""
+    triple = 4 if symbol.endswith(".cash") or symbol == "BTCUSD" else 2  # Friday, else Wednesday
+    day, last = pd.Timestamp(opened).date(), pd.Timestamp(closed).date()
+    charges = 0
+    while day < last:
+        if day.weekday() < 5:
+            charges += 3 if day.weekday() == triple else 1
+        day += timedelta(days=1)
+    return charges
+
+
+def swap_amount(symbol: str, direction: str, lots: float, opened, closed, price: float = 0.0) -> float:
+    """Swap of a position in dollars, negative when it costs. opened, closed: server time."""
+    if symbol == "BTCUSD":
+        per_lot = price * BTC_SWAP_PCT_PER_YEAR / 100.0 / 360.0
+    else:
+        long_swap, short_swap = SWAP_PER_LOT.get(symbol, (0.0, 0.0))
+        per_lot = long_swap if direction.lower() == "buy" else short_swap
+    return round(rollover_charges(symbol, opened, closed) * per_lot * lots, 2)
+
+
+def server_time(moment: datetime) -> datetime:
+    """FTMO server clock: New York + 7 h, so its midnight is the 17:00 New York rollover."""
+    return moment.astimezone(ZoneInfo("America/New_York")).replace(tzinfo=None) + timedelta(hours=7)
+
 # Duration of one bar per timeframe. A TF bar's timestamp is its OPEN time,
 # so the bar is only fully closed at open + duration. Used to exclude the
 # still-forming higher-timeframe bar from strategy slices (anti look-ahead, B1).
@@ -100,6 +142,7 @@ class BacktestConfig:
     slippage_mode: str = "random"  # "random" | "worst_case" | "none"
     execution_delay_bars: int = 1  # Bars between signal close and execution (min 1 = fill at next bar open)
     enable_commission: bool = True
+    enable_swap: bool = True
     seed: int = 42  # same config = same result
 
     def __post_init__(self):
@@ -122,6 +165,7 @@ class Trade:
     spread_cost: float = 0.0
     slippage_cost: float = 0.0
     commission_cost: float = 0.0
+    swap: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -152,6 +196,7 @@ class BacktestResult:
     total_spread_cost: float = 0.0
     total_slippage_cost: float = 0.0
     total_commission_cost: float = 0.0
+    total_swap: float = 0.0
     metadata: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -906,6 +951,10 @@ class BacktestEngine:
         pnl = pips * position["lot_size"] * pip_value_per_lot
         commission = commission_per_lot(symbol) * position["lot_size"] if config.enable_commission else 0.0
         pnl -= commission
+        swap = swap_amount(
+            symbol, direction, position["lot_size"], position["entry_time"], exit_time, position["entry_price"]
+        ) if config.enable_swap else 0.0
+        pnl += swap
         return_pct = (pnl / position["risk_amount"]) * 100 if position["risk_amount"] > 0 else 0
 
         total_spread = position.get("spread_cost", 0) + exit_spread * position["lot_size"]
@@ -924,6 +973,7 @@ class BacktestEngine:
             spread_cost=float(total_spread),
             slippage_cost=float(total_slip),
             commission_cost=float(commission),
+            swap=float(swap),
         )
 
         self.logger.debug(
@@ -971,6 +1021,7 @@ class BacktestEngine:
             total_spread_cost=round(total_spread, 2),
             total_slippage_cost=round(total_slip, 2),
             total_commission_cost=round(sum(t.commission_cost for t in trades), 2),
+            total_swap=round(sum(t.swap for t in trades), 2),
         )
 
         return result

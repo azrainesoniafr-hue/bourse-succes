@@ -1464,7 +1464,7 @@ class PaperPositionMonitor:
             "is_paper":        True,
             "paper_account":   pos.get("account_id", ""),
             "commission":      trade_doc.get("commission", 0),
-            "swap":            0.0,
+            "swap":            trade_doc.get("swap", 0.0),
         }
 
     async def _fallback_close_notification(

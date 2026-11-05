@@ -63,6 +63,7 @@ class BacktestResultResponse(BaseModel):
     error: Optional[str] = None
     total_spread_cost: float = 0.0
     total_slippage_cost: float = 0.0
+    total_swap: float = 0.0
     total_signals: Optional[int] = None
     signals_buy: Optional[int] = None
     signals_sell: Optional[int] = None

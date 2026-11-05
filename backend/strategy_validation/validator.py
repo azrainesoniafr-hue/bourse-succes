@@ -29,9 +29,11 @@ from backtesting.engine import (
     SYMBOL_EXECUTION,
     _TF_BAR_DURATION,
     commission_per_lot,
+    swap_amount,
 )
 
 from .data_loader import CSVDataLoader
+from .forward_test import FORWARD_START
 from .performance_calculator import (
     compute_metrics,
     run_permutation_test,
@@ -124,6 +126,9 @@ class StrategyValidator:
         logger.info(f"[Validator] Starting validation: {strategy_name} × {symbol}")
 
         df_m15 = self.loader.load(symbol, "M15")
+        if df_m15 is not None:
+            # The forward period stays unseen, even if newer data lands in backtest-data.
+            df_m15 = df_m15[df_m15.index < pd.Timestamp(FORWARD_START)]
         if df_m15 is None or len(df_m15) < WARMUP_BARS + 20:
             return self._error_result(strategy_name, symbol, "Insufficient M15 data")
 
@@ -731,7 +736,7 @@ class StrategyValidator:
                         )
                     else:
                         exit_price = price
-                    pnl, ret = self._calc_pnl(position, exit_price, pv)
+                    pnl, ret = self._calc_pnl(position, exit_price, pv, current_time)
                     trades.append({
                         "entry_time": position["entry_time"],
                         "exit_time": current_time,
@@ -832,6 +837,7 @@ class StrategyValidator:
 
             position = {
                 "direction": direction,
+                "symbol": symbol,
                 "entry_price": entry,
                 "sl": sig.stop_loss,
                 "tp": sig.take_profit,
@@ -850,7 +856,7 @@ class StrategyValidator:
 
     def _close_at(self, position: Dict[str, Any], df_m15: pd.DataFrame, i: int, pip_value: float, reason: str) -> Dict[str, Any]:
         exit_price = float(df_m15["close"].iloc[i])
-        pnl, ret = self._calc_pnl(position, exit_price, pip_value)
+        pnl, ret = self._calc_pnl(position, exit_price, pip_value, df_m15.index[i])
         return {
             "entry_time": position["entry_time"],
             "exit_time": df_m15.index[i],
@@ -887,6 +893,7 @@ class StrategyValidator:
         position: Dict[str, Any],
         exit_price: float,
         pip_value: float,
+        exit_time: Any = None,
     ) -> Tuple[float, float]:
         entry = position["entry_price"]
         lots = position["lots"]
@@ -899,6 +906,9 @@ class StrategyValidator:
             pips = (entry - exit_price - exit_cost) / max(pip, 1e-12)
 
         pnl = pips * pip_value * lots - position.get("commission", 0.0)
+        if exit_time is not None:
+            # The file's clock is the server's: its midnights are the rollovers.
+            pnl += swap_amount(position["symbol"], position["direction"], lots, position["entry_time"], exit_time, entry)
         ret = pnl / INITIAL_CAPITAL * 100.0
         return round(pnl, 4), round(ret, 6)
 

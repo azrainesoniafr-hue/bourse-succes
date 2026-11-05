@@ -23,6 +23,11 @@ from trading.trade_executor import TradeExecutor
 from utils.constants import OrderType
 
 
+def SWAP_CFG(enabled):
+    return BacktestConfig(strategy_name="RSI", symbol="EURUSD", timeframe="M15", start_date="2024-01-01",
+                          end_date="2024-02-01", enable_swap=enabled)
+
+
 def run(coro):
     # Each test gets its own loop; restore one so later sync tests can still get_event_loop().
     try:
@@ -309,7 +314,7 @@ def test_gap_through_stop_fills_at_open():
 
 
 def test_commission_is_charged_once_per_round_trip():
-    cfg = config(enable_spread=False, enable_slippage=False)
+    cfg = config(enable_spread=False, enable_slippage=False, enable_swap=False)
     trade, pnl = engine()._close_position_realistic(long_position(), 1.1100, pd.Timestamp("2024-01-09"), "take_profit", cfg)
     assert trade.commission_cost == pytest.approx(6.0)
     assert pnl == pytest.approx(100 * 10.0 - 6.0)
@@ -1171,6 +1176,145 @@ def test_validation_skips_the_excluded_period():
     closed = [t for t in trades if t["exit_reason"] == "excluded_period"]
     assert len(closed) == 1 and closed[0]["exit_time"] < start
     assert pd.Timestamp(trades[-1]["entry_time"]) >= end
+
+
+# -- Swap ----------------------------------------------------------------------
+
+def test_swap_counts_nights_with_the_triple_day():
+    from backtesting.engine import rollover_charges as nights
+
+    assert nights("EURUSD", "2026-11-02 10:00", "2026-11-02 23:00") == 0   # same day
+    assert nights("EURUSD", "2026-11-02 23:00", "2026-11-03 01:00") == 1   # Monday night
+    assert nights("EURUSD", "2026-11-04 10:00", "2026-11-05 10:00") == 3   # Wednesday night, forex
+    assert nights("US30.cash", "2026-11-04 10:00", "2026-11-05 10:00") == 1
+    assert nights("US30.cash", "2026-11-06 10:00", "2026-11-09 10:00") == 3  # Friday night, indices
+    assert nights("EURUSD", "2026-11-06 10:00", "2026-11-09 10:00") == 1   # weekend nights are free
+    assert nights("EURUSD", "2026-11-02 10:00", "2026-11-09 10:00") == 7   # full week
+
+
+def test_swap_amount_follows_side_lots_and_mode():
+    from backtesting.engine import swap_amount
+
+    night = ("2026-11-02 10:00", "2026-11-03 10:00")
+    assert swap_amount("XAUUSD", "buy", 0.5, *night) == -29.98
+    assert swap_amount("EURUSD", "SELL", 1.0, *night) == 0.40
+    assert swap_amount("BTCUSD", "buy", 1.0, *night, price=72000.0) == -60.0
+    assert swap_amount("NOT_LISTED", "buy", 1.0, *night) == 0.0
+
+
+def test_server_midnight_is_the_new_york_rollover_in_winter_and_summer():
+    from datetime import datetime, timezone
+    from backtesting.engine import server_time
+
+    assert server_time(datetime(2026, 11, 5, 22, 0, tzinfo=timezone.utc)) == datetime(2026, 11, 6, 0, 0)
+    assert server_time(datetime(2026, 7, 6, 21, 0, tzinfo=timezone.utc)) == datetime(2026, 7, 7, 0, 0)
+
+
+def test_validation_and_backtest_book_the_swap():
+    validator = StrategyValidator()
+    position = {"symbol": "XAUUSD", "direction": "buy", "entry_price": 2000.0, "lots": 1.0, "pip": 0.1,
+                "entry_time": pd.Timestamp("2024-01-08 10:00", tz="UTC")}
+    flat, _ = validator._calc_pnl(position, 2000.0, 10.0)
+    held, _ = validator._calc_pnl(position, 2000.0, 10.0, pd.Timestamp("2024-01-09 10:00", tz="UTC"))
+    assert flat == 0.0 and held == -59.96
+
+    pos = long_position()
+    pos["entry_time"] = pd.Timestamp("2024-01-08 10:00")
+    with_swap, _ = engine()._close_position_realistic(dict(pos), 1.1100, pd.Timestamp("2024-01-09 10:00"), "tp", SWAP_CFG(True))
+    without, _ = engine()._close_position_realistic(dict(pos), 1.1100, pd.Timestamp("2024-01-09 10:00"), "tp", SWAP_CFG(False))
+    assert with_swap.swap == round(-10.06 * pos["lot_size"], 2)
+    assert with_swap.pnl == pytest.approx(without.pnl + with_swap.swap)
+
+
+def test_paper_close_charges_the_swap_to_balance_and_trade():
+    from datetime import datetime, timedelta, timezone
+    from paper_trading.paper_engine import _position_swap
+
+    now = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)  # Tuesday
+    pos = {"symbol": "EURUSD", "action": "BUY", "volume": 2.0, "entry_price": 1.1,
+           "opened_at": (now - timedelta(days=1)).isoformat()}
+    assert _position_swap(pos, now) == -20.12
+    assert _position_swap({**pos, "opened_at": None}, now) == 0.0
+
+
+# -- Forward test --------------------------------------------------------------
+
+def _forward(trades, frozen=None, name="RSI"):
+    from strategy_validation.forward_test import strategy_fingerprint, strategy_report
+
+    frozen = {name: strategy_fingerprint(name)} if frozen is None else frozen
+    return strategy_report(name, trades, 10_000.0, 28, 1.0, frozen)
+
+
+def test_forward_waits_for_enough_trades_then_applies_the_rule():
+    rng = np.random.default_rng(3)
+    assert _forward([{"profit": 50.0}] * 5)["status"] == "waiting"
+    assert _forward([{"profit": 50.0}] * 5)["sharpe"] is None
+
+    edge = _forward([{"profit": float(p)} for p in rng.normal(60, 40, 300)])
+    assert edge["status"] == "passed" and edge["trades"] == 300
+    noise = _forward([{"profit": float(p)} for p in rng.normal(0, 40, 300)])
+    assert noise["status"] == "not_proven"
+
+
+def test_forward_marks_a_changed_strategy():
+    assert _forward([{"profit": 50.0}] * 40, frozen={"RSI": "old hash"})["status"] == "modified"
+    assert _forward([{"profit": 50.0}] * 40, frozen={})["status"] == "modified"
+
+
+def test_every_strategy_is_frozen_on_its_current_code():
+    from strategies.strategy_factory import StrategyFactory
+    from strategy_validation.forward_test import load_manifest, strategy_fingerprint
+
+    frozen = load_manifest()
+    names = StrategyFactory.list_strategies()
+    assert len(names) == 28 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
+
+
+def test_forward_report_ignores_trades_opened_before_the_freeze():
+    from datetime import datetime, timezone
+    from strategy_validation.forward_test import FORWARD_START, forward_report
+
+    class Cursor:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def sort(self, *a):
+            return self
+
+        async def to_list(self, _):
+            return self.rows
+
+    class Collection:
+        def __init__(self, rows):
+            self.rows = rows
+            self.query = None
+
+        def find(self, query, projection=None):
+            self.query = query
+            return Cursor(self.rows)
+
+    db = {"paper_accounts": Collection([{"strategy": "RSI", "initial_balance": 10000.0}]),
+          "paper_trades": Collection([{"strategy": "RSI", "profit": 10.0}])}
+    report = run(forward_report(db, now=datetime(2026, 12, 1, tzinfo=timezone.utc)))
+    assert db["paper_trades"].query == {"opened_at": {"$gte": FORWARD_START}}
+    assert report["strategies"][0]["trades"] == 1 and report["started"] is True
+
+
+def test_validation_never_reads_the_forward_period():
+    seen = {}
+    index = pd.date_range("2026-08-01", "2026-12-01", freq="15min", tz="UTC")
+    df = pd.DataFrame({"open": 1.1, "high": 1.101, "low": 1.099, "close": 1.1, "volume": 1.0}, index=index)
+    validator = StrategyValidator(data_loader=SimpleNamespace(load=lambda *a, **k: df))
+    validator._load_runtime_context = lambda *a, **k: {}
+
+    def simulate(**kw):
+        seen["last"] = kw["df_m15"].index[-1]
+        return []
+
+    validator._simulate = simulate
+    validator.validate("RSI", "EURUSD")
+    assert seen["last"] < pd.Timestamp("2026-11-06", tz="UTC")
 
 
 # -- Validation page -----------------------------------------------------------
