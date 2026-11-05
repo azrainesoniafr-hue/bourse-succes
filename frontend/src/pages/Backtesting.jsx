@@ -457,7 +457,8 @@ const Backtesting = () => {
                 const totalReturn = numOr(result.total_return, 0);
                 const maxDrawdown = numOr(result.max_drawdown, 0);
                 const profitFactor = numOr(result.profit_factor, 0);
-                const sharpe = numOr(result.sharpe_ratio, 0);
+                // Under 10 trades the ratio means nothing: 5 near-identical losses gave -464.
+                const sharpe = numOr(result.total_trades, 0) >= 10 ? numOr(result.sharpe_ratio, 0) : null;
                 return (
                   <div key={index} className="p-4 bg-white/5 rounded-lg border border-white/10 hover:bg-white/10 transition-all" data-testid={`result-row-${index}`}>
                     <div className="flex items-center justify-between">
@@ -490,7 +491,7 @@ const Backtesting = () => {
                         </div>
                         <div className="text-center">
                           <p className="text-xs text-gray-400">Sharpe</p>
-                          <p className={`text-lg font-bold ${sharpe >= 0 ? 'text-cyan-400' : 'text-red-400'}`}>{formatFixed(sharpe, 2, "0.00")}</p>
+                          <p className={`text-lg font-bold ${sharpe === null ? 'text-gray-400' : sharpe >= 0 ? 'text-cyan-400' : 'text-red-400'}`}>{formatFixed(sharpe, 2, "—")}</p>
                         </div>
                       </div>
                     </div>
