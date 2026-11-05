@@ -286,7 +286,7 @@ class StrategyFactory:
         "M5": 300,
         "M15": 300,
         "H1": 260,
-        "H4": 200,
+        "H4": 500,  # EMA200 filters need 205-210 bars, and 500 for the EMA to settle like in validation
         "D1": 310,
     }
 

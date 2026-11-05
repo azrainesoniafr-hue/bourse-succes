@@ -78,8 +78,11 @@ const ReplayTV = () => {
 
   useEffect(() => {
     fetchRegisteredStrategies();
-    fetchAvailableFilters();
   }, []);
+
+  useEffect(() => {
+    fetchAvailableFilters();
+  }, [registeredStrategies]);
 
   const handleModeChange = (mode) => {
     replayMode.set(mode);
@@ -157,10 +160,9 @@ const ReplayTV = () => {
           const strategyFilter = filters.strategy && filters.strategy !== "all" ? filters.strategy : "";
           const signalFilter = filters.signal_type && filters.signal_type !== "all" ? filters.signal_type : "";
 
-          const paperRequests = runningAccounts.map(account => {
+          const paperRequests = runningAccounts.filter(a => !strategyFilter || a.strategy === strategyFilter).map(account => {
             const params = new URLSearchParams();
             if (symbolFilter) params.append("symbol_filter", symbolFilter);
-            if (strategyFilter) params.append("strategy", strategyFilter);
             if (signalFilter) params.append("signal_filter", signalFilter);
             params.append("hours", filters.hours > 0 ? filters.hours : "0");
             params.append("limit", "500");
@@ -200,7 +202,10 @@ const ReplayTV = () => {
       const response = await axios.get(`${API}/live/signal-logs?hours=168&limit=1000`);
       const logs = response.data.logs || [];
       
-      const symbols = [...new Set(logs.map(log => log.symbol))]
+      // Live logs stay empty until live has run: the paper accounts also name symbols.
+      const accountsRes = await axios.get(`${API}/paper/accounts`).catch(() => ({ data: {} }));
+      const paperSymbols = (accountsRes.data.accounts || []).flatMap(a => a.symbols || []);
+      const symbols = [...new Set([...logs.map(log => log.symbol), ...paperSymbols])]
         .filter(s => s && typeof s === 'string' && s.trim() !== '');
       const strategies = [
         ...new Set([

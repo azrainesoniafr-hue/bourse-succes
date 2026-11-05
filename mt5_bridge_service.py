@@ -350,11 +350,11 @@ async def connect_mt5(request: MT5LoginRequest):
 
             # If not connected or different account, DO NOT try to reinitialize
             # MT5 doesn't allow multiple connections or reconnections on Windows
-            if account_info and account_info.login != request.account:
+            if account_info:  # another login, or the same login on another server
                 logger.error(f"[ERROR] MT5 already connected to different account: {account_info.login}")
                 raise HTTPException(
                     status_code=400,
-                    detail=f"MT5 already connected to account {account_info.login}. Cannot switch accounts."
+                    detail=f"MT5 already connected to account {account_info.login}@{account_info.server}. Cannot switch accounts."
                 )
 
             # If not connected at all, actively initialize/login with the provided credentials.

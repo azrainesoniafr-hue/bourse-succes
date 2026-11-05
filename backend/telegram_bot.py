@@ -10,8 +10,10 @@ Uses raw Telegram Bot API via aiohttp (no extra library needed).
 """
 
 import asyncio
+import html
 import json
 import logging
+import re
 import aiohttp
 from typing import Dict, Any, Optional
 
@@ -360,6 +362,21 @@ async def handle_generate(chat_id, message_id):
 # NANO-GPT AI ANALYSIS CALLBACK HANDLER
 # ──────────────────────────────────────────────
 
+def _gemini_to_telegram_html(analysis: str) -> str:
+    """Telegram refuses a whole HTML message for one stray '<', and reports often say 'RR < 2'."""
+    clean = html.escape(analysis[:3000], quote=False)  # cut first: a later cut could split a tag
+    clean = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', clean)
+    clean = re.sub(r'(?<!<)\*(?!\*)(.+?)(?<!<)\*(?!\*)', r'\1', clean)
+    clean = re.sub(r'(?<!<)_(.+?)_(?![>*])', r'\1', clean)
+    clean = re.sub(r'^#{1,3}\s+', '● ', clean, flags=re.MULTILINE)
+    clean = re.sub(r'^[-•]\s+', '○ ', clean, flags=re.MULTILINE)
+    clean = re.sub(r'^\d+\.\s+', '○ ', clean, flags=re.MULTILINE)
+    clean = re.sub(r'```[\w]*', '', clean)
+    clean = re.sub(r'```', '', clean)
+    clean = re.sub(r'`(.+?)`', r"'\1'", clean)
+    return re.sub(r'\n{3,}', '\n\n', clean)
+
+
 async def _handle_nano_confirmed(chat_id: int, message_id: int, pending_id: str, confirmed: bool):
     """Handle YES/NO response from Telegram for NanoGPT analysis request."""
     try:
@@ -611,20 +628,7 @@ Be brutally honest. If an indicator is wrong or mislabeled, call it out with spe
 
                     if analysis:
                         # ── Clean Markdown and truncate for Telegram ──
-                        import re
-                        clean = analysis
-                        clean = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', clean)
-                        clean = re.sub(r'(?<!<)\*(?!\*)(.+?)(?<!<)\*(?!\*)', r'\1', clean)
-                        clean = re.sub(r'(?<!<)_(.+?)_(?![>*])', r'\1', clean)
-                        clean = re.sub(r'^#{1,3}\s+', '● ', clean, flags=re.MULTILINE)
-                        clean = re.sub(r'^[-•]\s+', '○ ', clean, flags=re.MULTILINE)
-                        clean = re.sub(r'^\d+\.\s+', '○ ', clean, flags=re.MULTILINE)
-                        clean = re.sub(r'```[\w]*', '', clean)
-                        clean = re.sub(r'```', '', clean)
-                        clean = re.sub(r'`(.+?)`', r"'\1'", clean)
-                        clean = re.sub(r'\n{3,}', '\n\n', clean)
-                        if len(clean) > 3500:
-                            clean = clean[:3497] + '...'
+                        clean = _gemini_to_telegram_html(analysis)
 
                         report_lines = [
                             f"🤖 <b>Rapport Gemini — {strategy}</b>",
@@ -641,7 +645,7 @@ Be brutally honest. If an indicator is wrong or mislabeled, call it out with spe
                         report_lines.append(clean)
                         report_lines.append("")
                         report_lines.append("━━━━━━━━━━━━━━━━━━━━")
-                        report_lines.append(f"<b>Bot reasoning:</b> {reason}")
+                        report_lines.append(f"<b>Bot reasoning:</b> {html.escape(str(reason)[:300], quote=False)}")
 
                         # Expose the report to the frontend via /live/nano-status
                         # (raw markdown version, before Telegram HTML cleaning)
@@ -776,17 +780,17 @@ async def run_telegram_bot():
     await api_call("deleteWebhook", {"drop_pending_updates": True})
     
     # Verify bot identity
-    me = await api_call("getMe")
-    if me.get("ok"):
-        bot_name = me["result"].get("username", "?")
-        logger.info(f"🤖 Telegram bot connected: @{bot_name}")
-    else:
-        logger.error(f"❌ Failed to connect Telegram bot: {me}")
-        return
+    # A network cut must not end the bot: it only came back with a backend restart.
+    while True:
+        me = await api_call("getMe")
+        if me.get("ok"):
+            logger.info(f"🤖 Telegram bot connected: @{me['result'].get('username', '?')}")
+            break
+        logger.error(f"❌ Failed to connect Telegram bot: {me.get('description')}")
+        await asyncio.sleep(60)
 
     offset = 0
     error_count = 0
-    max_errors = 10
 
     while True:
         try:
@@ -804,20 +808,15 @@ async def run_telegram_bot():
                     asyncio.create_task(process_update(update))
             else:
                 error_count += 1
-                logger.warning(f"getUpdates error ({error_count}/{max_errors}): {result}")
-                if error_count >= max_errors:
-                    logger.error("Too many consecutive errors, stopping bot")
-                    break
-                await asyncio.sleep(5)
+                logger.warning(f"getUpdates error ({error_count} in a row): {result}")
+                await asyncio.sleep(min(5 * error_count, 300))
 
         except asyncio.CancelledError:
             logger.info("🤖 Telegram bot stopping (cancelled)")
             break
         except Exception as e:
             error_count += 1
-            logger.error(f"Polling error ({error_count}/{max_errors}): {e}")
-            if error_count >= max_errors:
-                break
-            await asyncio.sleep(5)
+            logger.error(f"Polling error ({error_count} in a row): {e}")
+            await asyncio.sleep(min(5 * error_count, 300))
 
     logger.info("🤖 Telegram bot stopped")

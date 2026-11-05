@@ -1285,14 +1285,14 @@ class LiveTradingEngine:
         """
         try:
             # Bar counts by timeframe — match paper trading bar counts:
-            # H4 (16388): 200 bars ≈ 33 days (enough for SMA200 on weekly proxy)
+            # H4 (16388): same count as paper, see StrategyFactory._RUNTIME_BAR_COUNTS
             # M15 (15):   300 bars ≈ 3 days  (main analysis TF)
             # M5  (5):    300 bars ≈ 25 hours (confirmation TF)
             # D1  (16408):310 bars ≈ 1.2 years (momentum/SMA200)
             # H1  (16385):260 bars ≈ 11 days
             _BAR_COUNTS = {
                 16408: 310,   # D1
-                16388: 200,   # H4
+                16388: StrategyFactory.get_runtime_bar_count("H4"),
                 16385: 260,   # H1
                 15:    300,   # M15
                 5:     300,   # M5

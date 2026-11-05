@@ -233,7 +233,7 @@ STRATEGY_DETAILS = {
     },
     "BB_SQUEEZE_SCALPING": {
         "description": "BB Squeeze Scalping — Volatility squeeze → expansion breakout scalp. "
-                       "XAUUSD only. BB(20,2) squeeze detection + ATR regime filter. "
+                       "BB(20,2) squeeze detection + ATR regime filter. "
                        "Tight SL (ATR×0.5), TP (ATR×1.5), RR 3:1.",
         "fixed_timeframe": "M5",
         "default_timeframe": "M5",
@@ -248,7 +248,7 @@ STRATEGY_DETAILS = {
     },
     "ASIAN_RANGE_BREAKOUT": {
         "description": "Asian Range Breakout — London Open edition. "
-                       "Asian session (00:00-08:00 UTC) builds a consolidation range. "
+                       "Asian session (01:00-09:00 server time) builds a consolidation range. "
                        "London breaks one side to hunt stops. Enter on confirmed breakout + H4 trend alignment. "
                        " Max 4 signals/day. RR 2.5+.",
         "fixed_timeframe": "M15",
@@ -265,7 +265,7 @@ STRATEGY_DETAILS = {
     "EMA_PULLBACK_TREND": {
         "description": "EMA Pullback Trend — enters retracements to EMA20/EMA50 band during confirmed H4 trending. "
                        "Requires EMA20 > EMA50 > EMA200 stack + ADX > 22. "
-                       "M5 reversal candle confirms entry. Avg RR 3.5:1. Max 5 signals/day.",
+                       "M5 reversal candle confirms entry. RR >= 2.5. Max 3 signals/day per symbol.",
         "fixed_timeframe": "M15",
         "default_timeframe": "M15",
         "allowed_timeframes": ["M15"],
@@ -278,7 +278,7 @@ STRATEGY_DETAILS = {
         "category": "Trend Following"
     },
     "KILLZONE_ORDER_BLOCK": {
-        "description": "ICT Killzone + Order Block — fires only during London (08-10 UTC) or NY (13-15 UTC) killzones "
+        "description": "ICT Killzone + Order Block — fires only during London (09-11 server time) or NY (14-16 server time) killzones "
                        "when price retests a valid M15 Order Block aligned with H4 EMA200. "
                        "M5 displacement candle confirms institutional participation. RR 2.5+. Max 2/day/symbol.",
         "fixed_timeframe": "M15",

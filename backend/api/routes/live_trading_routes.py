@@ -696,13 +696,15 @@ async def execute_test_trade(
     Used by Settings.jsx.
     """
     symbol = body.get("symbol", "EURUSD")
-    volume = float(body.get("volume", 0.01))
-    volume = min(max(0.01, volume), 1.0)  # clamp volume
+    # This route skips the risk manager, and 1 lot with a 2% stop can lose 20% of the account.
+    volume = 0.01
     order_type = body.get("order_type", "BUY")
     if order_type not in ("BUY", "SELL"):
         raise HTTPException(status_code=400, detail=f"Invalid order_type: {order_type}. Must be BUY or SELL")
-    sl_percent = body.get("sl_percent", 2.0)
-    tp_percent = body.get("tp_percent", 3.0)
+    sl_percent = float(body.get("sl_percent", 2.0))
+    tp_percent = float(body.get("tp_percent", 3.0))
+    if not (0 < sl_percent <= 5 and 0 < tp_percent <= 10):
+        raise HTTPException(status_code=400, detail="sl_percent must be in (0, 5] and tp_percent in (0, 10]")
 
     try:
         mt5 = engine.mt5_conn

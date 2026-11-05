@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -1493,3 +1494,86 @@ def test_paper_does_not_open_a_refused_size():
     from paper_trading.paper_monitor import PaperPositionMonitor as M
     source = inspect.getsource(M._check_signals)
     assert source.index("if volume <= 0:") < source.index("volume * volume_multiplier")  # the multiplier floors at 0.01
+
+
+def _h4_uptrend(rows):
+    index = pd.date_range("2024-01-01", periods=rows, freq="4h", tz="UTC")
+    close = np.linspace(1.0, 1.5, rows)
+    return pd.DataFrame({"open": close, "high": close + 0.001, "low": close - 0.001, "close": close}, index=index)
+
+
+def test_runtime_h4_bars_feed_the_ema200_filters():
+    """With 200 H4 bars, live and paper could never trade EMA_PULLBACK, LIQUIDITY_SWEEP and KILLZONE_OB."""
+    from strategies.strategy_factory import StrategyFactory
+    from strategies.implementations import ema_pullback_strategy, killzone_ob_strategy, liquidity_sweep_strategy, silver_bullet_strategy
+
+    closed = _h4_uptrend(StrategyFactory.get_runtime_bar_count("H4") - 1)  # the forming bar is dropped
+    assert liquidity_sweep_strategy._h4_ema200_direction(closed)[0] == "BULL"
+    assert ema_pullback_strategy._h4_ema_trend(closed)["trend"] == "BULL"
+    assert killzone_ob_strategy._h4_ema200_bias(closed) == "BULL"
+    assert silver_bullet_strategy._h4_bias(closed) == "BULL"
+
+
+def test_live_reads_as_many_h4_bars_as_paper():
+    import inspect
+    from trading.live_trading_engine import LiveTradingEngine
+
+    assert 'get_runtime_bar_count("H4")' in inspect.getsource(LiveTradingEngine._get_market_data)
+
+
+def test_gemini_report_cannot_break_telegram_html():
+    import telegram_bot
+
+    text = telegram_bot._gemini_to_telegram_html("**Verdict**: RR < 2 & stop > entry\n" + "x" * 5000)
+    assert text.startswith("<b>Verdict</b>: RR &lt; 2 &amp; stop &gt; entry")
+    assert len(text) <= 3100
+
+
+def test_telegram_bot_survives_a_long_network_cut(monkeypatch):
+    import telegram_bot
+
+    polls = []
+
+    async def fake_api_call(method, data=None, files=None):
+        if method == "getMe":
+            return {"ok": True, "result": {"username": "x"}}
+        if method == "getUpdates":
+            polls.append(1)
+            if len(polls) > 15:
+                raise asyncio.CancelledError
+            return {"ok": False, "description": "no network"}
+        return {"ok": True}
+
+    async def no_wait(seconds):
+        return None
+
+    monkeypatch.setattr(telegram_bot, "api_call", fake_api_call)
+    monkeypatch.setattr(telegram_bot, "API_BASE", "http://telegram.invalid")
+    monkeypatch.setattr(telegram_bot.settings, "telegram_bot_token", "fake", raising=False)
+    monkeypatch.setattr(type(telegram_bot.settings), "telegram_bot_enabled", True, raising=False)
+    monkeypatch.setattr(telegram_bot.asyncio, "sleep", no_wait)
+    asyncio.run(telegram_bot.run_telegram_bot())
+    assert len(polls) == 16  # the old loop gave up after 10 errors
+
+
+def test_test_trade_route_keeps_the_smallest_lot_and_refuses_odd_stops():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from api.routes.live_trading_routes import execute_test_trade
+
+    sent = {}
+
+    async def execute_order(**kwargs):
+        sent.update(kwargs)
+        return {"success": True, "ticket": 1}
+
+    tick = SimpleNamespace(ask=1.1, bid=1.0999)
+    engine = SimpleNamespace(
+        mt5_conn=SimpleNamespace(is_connected=True, is_bridge_mode=False, mt5=SimpleNamespace(symbol_info_tick=lambda s: tick)),
+        order_executor=SimpleNamespace(execute_order=execute_order),
+    )
+    assert asyncio.run(execute_test_trade({"volume": 1.0}, engine))["success"] is True
+    assert sent["volume"] == 0.01
+    for bad in ({"sl_percent": 0}, {"sl_percent": 50}, {"tp_percent": -1}):
+        with pytest.raises(HTTPException):
+            asyncio.run(execute_test_trade(bad, engine))

@@ -688,12 +688,12 @@ const LiveTrading = () => {
                     <div className="flex items-center gap-2 mb-2">
                       <AlertTriangle className="w-4 h-4 text-red-400" />
                       <p className="text-sm font-semibold text-red-400">
-                        {slAlerts.length} Position(s) approaching Stop-Loss
+                        {slAlerts.length} recent stop-loss exit(s)
                       </p>
                     </div>
                     {slAlerts.slice(0, 3).map((alert, idx) => (
                       <p key={idx} className="text-xs text-gray-400 ml-6">
-                        {alert.symbol} - {formatFixed(alert.distance_pips, 1, "0.0")} pips away (${formatFixed(alert.profit, 2, "0.00")})
+                        {alert.symbol} (${formatFixed(alert.profit, 2, "0.00")})
                       </p>
                     ))}
                   </div>
@@ -703,12 +703,12 @@ const LiveTrading = () => {
                     <div className="flex items-center gap-2 mb-2">
                       <TrendingUp className="w-4 h-4 text-emerald-400" />
                       <p className="text-sm font-semibold text-emerald-400">
-                        {tpAlerts.length} Position(s) approaching Take-Profit
+                        {tpAlerts.length} recent take-profit exit(s)
                       </p>
                     </div>
                     {tpAlerts.slice(0, 3).map((alert, idx) => (
                       <p key={idx} className="text-xs text-gray-400 ml-6">
-                        {alert.symbol} - {formatFixed(alert.progress_pct, 1, "0.0")}% progress (${formatFixed(alert.profit, 2, "0.00")})
+                        {alert.symbol} (${formatFixed(alert.profit, 2, "0.00")})
                       </p>
                     ))}
                   </div>
