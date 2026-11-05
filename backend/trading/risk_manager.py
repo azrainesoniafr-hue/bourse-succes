@@ -705,7 +705,8 @@ class RiskManager:
         
         # 4. Round to volume_step
         if vol_step > 0:
-            lot_size = round(lot_size / vol_step) * vol_step
+            # Down, never up: rounding up put the risk above the owner's cap.
+            lot_size = math.floor(round(lot_size / vol_step, 8)) * vol_step
         lot_size = round(max(vol_min, lot_size), 2)
         
         # ── FINAL SAFETY: verify actual risk does not exceed MAX_RISK_PCT ──
@@ -713,7 +714,7 @@ class RiskManager:
         actual_risk_pct = (actual_risk_usd / balance) * 100 if balance > 0 else 999
         
         # Reduce lots if risk exceeds cap
-        while actual_risk_pct > MAX_RISK_PCT * 1.05 and lot_size > vol_min:
+        while actual_risk_pct > risk_pct + 1e-6 and lot_size > vol_min:
             lot_size = round(lot_size - vol_step, 2)
             if lot_size < vol_min:
                 lot_size = vol_min
@@ -728,10 +729,10 @@ class RiskManager:
         actual_risk_pct = (actual_risk_usd / balance) * 100 if balance > 0 else 0
 
         # Minimum lot still above the cap: the broker's minimum must not override the risk limit.
-        if actual_risk_pct > MAX_RISK_PCT * 1.05:
+        if actual_risk_pct > risk_pct + 1e-6:
             logger.warning(
                 f"🚫 {symbol}: {lot_size:.2f} lots would risk {actual_risk_pct:.2f}% "
-                f"(cap {MAX_RISK_PCT}%): trade refused"
+                f"(cap {risk_pct}%): trade refused"
             )
             return 0.0
         sl_pips_display = (sl_ticks * tick_size) / pip_size if pip_size > 0 else sl_ticks

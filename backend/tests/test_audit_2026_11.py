@@ -1129,3 +1129,87 @@ def test_validator_checks_stops_on_sunday_bars():
     context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
     trades = StrategyValidator()._simulate(strategy=BuyOnce(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="EURUSD")
     assert [t["exit_reason"] for t in trades] == ["stop_loss"]
+
+
+# ── The risk cap is a cap: second review, 2026-11-05 ──────────────────────────
+
+def test_live_size_rounds_down(risk):
+    # 510 pips = $5100 per lot, so 0.0196 lot: rounding to 0.02 risked 1.02 %
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0510)) == pytest.approx(0.01)
+
+
+def test_minimum_lot_just_above_the_cap_is_refused(risk):
+    # 0.01 lot with a 1020 pip stop risks 1.02 %: the old 5 % tolerance let it through
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.1020)) == 0.0
+
+
+def test_minimum_lot_above_the_drawdown_cap_is_refused(risk):
+    first = risk(account=ACCOUNT)
+    run(first.check_drawdown_limits())  # initial balance: 10k
+    down = SimpleNamespace(balance=9_000.0, equity=9_000.0, login=1)
+    # 0.01 lot with a 600 pip stop risks $60 = 0.67 % of 9k, above the 0.5 % drawdown cap
+    assert run(risk(account=down).calculate_position_size("EURUSD", 0.0600)) == 0.0
+
+
+def _executor_distance(tick):
+    """Stop distance handed to the sizing, and the orders sent, for a BUY 1.10 with SL 1.09."""
+    seen, fake = [], FakeBridge()
+
+    async def symbol_info_tick(symbol):
+        return tick
+
+    async def sizing(symbol, stop_loss_distance, df_h4=None):
+        seen.append(stop_loss_distance)
+        return 0.1
+
+    fake.symbol_info_tick = symbol_info_tick
+    signal = SimpleNamespace(signal="BUY", entry_price=1.10, stop_loss=1.09, take_profit=1.12, confidence=80)
+    ex = TradeExecutor(executor(fake, dry_run=False), None, risk_manager=SimpleNamespace(calculate_position_size=sizing))
+    return seen, fake.sent, run(ex.execute_signal("EURUSD", "T", signal))
+
+
+def test_live_size_uses_the_market_when_it_is_further_from_the_stop():
+    seen, sent, result = _executor_distance(SimpleNamespace(bid=1.1048, ask=1.105))
+    assert seen == [pytest.approx(0.015)] and result["success"] is True and len(sent) == 1
+
+
+def test_live_size_is_not_enlarged_when_the_market_is_closer_to_the_stop():
+    seen, _, _ = _executor_distance(SimpleNamespace(bid=1.0948, ask=1.095))
+    assert seen == [pytest.approx(0.01)]
+
+
+@pytest.mark.parametrize("tick", [None, SimpleNamespace(bid=1.0848, ask=1.085)])
+def test_live_order_refused_without_price_or_past_the_stop(tick):
+    seen, sent, result = _executor_distance(tick)
+    assert seen == [] and sent == [] and result["success"] is False
+
+
+def test_paper_size_rounds_down():
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    # 510 pips at $10: 0.0196 lot, rounded up to 0.02 it risked 1.02 %
+    sig = SimpleNamespace(symbol="EURUSD", entry_price=1.10, stop_loss=1.049)
+    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
+    assert M._calc_volume(me, account, sig, None, current_symbol="EURUSD", actual_entry=1.10) == pytest.approx(0.01)
+
+
+@pytest.mark.parametrize("symbol, when, closed", [
+    ("EURUSD", "2026-11-06 21:59", False),  # Friday, winter: 16:59 New York
+    ("EURUSD", "2026-11-06 22:00", True),
+    ("EURUSD", "2026-08-07 20:59", False),  # Friday, summer: 16:59 New York
+    ("EURUSD", "2026-08-07 21:00", True),
+    ("XAUUSD", "2026-08-15 19:38", True),   # the Saturday the paper bought at a dead price
+    ("EURUSD", "2026-11-08 21:59", True),   # Sunday, winter
+    ("EURUSD", "2026-11-08 22:00", False),
+    ("EURUSD", "2026-11-04 12:00", False),  # Wednesday
+    ("BTCUSD", "2026-08-15 19:38", False),  # crypto trades through the weekend
+])
+def test_paper_knows_the_market_is_closed(symbol, when, closed):
+    from paper_trading.paper_monitor import _market_closed
+    assert _market_closed(symbol, pd.Timestamp(when, tz="UTC")) is closed
+
+
+def test_paper_refuses_entries_while_the_market_is_closed():
+    import inspect
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    assert "_market_closed(symbol)" in inspect.getsource(M._check_signals)

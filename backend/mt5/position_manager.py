@@ -36,10 +36,6 @@ class PositionManager:
             force_refresh: Force refresh from MT5 (bypass cache)
             strict: Raise PositionsUnavailableError on failure instead of returning []
                     (required by any decision that opens risk or infers a close)
-            strict: Raise PositionsUnavailableError on failure instead of returning []
-                    (required by any decision that opens risk or infers a close)
-            strict: Raise PositionsUnavailableError on failure instead of returning []
-                    (required by any decision that opens risk or infers a close)
             
         Returns:
             List of position dictionaries

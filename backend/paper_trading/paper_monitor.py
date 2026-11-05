@@ -16,6 +16,7 @@ On close:
 import asyncio
 import importlib.util
 import logging
+import math
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,15 @@ from config.risk_config import M15_RISK_DRAWDOWN_PCT
 
 logger = logging.getLogger(__name__)
 _settings = get_settings()
+
+
+def _market_closed(symbol: str, now: Optional[datetime] = None) -> bool:
+    """Forex and CFD weekend: Friday 17:00 to Sunday 17:00 New York. The bridge keeps
+    serving the last tick, so nothing else stops the paper from filling at a dead price."""
+    if any(c in symbol.upper() for c in ("BTC", "ETH", "LTC")):
+        return False
+    ny = pd.Timestamp(now or datetime.now(timezone.utc)).tz_convert("America/New_York")
+    return ny.weekday() == 5 or (ny.weekday() == 4 and ny.hour >= 17) or (ny.weekday() == 6 and ny.hour < 17)
 
 
 # ── Telegram config ───────────────────────────────────────────────────────────
@@ -434,7 +444,6 @@ class PaperPositionMonitor:
         try:
             from strategies.strategy_factory import StrategyFactory
             from strategies.base_strategy import Signal
-            _tf_map = {s: StrategyFactory.get_strategy_timeframes(s) for s in ("LIQUIDITY_SWEEP_REVERSAL", "ICT_KILLZONE_JUDAS", "TJR", "CHOON_SCALP", "TRIPLE_RSI_MEAN_REVERSION", "SMC_ICT_BEST", "FTMO_SMC_ICT_BEST", "PEPIJN_PYRAMID", "EMA_PULLBACK_TREND")}
         except Exception as _imp_err:
             logger.error(
                 f"[PAPER] Strategy imports failed — skipping signal check: {_imp_err}",
@@ -671,6 +680,15 @@ class PaperPositionMonitor:
                         )
                         continue
 
+                    if _market_closed(symbol):
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price, False,
+                            f"Rejected: market closed for {symbol}", reasons,
+                            timeframes=sig_timeframes,
+                        )
+                        continue
+
                     # ── BUY / SELL: deduplication (1 per strategy/symbol/hour) ───
                     # Include strategy_name in the key to allow same signal from different strategies
                     sig_key = (
@@ -692,17 +710,6 @@ class PaperPositionMonitor:
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, entry_price,
                             False, f"Position already open on {symbol} (DB check)", reasons,
-                            timeframes=sig_timeframes,
-                        )
-                        continue
-
-                    # ── Check for existing open position on this symbol ───────
-                    open_pos = await paper_engine.get_open_positions(db, account_id)
-                    if any(p["symbol"] == symbol for p in open_pos):
-                        await self._log_paper_signal(
-                            db, account_id, strategy_name, symbol,
-                            sig_value, confidence, entry_price,
-                            False, f"Position already open on {symbol}", reasons,
                             timeframes=sig_timeframes,
                         )
                         continue
@@ -1022,7 +1029,8 @@ class PaperPositionMonitor:
             max_lots  = caps.get(sym_upper, self._MAX_LOTS_FOREX)
             max_lots  = min(max_lots, self._MAX_LOTS_GLOBAL)
 
-            final_vol = max(0.01, min(round(raw_vol, 2), max_lots))
+            # Down, never up: rounding up put the risk above the owner's cap (1.11 % measured).
+            final_vol = max(0.01, min(math.floor(round(raw_vol * 100, 8)) / 100, max_lots))
 
             logger.info(
                 f"[PAPER] _calc_volume | sym={symbol} "

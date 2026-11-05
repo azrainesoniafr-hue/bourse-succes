@@ -1051,7 +1051,7 @@ class LiveTradingEngine:
                     self._tracked_positions[ticket] = {
                         "ticket": ticket,
                         "symbol": pos.get("symbol", ""),
-                        "action": pos.get("type", "BUY"),
+                        "action": "BUY" if pos.get("type", 0) == 0 else "SELL",
                         "entry_price": pos.get("price_open", 0),
                         "stop_loss": pos.get("sl", 0),
                         "take_profit": pos.get("tp", 0),
@@ -1598,7 +1598,8 @@ class LiveTradingEngine:
     async def _close_all_positions(self) -> None:
         """Close all open positions."""
         try:
-            positions = await self.position_manager.get_open_positions()
+            # strict: a failed read must be logged, not look like "nothing to close"
+            positions = await self.position_manager.get_open_positions(strict=True)
             
             for pos in positions:
                 try:

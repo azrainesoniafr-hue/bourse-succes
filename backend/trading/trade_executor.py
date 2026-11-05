@@ -83,6 +83,20 @@ class TradeExecutor:
             sl_distance = abs((signal.entry_price or 0) - (signal.stop_loss or 0))
             if not (self.risk_manager and signal.stop_loss and signal.entry_price and sl_distance > 0):
                 return {"success": False, "error": f"Refused {symbol}: no valid SL or risk manager"}
+
+            # A market order fills at the market, and signal.entry_price can be a theoretical
+            # level (Fib, FVG). Size on the real distance when it is wider, or the risk exceeds 1 %.
+            conn = self.order_executor.mt5
+            tick = conn.mt5.symbol_info_tick(symbol)
+            if conn.is_bridge_mode:
+                tick = await tick
+            market = float(getattr(tick, "ask" if order_type == OrderType.BUY else "bid", 0) or 0)
+            if market <= 0:
+                return {"success": False, "error": f"Refused {symbol}: no live price"}
+            if (market <= signal.stop_loss) if order_type == OrderType.BUY else (market >= signal.stop_loss):
+                return {"success": False, "error": f"Refused {symbol}: market {market} already past SL {signal.stop_loss}"}
+            sl_distance = max(sl_distance, abs(market - signal.stop_loss))
+
             try:
                 # FIX 3: Pass df_h4 for volatility regime adjustment
                 volume = await self.risk_manager.calculate_position_size(
