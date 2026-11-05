@@ -105,11 +105,12 @@ async def refresh_calendar():
     """Force-refresh economic calendar from ForexFactory."""
     try:
         ec = _get_ec()
-        await ec.update_events(force=True)
+        refreshed = await ec.update_events(force=True)
         raw = ec.get_upcoming_events(hours=168) or []
         events = [_format_event(e) for e in raw]
         return {
             "success": True,
+            "refreshed": refreshed,
             "count": len(events),
             "events": events,
         }

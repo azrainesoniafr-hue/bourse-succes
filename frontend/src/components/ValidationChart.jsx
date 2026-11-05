@@ -5,6 +5,7 @@
  *   1. Walk-Forward Sharpe timeline (LineChart per OOS window)
  *   2. Equity curve from in-sample simulation (AreaChart)
  *   3. Test metrics summary grid with p-value badges
+ *   4. Monte-Carlo summary (resampled in-sample trades)
  */
 import React, { useMemo } from "react";
 import {
@@ -42,11 +43,14 @@ function PValueBadge({ label, value }) {
   );
 }
 
+// A window of 2-3 near-identical trades gives a Sharpe of several thousand: it would flatten the chart.
+const WF_CHART_LIMIT = 20;
+
 function MetricBox({ label, value, good, unit = "" }) {
   return (
     <div className="flex flex-col items-center gap-1 p-3 rounded-lg bg-slate-800 border border-slate-700">
       <span className="text-xs text-slate-400 text-center">{label}</span>
-      <span className={`text-xl font-bold ${good ? "text-emerald-400" : "text-red-400"}`}>
+      <span className={`text-xl font-bold ${good === undefined ? "text-slate-100" : good ? "text-emerald-400" : "text-red-400"}`}>
         {value}{unit}
       </span>
     </div>
@@ -58,20 +62,24 @@ export default function ValidationChart({ chartData, loading = false }) {
     if (!chartData?.wf_window_sharpes) return [];
     return chartData.wf_window_sharpes.map((s, i) => ({
       window: `W${i + 1}`,
-      sharpe: Number(s.toFixed(3)),
+      sharpe: Math.max(-WF_CHART_LIMIT, Math.min(WF_CHART_LIMIT, Number(s.toFixed(3)))),
+      real: Number(s.toFixed(3)),
     }));
   }, [chartData]);
 
   const equityData = useMemo(() => {
     if (!chartData?.equity_curve) return [];
     const step = Math.max(1, Math.floor(chartData.equity_curve.length / 200));
+    const storedStep = chartData.equity_curve_step ?? 1;
     return chartData.equity_curve
-      .filter((_, i) => i % step === 0)
-      .map((v, i) => ({ bar: i, equity: Number(v.toFixed(2)) }));
+      .map((v, i) => ({ trade: i * storedStep, equity: Number(v.toFixed(2)) }))
+      .filter((_, i) => i % step === 0);
   }, [chartData]);
 
   const t = chartData?.tests ?? {};
   const approved = t.approved;
+  const mc = chartData?.monte_carlo;
+  const pct = (v) => fmt(Number(v) * 100, 1);
 
   if (loading) {
     return (
@@ -110,9 +118,13 @@ export default function ValidationChart({ chartData, loading = false }) {
               : "bg-red-700 text-white text-base px-4 py-1"
           }
         >
-          {approved ? "✅ APPROVED" : "❌ FAILED"}
+          {chartData.error ? "NO DATA" : approved ? "✅ APPROVED" : "❌ FAILED"}
         </Badge>
       </div>
+
+      {chartData.error && (
+        <p className="text-sm text-slate-400">{chartData.error}: nothing was tested for this symbol.</p>
+      )}
 
       {/* Metrics grid */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -145,6 +157,8 @@ export default function ValidationChart({ chartData, loading = false }) {
           unit="%"
           good={Number(t.max_drawdown) < 20}
         />
+        <MetricBox label="IS Trades" value={t.in_sample_trades ?? "—"} />
+        <MetricBox label="IS Win Rate" value={fmt(t.in_sample_win_rate, 1)} unit="%" />
       </div>
 
       {/* P-value badges */}
@@ -170,9 +184,9 @@ export default function ValidationChart({ chartData, loading = false }) {
                 <Tooltip
                   contentStyle={{ backgroundColor: "#1e293b", border: "1px solid #334155" }}
                   labelStyle={{ color: "#e2e8f0" }}
+                  formatter={(v, name, item) => [item.payload.real, "Sharpe"]}
                 />
-                <ReferenceLine y={0} stroke="#6b7280" strokeDasharray="4 2" />
-                <ReferenceLine y={1} stroke="#10b981" strokeDasharray="4 2" label={{ value: "Threshold", fill: "#10b981", fontSize: 10 }} />
+                <ReferenceLine y={0} stroke="#10b981" strokeDasharray="4 2" label={{ value: "A window passes above 0", fill: "#10b981", fontSize: 10, position: "insideTopRight" }} />
                 <Line
                   type="monotone"
                   dataKey="sharpe"
@@ -205,11 +219,12 @@ export default function ValidationChart({ chartData, loading = false }) {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-                <XAxis dataKey="bar" tick={{ fontSize: 10, fill: "#9ca3af" }} tickFormatter={(v) => `B${v}`} />
+                <XAxis dataKey="trade" tick={{ fontSize: 10, fill: "#9ca3af" }} tickFormatter={(v) => `#${v}`} />
                 <YAxis tick={{ fontSize: 11, fill: "#9ca3af" }} tickFormatter={(v) => `$${v.toLocaleString()}`} />
                 <Tooltip
                   contentStyle={{ backgroundColor: "#1e293b", border: "1px solid #334155" }}
                   labelStyle={{ color: "#e2e8f0" }}
+                  labelFormatter={(v) => `Trade #${v}`}
                   formatter={(v) => [`$${Number(v).toLocaleString()}`, "Equity"]}
                 />
                 <Area
@@ -221,6 +236,35 @@ export default function ValidationChart({ chartData, loading = false }) {
                 />
               </AreaChart>
             </ResponsiveContainer>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Monte-Carlo */}
+      {!chartData.error && (
+        <Card className="border-slate-700 bg-slate-900">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm text-slate-300">
+              Monte-Carlo{mc?.n_simulations ? ` (${mc.n_simulations} resamples of the ${mc.n_trades} in-sample trades)` : ""}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!mc && (
+              <p className="text-sm text-slate-400">Not computed for this record yet: run its validation again.</p>
+            )}
+            {mc && !mc.n_trades && (
+              <p className="text-sm text-slate-400">Too few trades to simulate.</p>
+            )}
+            {mc?.n_trades > 0 && (
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                <MetricBox label="Chance of ending at a loss" value={pct(mc.loss_probability)} unit="%" good={mc.loss_probability < 0.05} />
+                <MetricBox label="Chance of a drawdown over 30%" value={pct(mc.ruin_probability)} unit="%" good={mc.ruin_probability < 0.05} />
+                <MetricBox label="Drawdown, worst 5% of runs" value={pct(-mc.max_drawdown_distribution.p5)} unit="%" good={-mc.max_drawdown_distribution.p5 < 0.2} />
+                <MetricBox label="Final equity, worst 5%" value={`$${Math.round(mc.final_equity_distribution.p5).toLocaleString()}`} />
+                <MetricBox label="Final equity, median" value={`$${Math.round(mc.final_equity_distribution.p50).toLocaleString()}`} />
+                <MetricBox label="Final equity, best 5%" value={`$${Math.round(mc.final_equity_distribution.p95).toLocaleString()}`} />
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

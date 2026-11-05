@@ -320,7 +320,7 @@ export default function StrategyValidation() {
             Strategy Validation
           </h1>
           <p className="text-slate-400 text-sm mt-1">
-            Anti-overfit validation: In-Sample · Permutation · Walk-Forward · WF Permutation
+            Anti-overfit validation: In-Sample · Bootstrap · Walk-Forward · WF Bootstrap · Deflated Sharpe · Monte-Carlo
           </p>
         </div>
         <div className="flex gap-3 flex-wrap">
@@ -372,7 +372,7 @@ export default function StrategyValidation() {
               <SelectTrigger className="w-56 border-slate-600 bg-slate-800 text-slate-300">
                 <SelectValue placeholder="Strategy" />
               </SelectTrigger>
-              <SelectContent className="bg-slate-800 border-slate-700">
+              <SelectContent className="bg-slate-800 border-slate-700 text-white">
                 <SelectItem value="all">All Strategies</SelectItem>
                 {strategyNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
@@ -384,7 +384,7 @@ export default function StrategyValidation() {
               <SelectTrigger className="w-40 border-slate-600 bg-slate-800 text-slate-300">
                 <SelectValue placeholder="Symbol" />
               </SelectTrigger>
-              <SelectContent className="bg-slate-800 border-slate-700">
+              <SelectContent className="bg-slate-800 border-slate-700 text-white">
                 <SelectItem value="all">All Symbols</SelectItem>
                 {symbolNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
@@ -509,7 +509,7 @@ export default function StrategyValidation() {
               <SelectTrigger className="w-48 border-slate-600 bg-slate-800 text-slate-300">
                 <SelectValue placeholder="All Strategies" />
               </SelectTrigger>
-              <SelectContent className="bg-slate-800 border-slate-700">
+              <SelectContent className="bg-slate-800 border-slate-700 text-white">
                 <SelectItem value="all">All Strategies</SelectItem>
                 {strategyNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
@@ -521,7 +521,7 @@ export default function StrategyValidation() {
               <SelectTrigger className="w-36 border-slate-600 bg-slate-800 text-slate-300">
                 <SelectValue placeholder="All Symbols" />
               </SelectTrigger>
-              <SelectContent className="bg-slate-800 border-slate-700">
+              <SelectContent className="bg-slate-800 border-slate-700 text-white">
                 <SelectItem value="all">All Symbols</SelectItem>
                 {symbolNames.map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
@@ -533,7 +533,7 @@ export default function StrategyValidation() {
               <SelectTrigger className="w-36 border-slate-600 bg-slate-800 text-slate-300">
                 <SelectValue placeholder="All Status" />
               </SelectTrigger>
-              <SelectContent className="bg-slate-800 border-slate-700">
+              <SelectContent className="bg-slate-800 border-slate-700 text-white">
                 <SelectItem value="all">All Status</SelectItem>
                 <SelectItem value="approved">Approved only</SelectItem>
                 <SelectItem value="failed">Failed only</SelectItem>
@@ -600,7 +600,9 @@ export default function StrategyValidation() {
                           {fmt(t.max_drawdown, 1)}%
                         </TableCell>
                         <TableCell className="text-center">
-                          <ApprovedBadge approved={t.approved} />
+                          {row.error
+                            ? <span className="text-xs text-slate-400" title={row.error}>No data</span>
+                            : <ApprovedBadge approved={t.approved} />}
                         </TableCell>
                       </TableRow>
                     );

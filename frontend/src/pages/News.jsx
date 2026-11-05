@@ -18,7 +18,7 @@ const News = () => {
   const [filter, setFilter] = useState({
     impact: "all",
     currency: "all",
-    timeframe: "today"
+    timeframe: "all"
   });
 
   useEffect(() => {
@@ -43,9 +43,13 @@ const News = () => {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await axios.post(`${API}/economic-calendar/refresh`);
+      const res = await axios.post(`${API}/economic-calendar/refresh`);
       await fetchEvents();
-      toast.success("Calendar refreshed!");
+      if (res.data.refreshed === false) {
+        toast.warning("ForexFactory did not answer: showing the previous events");
+      } else {
+        toast.success("Calendar refreshed!");
+      }
     } catch {
       toast.error("Failed to refresh the calendar");
     } finally {
@@ -153,7 +157,7 @@ const News = () => {
               <SelectTrigger className="bg-white/5 border-white/10 text-white">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="bg-[#1a2236] border-white/10">
+              <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                 <SelectItem value="all">All Impacts</SelectItem>
                 <SelectItem value="High">🔴 High Impact</SelectItem>
                 <SelectItem value="Medium">🟡 Medium Impact</SelectItem>
@@ -168,7 +172,7 @@ const News = () => {
               <SelectTrigger className="bg-white/5 border-white/10 text-white">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="bg-[#1a2236] border-white/10">
+              <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                 <SelectItem value="all">All Currencies</SelectItem>
                 {currencies.map(curr => (
                   <SelectItem key={curr} value={curr}>{curr}</SelectItem>
@@ -183,7 +187,7 @@ const News = () => {
               <SelectTrigger className="bg-white/5 border-white/10 text-white">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="bg-[#1a2236] border-white/10">
+              <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                 <SelectItem value="all">All Events</SelectItem>
                 <SelectItem value="today">Today Only</SelectItem>
                 <SelectItem value="upcoming">Upcoming Only</SelectItem>

@@ -533,7 +533,7 @@ const LiveTrading = () => {
                       <SelectTrigger className="bg-white/5 border-white/10 text-white flex-1">
                         <SelectValue placeholder="Select a pair to add" />
                       </SelectTrigger>
-                      <SelectContent className="bg-[#1a2236] border-white/10">
+                      <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                         {availablePairs
                           .filter(pair => !enabledPairs.includes(pair))
                           .map((pair) => (
@@ -622,7 +622,7 @@ const LiveTrading = () => {
                     <SelectTrigger className="bg-white/5 border-white/10 text-white">
                       <SelectValue placeholder="Select a strategy" />
                     </SelectTrigger>
-                    <SelectContent className="bg-[#1a2236] border-white/10">
+                    <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                       <SelectItem value="none" className="text-gray-400 hover:bg-white/10">
                         None (Disable all)
                       </SelectItem>
@@ -937,7 +937,7 @@ const LiveTrading = () => {
                         <SelectTrigger className="bg-white/5 border-white/10 text-white">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-[#1a2236] border-white/10">
+                        <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                           <SelectItem value="all">All Strategies</SelectItem>
                           {liveStrategyNames.map((strat) => (
                             <SelectItem key={strat} value={strat}>{strat}</SelectItem>
@@ -954,7 +954,7 @@ const LiveTrading = () => {
                         <SelectTrigger className="bg-white/5 border-white/10 text-white">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-[#1a2236] border-white/10">
+                        <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                           <SelectItem value="all">All Symbols</SelectItem>
                           {availablePairs.map((pair) => (
                             <SelectItem key={pair} value={pair}>{pair}</SelectItem>
@@ -971,7 +971,7 @@ const LiveTrading = () => {
                         <SelectTrigger className="bg-white/5 border-white/10 text-white">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-[#1a2236] border-white/10">
+                        <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                           <SelectItem value="all">All Signals</SelectItem>
                           <SelectItem value="BUY">BUY</SelectItem>
                           <SelectItem value="SELL">SELL</SelectItem>
@@ -988,7 +988,7 @@ const LiveTrading = () => {
                         <SelectTrigger className="bg-white/5 border-white/10 text-white">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-[#1a2236] border-white/10">
+                        <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                           <SelectItem value="1">Last Hour</SelectItem>
                           <SelectItem value="6">Last 6 Hours</SelectItem>
                           <SelectItem value="24">Last 24 Hours</SelectItem>

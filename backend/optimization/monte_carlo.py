@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 class MonteCarloSimulator:
     """Run Monte Carlo simulations on historical trade sequences."""
 
+    def __init__(self, seed=None):
+        self._rng = random.Random(seed)
+
     def run_simulations(
         self,
         trades: List[Dict],
@@ -52,7 +55,7 @@ class MonteCarloSimulator:
         all_final_eq = []
 
         for _ in range(n_simulations):
-            method = random.choice(methods)
+            method = self._rng.choice(methods)
             if method == "shuffle":
                 sim_pnls = self._shuffle_method(pnls)
             elif method == "bootstrap":
@@ -69,6 +72,7 @@ class MonteCarloSimulator:
 
         sharpes = np.array(all_sharpes)
         dds = np.array(all_dds)
+        final_eq = np.array(all_final_eq)
 
         # Ruin = drawdown worse than -30%
         ruin_count = np.sum(dds < -0.30)
@@ -97,6 +101,12 @@ class MonteCarloSimulator:
                 "p95": round(float(np.percentile(dds, 95)), 4),
                 "worst_case": round(float(np.min(dds)), 4),
             },
+            "final_equity_distribution": {
+                "p5": round(float(np.percentile(final_eq, 5)), 2),
+                "p50": round(float(np.percentile(final_eq, 50)), 2),
+                "p95": round(float(np.percentile(final_eq, 95)), 2),
+            },
+            "loss_probability": round(float(np.mean(final_eq < initial_capital)), 4),
             "ruin_probability": round(float(ruin_count / n_simulations), 4),
             "histogram_data": {
                 "sharpe_bins": [round(float(x), 4) for x in s_edges.tolist()],
@@ -113,19 +123,19 @@ class MonteCarloSimulator:
     def _shuffle_method(self, pnls: List[float]) -> List[float]:
         """Random permutation of trade order."""
         shuffled = pnls.copy()
-        random.shuffle(shuffled)
+        self._rng.shuffle(shuffled)
         return shuffled
 
     def _bootstrap_method(self, pnls: List[float], n: int) -> List[float]:
         """Resample with replacement."""
-        return [random.choice(pnls) for _ in range(n)]
+        return self._rng.choices(pnls, k=n)
 
     def _slippage_method(self, pnls: List[float], noise_pips: float = 3.0) -> List[float]:
         """Add random slippage noise (±noise_pips equivalent)."""
         # Estimate pip value from average trade size
         avg_abs = np.mean(np.abs(pnls)) if pnls else 1.0
         noise_scale = avg_abs * (noise_pips / 100.0)  # ~3% noise
-        return [p + random.gauss(0, noise_scale) for p in pnls]
+        return [p + self._rng.gauss(0, noise_scale) for p in pnls]
 
     # ──────────────────────────────────────
     # Helpers
@@ -171,6 +181,8 @@ class MonteCarloSimulator:
             "original_sharpe": 0.0,
             "sharpe_distribution": {"mean": 0, "median": 0, "std": 0, "p10": 0, "p50": 0, "p90": 0},
             "max_drawdown_distribution": {"original": 0, "mean": 0, "p5": 0, "p95": 0, "worst_case": 0},
+            "final_equity_distribution": {"p5": 0, "p50": 0, "p95": 0},
+            "loss_probability": 0.0,
             "ruin_probability": 0.0,
             "histogram_data": {"sharpe_bins": [], "sharpe_counts": [], "drawdown_bins": [], "drawdown_counts": []},
         }

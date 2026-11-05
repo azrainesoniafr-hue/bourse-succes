@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timezone
 from dateutil.relativedelta import relativedelta
 import logging
+import math
 import threading
 
 import pandas as pd
@@ -22,6 +23,7 @@ import numpy as np
 from strategies.strategy_factory import StrategyFactory, in_simulation
 from strategies.base_strategy import BaseStrategy
 from config.risk_config import M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
+from optimization.monte_carlo import MonteCarloSimulator
 from backtesting.engine import (
     DEFAULT_EXECUTION,
     SYMBOL_EXECUTION,
@@ -67,6 +69,9 @@ N_VALIDATION_TRIALS = 190     # validation_engine: 19 strategies × 10 symbols
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
+# Below this a reported Sharpe means nothing: 2 near-identical trades gave -1100.
+# Display only: approval already needs 30 trades through the Deflated Sharpe.
+MIN_TRADES_FOR_SHARPE = 10
 
 # HistData M1, all 9 symbols: about half the minutes are missing during the London and NY
 # sessions, so highs and lows are wrong and a stop can go unseen. Server time, end excluded.
@@ -190,6 +195,13 @@ class StrategyValidator:
 
         dsr = deflated_sharpe(is_metrics["trade_returns"], N_VALIDATION_TRIALS)
 
+        # Information only: the approval rule above does not read it.
+        monte_carlo = MonteCarloSimulator(seed=42).run_simulations(
+            is_trades, n_simulations=1000, methods=["bootstrap"], initial_capital=INITIAL_CAPITAL,
+        )
+        monte_carlo.pop("histogram_data", None)
+        curve_step = max(1, math.ceil(len(is_metrics["equity_curve"]) / 500))
+
         approved = (
             is_metrics["sharpe"] >= THRESHOLD_IS_SHARPE
             and is_perm["p_value"] < THRESHOLD_IS_PVALUE
@@ -206,7 +218,7 @@ class StrategyValidator:
             "excluded_period": [str(EXCLUDED_PERIOD[0].date()), str(EXCLUDED_PERIOD[1].date())],
             "walk_forward_windows": wf_result["n_windows"],
             "tests": {
-                "in_sample_sharpe": is_metrics["sharpe"],
+                "in_sample_sharpe": is_metrics["sharpe"] if is_metrics["total_trades"] >= MIN_TRADES_FOR_SHARPE else 0.0,
                 "in_sample_p_value": is_perm["p_value"],
                 "in_sample_max_dd": is_metrics["max_drawdown"],
                 "in_sample_win_rate": is_metrics["win_rate"],
@@ -220,7 +232,10 @@ class StrategyValidator:
                 "leaderboard_rank": None,
             },
             "wf_window_sharpes": wf_result["window_sharpes"],
-            "equity_curve": is_metrics["equity_curve"][:500],
+            # Sampled, not cut: keeping the first 500 points hid the end of long curves.
+            "equity_curve": is_metrics["equity_curve"][::curve_step],
+            "equity_curve_step": curve_step,
+            "monte_carlo": monte_carlo,
             "error": None,
         }
         logger.info(
@@ -1001,7 +1016,10 @@ class StrategyValidator:
         # 2-3 near-identical trades (std close to 0 gave values like -448).
         oos_returns = [r for window in oos_returns_list for r in window]
         oos_years = n_windows * WF_TEST_MONTHS / 12
-        wf_sharpe = compute_sharpe(np.array(oos_returns), len(oos_returns) / oos_years) if oos_returns else 0.0
+        wf_sharpe = (
+            compute_sharpe(np.array(oos_returns), len(oos_returns) / oos_years)
+            if len(oos_returns) >= MIN_TRADES_FOR_SHARPE else 0.0
+        )
         pass_rate = float((arr > 0).mean())
 
         return {

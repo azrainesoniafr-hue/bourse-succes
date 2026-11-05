@@ -41,7 +41,7 @@ const formatFixed = (value, digits = 2, fallback = "0.00") => {
   return n === null ? fallback : n.toFixed(digits);
 };
 const pnlColor  = (v) => (v >= 0 ? "text-emerald-400" : "text-red-400");
-const pnlPrefix = (v) => (v >= 0 ? "+" : "");
+const pnlPrefix = (v) => (v >= 0 ? "+" : "-");
 const badgeWR   = (wr) => {
   if (wr >= 60) return "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
   if (wr >= 45) return "bg-yellow-500/20  text-yellow-300  border-yellow-500/30";

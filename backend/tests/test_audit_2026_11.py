@@ -1173,6 +1173,62 @@ def test_validation_skips_the_excluded_period():
     assert pd.Timestamp(trades[-1]["entry_time"]) >= end
 
 
+# -- Validation page -----------------------------------------------------------
+
+def _validate_with_trades(trades):
+    index = pd.date_range("2024-01-01", "2024-08-01", freq="15min", tz="UTC")
+    price = 1.1 + 0.001 * np.sin(np.arange(len(index)) / 50)
+    df = pd.DataFrame({"open": price, "high": price + 0.001, "low": price - 0.001, "close": price,
+                       "volume": 100.0}, index=index)
+    validator = StrategyValidator(data_loader=SimpleNamespace(load=lambda symbol, timeframe, **kw: df))
+    validator._load_runtime_context = lambda *a, **kw: {}
+    validator._simulate = lambda **kw: list(trades)
+    return validator.validate("RSI", "EURUSD")
+
+
+def test_validation_returns_monte_carlo_and_a_sampled_curve():
+    rng = np.random.default_rng(1)
+    pnls = rng.normal(5, 50, 1500)
+    first = _validate_with_trades([{"pnl": float(p), "return_pct": float(p) / 100} for p in pnls])
+    second = _validate_with_trades([{"pnl": float(p), "return_pct": float(p) / 100} for p in pnls])
+
+    mc = first["monte_carlo"]
+    assert mc["n_trades"] == 1500 and mc == second["monte_carlo"]
+    assert mc["max_drawdown_distribution"]["p5"] < 0
+    assert mc["final_equity_distribution"]["p5"] < mc["final_equity_distribution"]["p95"]
+    assert 0 <= mc["loss_probability"] <= 1 and "histogram_data" not in mc
+
+    curve, step = first["equity_curve"], first["equity_curve_step"]
+    assert len(curve) <= 500 and step == 4
+    assert curve[-1] == pytest.approx(10000 + pnls[: (len(curve) - 1) * step].sum())
+
+
+def test_validation_reports_no_sharpe_on_a_handful_of_trades():
+    result = _validate_with_trades([{"pnl": -10.0, "return_pct": -0.1}, {"pnl": -10.001, "return_pct": -0.10001}])
+    assert result["tests"]["in_sample_sharpe"] == 0.0
+    assert result["walk_forward_windows"] > 0 and result["tests"]["walk_forward_sharpe"] == 0.0
+
+
+def test_paper_total_pnl_is_what_left_the_balance():
+    from paper_trading.paper_engine import PaperTradingEngine
+
+    engine = PaperTradingEngine.__new__(PaperTradingEngine)
+    trade = {"profit": -36.0, "closed_at": "2026-11-01T00:00:00+00:00"}  # old record: opening commission left out
+
+    async def account(db, account_id):
+        return {"account_id": account_id, "balance": 9960.0, "initial_balance": 10000.0}
+
+    async def nothing(db, account_id, limit=None):
+        return []
+
+    async def history(db, account_id, limit=None):
+        return [trade]
+
+    engine.get_account, engine.get_open_positions, engine.get_trade_history = account, nothing, history
+    db = {engine.COL_ACCOUNTS: SimpleNamespace(update_one=lambda *a, **kw: asyncio.sleep(0))}
+    assert run(engine.get_account_stats(db, "A"))["total_pnl"] == -40.0
+
+
 # -- Prompts, legacy scripts ---------------------------------------------------
 
 def test_ai_prompt_uses_the_config_of_every_registered_strategy():

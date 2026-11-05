@@ -63,18 +63,20 @@ const Backtesting = () => {
       const savedConfig = response.data;
       if (savedConfig.strategy_name) {
         setConfig(savedConfig);
+        return savedConfig.strategy_name;
       }
     } catch (error) {
       console.error("Error loading backtest config:", error);
     }
+    return "";
   };
 
-  const fetchStrategies = async () => {
+  const fetchStrategies = async (savedStrategyName = "") => {
     try {
       const response = await axios.get(`${API}/strategies`);
       setStrategies(response.data);
       // Only update config if strategy_name is not already set from saved config
-      if (response.data.length > 0 && !config.strategy_name) {
+      if (response.data.length > 0 && !savedStrategyName) {
         const firstStrategy = response.data[0];
         setConfig(prev => ({ 
           ...prev, 
@@ -83,9 +85,9 @@ const Backtesting = () => {
         }));
         // Update available timeframes for the selected strategy
         setAvailableTimeframes(firstStrategy.allowed_timeframes || ["M5", "M15", "M30", "H1", "H4", "D1"]);
-      } else if (config.strategy_name) {
+      } else if (savedStrategyName) {
         // Update available timeframes based on saved strategy
-        const savedStrategy = response.data.find(s => s.name === config.strategy_name);
+        const savedStrategy = response.data.find(s => s.name === savedStrategyName);
         if (savedStrategy) {
           setAvailableTimeframes(savedStrategy.allowed_timeframes || ["M5", "M15", "M30", "H1", "H4", "D1"]);
         }
@@ -173,6 +175,17 @@ const Backtesting = () => {
 
     pollRef.current = setTimeout(pollOnce, 1000);
   }, [fetchResultById, fetchResults, stopPolling]);
+
+  // Initial load: saved config first, so the first strategy does not overwrite it
+  useEffect(() => {
+    loadConfig().then(fetchStrategies);
+    fetchResults();
+    return () => {
+      stopPolling();
+      clearTimeout(saveTimeoutRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const runBacktest = async () => {
     if (!config.strategy_name) {
@@ -444,6 +457,7 @@ const Backtesting = () => {
                 const totalReturn = numOr(result.total_return, 0);
                 const maxDrawdown = numOr(result.max_drawdown, 0);
                 const profitFactor = numOr(result.profit_factor, 0);
+                const sharpe = numOr(result.sharpe_ratio, 0);
                 return (
                   <div key={index} className="p-4 bg-white/5 rounded-lg border border-white/10 hover:bg-white/10 transition-all" data-testid={`result-row-${index}`}>
                     <div className="flex items-center justify-between">
@@ -473,6 +487,10 @@ const Backtesting = () => {
                         <div className="text-center">
                           <p className="text-xs text-gray-400">Profit Factor</p>
                           <p className="text-lg font-bold text-emerald-400">{formatFixed(profitFactor, 2, "0.00")}</p>
+                        </div>
+                        <div className="text-center">
+                          <p className="text-xs text-gray-400">Sharpe</p>
+                          <p className={`text-lg font-bold ${sharpe >= 0 ? 'text-cyan-400' : 'text-red-400'}`}>{formatFixed(sharpe, 2, "0.00")}</p>
                         </div>
                       </div>
                     </div>

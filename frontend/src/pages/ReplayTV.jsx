@@ -356,7 +356,7 @@ const ReplayTV = () => {
                 <SelectTrigger className="bg-white/5 border-white/10 text-white h-9 text-sm">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-[#1a2236] border-white/10">
+                <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                   <SelectItem value="all">All</SelectItem>
                   <SelectItem value="executed">Executed</SelectItem>
                   <SelectItem value="not_executed">Not Executed</SelectItem>
@@ -373,7 +373,7 @@ const ReplayTV = () => {
                 <SelectTrigger className="bg-white/5 border-white/10 text-white h-9 text-sm">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-[#1a2236] border-white/10">
+                <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                   <SelectItem value="all">All Symbols</SelectItem>
                   {availableSymbols.map((symbol) => (
                     <SelectItem key={symbol} value={symbol}>{symbol}</SelectItem>
@@ -391,7 +391,7 @@ const ReplayTV = () => {
                 <SelectTrigger className="bg-white/5 border-white/10 text-white h-9 text-sm">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-[#1a2236] border-white/10">
+                <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                   <SelectItem value="all">All Strategies</SelectItem>
                   {availableStrategies.map((strategy) => (
                     <SelectItem key={strategy} value={strategy}>{strategy}</SelectItem>
@@ -409,7 +409,7 @@ const ReplayTV = () => {
                 <SelectTrigger className="bg-white/5 border-white/10 text-white h-9 text-sm">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-[#1a2236] border-white/10">
+                <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                   <SelectItem value="all">All Types</SelectItem>
                   <SelectItem value="BUY">BUY</SelectItem>
                   <SelectItem value="SELL">SELL</SelectItem>
@@ -427,7 +427,7 @@ const ReplayTV = () => {
                 <SelectTrigger className="bg-white/5 border-white/10 text-white h-9 text-sm">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="bg-[#1a2236] border-white/10">
+                <SelectContent className="bg-[#1a2236] border-white/10 text-white">
                   <SelectItem value="1">Last 1 hour</SelectItem>
                   <SelectItem value="6">Last 6 hours</SelectItem>
                   <SelectItem value="24">Last 24 hours</SelectItem>
@@ -644,7 +644,7 @@ const CompactSignalCard = ({ log, isSelected, onClick }) => {
 
       <p className="text-gray-400 text-[10px] truncate">{log.strategy_name}</p>
       <p className="text-gray-500 text-[10px]">
-        {new Date(log.timestamp).toLocaleTimeString()}
+        {new Date(log.timestamp).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
       </p>
     </div>
   );

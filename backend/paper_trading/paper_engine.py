@@ -644,7 +644,8 @@ class PaperTradingEngine:
         gross_win      = sum(t["profit"] for t in wins)
         gross_loss     = abs(sum(t["profit"] for t in losses))
         profit_factor  = round(gross_win / gross_loss, 2) if gross_loss else (999.0 if gross_win else 0.0)
-        total_pnl      = round(sum(t["profit"] for t in trades), 2)
+        # From the balance: trades closed before 2026-11-04 left out their opening commission.
+        total_pnl      = round(balance - account.get("initial_balance", 10_000.0), 2)
 
         # Max drawdown (forward chronological — peak-to-trough)
         initial = account.get("initial_balance", 10_000.0)

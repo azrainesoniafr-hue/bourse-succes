@@ -158,6 +158,9 @@ class ValidationRepository:
                 "symbol":          doc.get("symbol"),
                 "wf_window_sharpes": doc.get("wf_window_sharpes", []),
                 "equity_curve":    doc.get("equity_curve", []),
+                "equity_curve_step": doc.get("equity_curve_step", 1),
+                "monte_carlo":     doc.get("monte_carlo"),
+                "error":           doc.get("error"),
                 "tests":           doc.get("tests", {}),
                 "validated_at":    doc.get("validated_at"),
             }

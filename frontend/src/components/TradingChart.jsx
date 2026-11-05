@@ -436,7 +436,11 @@ const TradingChart = ({ log, activeTimeframe = 'M15', setActiveTimeframe = null 
       setFetchError(null); // an old failure must not hide the next symbol's chart
       const timeframe = activeTimeframe || log.timeframe || "M15";
       console.log(`Fetching candles for ${log.symbol} on ${timeframe}...`);
-      const response = await axios.get(`${API}/live/candles/${log.symbol}?timeframe=${timeframe}&bars=1000`);
+      // The route returns the latest bars: ask for enough to reach back to the signal (5000 at most).
+      const barMinutes = { M1: 1, M5: 5, M15: 15, M30: 30, H1: 60, H4: 240, D1: 1440 }[timeframe] || 15;
+      const ageMinutes = (Date.now() - new Date(log.timestamp).getTime()) / 60000;
+      const bars = Math.min(5000, Math.max(1000, Math.ceil(ageMinutes / barMinutes) + 200 || 1000));
+      const response = await axios.get(`${API}/live/candles/${log.symbol}?timeframe=${timeframe}&bars=${bars}`);
 
       if (response.data.success && response.data.candles && response.data.candles.length > 0) {
         console.log(`✅ Loaded ${response.data.candles.length} candles from MT5`);
