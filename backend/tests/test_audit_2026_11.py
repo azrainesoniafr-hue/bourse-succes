@@ -552,6 +552,75 @@ def test_calendar_blocks_without_fresh_data(monkeypatch):
     assert cal.can_trade_now("EURUSD")[0] is False
 
 
+def _calendar_at(monkeypatch, when):
+    from datetime import datetime as real
+
+    module = calendar()
+
+    class Frozen(real):
+        @classmethod
+        def now(cls, tz=None):
+            return when
+
+    monkeypatch.setattr(module, "datetime", Frozen)
+    return module, module.EconomicCalendar()
+
+
+def _news(when, currency="USD", impact="High"):
+    return {"title": "News", "currency": currency, "time": when, "impact": impact}
+
+
+def test_calendar_keeps_blocking_after_a_refresh(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 11, 3, 14, 35, tzinfo=timezone.utc)
+    module, cal = _calendar_at(monkeypatch, now)
+
+    async def fetch():
+        return [_news(now - timedelta(minutes=5)), _news(now + timedelta(hours=100))]
+
+    cal.fetch_events = fetch
+    assert run(cal.update_events(force=True)) is True
+
+    allowed, reason = cal.can_trade_now("EURUSD")
+    assert allowed is False and "occurred" in reason
+    # The News page asks for 7 days, past events are not "upcoming"
+    assert len(cal.get_upcoming_events(hours=168)) == 1
+
+
+def test_calendar_blocks_news_on_sunday_evening_only(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    evening = datetime(2026, 11, 8, 23, 40, tzinfo=timezone.utc)
+    module, cal = _calendar_at(monkeypatch, evening)
+
+    async def fetch():
+        return [_news(evening + timedelta(minutes=10), currency="JPY")]
+
+    cal.fetch_events = fetch
+    run(cal.update_events(force=True))
+    assert cal.can_trade_now("USDJPY")[0] is False
+    assert cal.can_trade_now("EURUSD")[0] is True
+
+    for closed in (datetime(2026, 11, 7, 12, 0, tzinfo=timezone.utc),
+                   datetime(2026, 11, 8, 20, 59, tzinfo=timezone.utc)):
+        _, off = _calendar_at(monkeypatch, closed)
+        assert off.can_trade_now("USDJPY")[0] is True
+
+
+def test_calendar_keeps_events_for_all_currencies(monkeypatch):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)
+    _, cal = _calendar_at(monkeypatch, now)
+    item = {"title": "G7", "country": "All", "date": "2026-11-03T12:05:00+00:00", "impact": "High"}
+    event = cal._parse_event(item, now)
+    assert event["currency"] == "All"
+    cal.last_update = now
+    cal._events_by_currency = {"All": [event]}
+    assert cal.can_trade_now("EURUSD")[0] is False
+
+
 def test_deflated_sharpe_rewards_edge_and_punishes_many_trials():
     import numpy as np
     from strategy_validation.performance_calculator import deflated_sharpe

@@ -116,6 +116,8 @@ class EconomicCalendar:
             # Extract fields
             title = item.get("title", "").strip()
             country = item.get("country", "").strip().upper()
+            if country == "ALL":
+                country = "All"
             date_str = item.get("date", "")
             impact = item.get("impact", "Low").strip()
             forecast = item.get("forecast", "").strip()
@@ -197,13 +199,11 @@ class EconomicCalendar:
                 logger.warning("⚠️ No events fetched, keeping old cache")
                 return False
             
-            # Filter to upcoming events (next 48 hours for relevance)
+            # Keep what _parse_event kept (-1h to +7 days): an event just released
+            # still blocks for BLOCKING_WINDOWS "after", and the News page asks 168h.
             now = datetime.now(timezone.utc)
-            upcoming_events = [
-                e for e in events
-                if now < e["time"] < now + timedelta(hours=48)
-            ]
-            
+            upcoming_events = events
+
             # Update cache
             self.events_cache = upcoming_events
             self.last_update = now
@@ -222,13 +222,13 @@ class EconomicCalendar:
                 if event.get('impact') == 'High':
                     self._high_impact_events.append(event)
             
-            logger.info(f"✅ Calendar updated: {len(upcoming_events)} upcoming events (next 48h)")
+            logger.info(f"✅ Calendar updated: {len(upcoming_events)} events (-1h to +7 days)")
             logger.info(f"   Indexed: {len(self._high_impact_events)} high-impact across {len(self._events_by_currency)} currencies")
             
             # Log high-impact events
             high_impact = [e for e in upcoming_events if e["impact"] == "High"]
             if high_impact:
-                logger.info(f"🚨 {len(high_impact)} HIGH IMPACT events in next 48h:")
+                logger.info(f"🚨 {len(high_impact)} HIGH IMPACT events (-1h to +7 days):")
                 for event in high_impact[:5]:  # Show first 5
                     time_str = event['time'].strftime('%Y-%m-%d %H:%M UTC')
                     logger.info(f"   • {time_str} | {event['currency']} | {event['title']}")
@@ -247,8 +247,8 @@ class EconomicCalendar:
         - Extract currencies from forex pair (e.g., GBPUSD -> GBP, USD)
         - Check for high-impact news affecting either currency
         - Block trades in the time window around the event
-        - Allow trades on weekends (no economic data releases)
-        
+        - Allow trades while forex is closed (Saturday, Sunday before 21:00 UTC)
+
         Args:
             symbol: Trading symbol (e.g., "GBPUSD", "EURUSD")
             
@@ -258,8 +258,8 @@ class EconomicCalendar:
         try:
             now = datetime.now(timezone.utc)
             
-            # Weekend check: no economic news on weekends
-            if now.weekday() >= 5:  # Saturday=5, Sunday=6
+            # Forex reopens Sunday evening UTC, and Asian releases fall right after it
+            if now.weekday() == 5 or (now.weekday() == 6 and now.hour < 21):
                 return True, "✅ Weekend - No economic news"
             
             # Cache validation
