@@ -382,6 +382,12 @@ def test_backtest_reads_other_timeframes_up_to_the_primary_close_like_live(monke
     )
     assert kwargs["current_time"] == bar
     assert kwargs["df_m5"].index[-1] == pd.Timestamp("2024-01-08 10:25", tz="UTC")
+    # A timeframe name the data provider does not know loads H1: same duration, no crash.
+    kwargs = engine._build_runtime_kwargs(
+        SimpleNamespace(strategy_name="X", timeframe="M10"), bar, {"M5": m5},
+        {"M5": 0}, {"M5": m5.index}, {"M5": len(m5)}, {},
+    )
+    assert kwargs["df_m5"].index[-1] == pd.Timestamp("2024-01-08 10:35", tz="UTC")
 
 
 def test_validator_charges_exit_costs_and_commission():

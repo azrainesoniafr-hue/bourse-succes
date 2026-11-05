@@ -663,7 +663,7 @@ class BacktestEngine:
         runtime_spec = StrategyFactory.get_runtime_spec(config.strategy_name)
         # The signal is known at the close of the primary bar: like live, the other timeframes
         # are read up to that close. current_time stays the bar's stamp, as live passes it.
-        closed_at = current_time + _TF_BAR_DURATION[config.timeframe]
+        closed_at = current_time + _TF_BAR_DURATION.get(config.timeframe, timedelta(hours=1))  # unknown names load H1
 
         for kwarg_name, tf_name in runtime_spec.get("timeframes", {}).items():
             tf_slice = self._slice_timeframe_until(
