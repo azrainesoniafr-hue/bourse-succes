@@ -27,7 +27,7 @@ import pandas as pd
 
 from config.settings import get_settings
 
-from config.risk_config import M15_RISK_DRAWDOWN_PCT
+from config.risk_config import M15_MAX_RISK_PCT, M15_RISK_DRAWDOWN_PCT
 
 logger = logging.getLogger(__name__)
 _settings = get_settings()
@@ -167,8 +167,11 @@ class PaperPositionMonitor:
         self._last_signal_check:  float                  = 0.0
 
     def set_dependencies(self, db, mt5_conn) -> None:
-        self._db       = db
-        self._mt5_conn = mt5_conn
+        # None keeps the current value: losing the db stops every stop-loss check, silently.
+        if db is not None:
+            self._db = db
+        if mt5_conn is not None:
+            self._mt5_conn = mt5_conn
 
     def start(self, db=None, mt5_conn=None) -> bool:
         if self._running:
@@ -958,7 +961,7 @@ class PaperPositionMonitor:
             sizing_balance = initial_balance if initial_balance > 0 else current_balance
 
             balance   = current_balance
-            risk_pct  = account.get("risk_pct", 1.0) / 100
+            risk_pct  = min(account.get("risk_pct", 1.0), M15_MAX_RISK_PCT) / 100  # owner cap, whatever the form sent
             if balance < sizing_balance:  # owner policy: 0.5 % in drawdown, same as live
                 risk_pct = min(risk_pct, M15_RISK_DRAWDOWN_PCT / 100)
             risk_usd  = sizing_balance * risk_pct  # FIX: fixed fraction on initial balance

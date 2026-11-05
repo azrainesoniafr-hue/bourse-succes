@@ -1213,3 +1213,122 @@ def test_paper_refuses_entries_while_the_market_is_closed():
     import inspect
     from paper_trading.paper_monitor import PaperPositionMonitor as M
     assert "_market_closed(symbol)" in inspect.getsource(M._check_signals)
+
+
+# ── Paper routes and sentiment: second review, 2026-11-05 ─────────────────────
+
+def test_diagnostic_route_does_not_disconnect_the_paper_monitor():
+    from paper_trading.paper_monitor import PaperPositionMonitor
+    m = PaperPositionMonitor()
+    m.set_dependencies("db", "conn")
+    m.set_dependencies(None, "conn2")  # what POST /paper/test-symbols does
+    assert m._db == "db" and m._mt5_conn == "conn2"
+
+
+def test_paper_risk_is_capped_whatever_the_account_says():
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    sig = SimpleNamespace(symbol="EURUSD", entry_price=1.10, stop_loss=1.09)
+    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 5.0}
+    assert M._calc_volume(me, account, sig, None, current_symbol="EURUSD", actual_entry=1.10) == pytest.approx(0.10)
+
+
+class _RouteEngine:
+    COL_ACCOUNTS, COL_TRADES = "accounts", "trades"
+
+    def __init__(self, positions):
+        self.positions = positions
+        self.closed = []
+
+    async def set_running(self, *a, **k):
+        pass
+
+    async def list_accounts(self, db):
+        return [{"account_id": "A", "is_running": False}]
+
+    async def get_all_open_positions(self, db):
+        return self.positions
+
+    async def get_open_positions(self, db, account_id):
+        return self.positions
+
+    async def close_position(self, *a, **k):
+        self.closed.append(a)
+        return {"ticket": 1}
+
+
+class _RouteMonitor:
+    def __init__(self, tick=None):
+        self.stopped, self.tick = False, tick
+
+    async def stop(self):
+        self.stopped = True
+
+    def set_dependencies(self, db, conn):
+        pass
+
+    async def get_tick(self, symbol):
+        return self.tick
+
+
+def _routes(monkeypatch, engine, monitor):
+    from api.routes import paper_trading_routes as r
+    monkeypatch.setattr(r, "_get_engine", lambda: engine)
+    monkeypatch.setattr(r, "_get_monitor", lambda: monitor)
+    return r
+
+
+@pytest.mark.parametrize("positions, stopped", [([{"ticket": 1}], False), ([], True)])
+def test_stopping_the_last_strategy_keeps_stops_checked(monkeypatch, positions, stopped):
+    monitor = _RouteMonitor()
+    r = _routes(monkeypatch, _RouteEngine(positions), monitor)
+    run(r.stop_paper_strategy("X", r.StopStrategyRequest(account_id="A"), db=object()))
+    assert monitor.stopped is stopped
+
+
+def test_manual_close_without_a_price_keeps_the_position_open(monkeypatch):
+    from fastapi import HTTPException
+    engine = _RouteEngine([{"ticket": 1, "symbol": "EURUSD", "action": "BUY", "entry_price": 1.1}])
+    r = _routes(monkeypatch, engine, _RouteMonitor(tick=None))
+    with pytest.raises(HTTPException) as e:
+        run(r.close_manual_paper_trade("A", 1, db=object(), mt5_conn=None))
+    assert e.value.status_code == 503 and engine.closed == []
+
+
+def test_equity_curve_keeps_trades_older_than_the_chart(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    day = lambda n: (datetime.now(timezone.utc) - timedelta(days=n)).isoformat()  # noqa: E731
+    trades = [{"closed_at": day(60), "profit": -500.0}, {"closed_at": day(1), "profit": 100.0}]
+
+    class Cursor:
+        def sort(self, *a):
+            return self
+
+        async def to_list(self, length=None):
+            return trades
+
+    class Trades:
+        def find(self, query, projection=None):
+            return Cursor()
+
+    class Accounts:
+        async def find_one(self, query, projection=None):
+            return {"account_id": "A", "initial_balance": 10_000.0}
+
+    r = _routes(monkeypatch, _RouteEngine([]), _RouteMonitor())
+    out = run(r.get_equity_curve("A", days=30, db={"accounts": Accounts(), "trades": Trades()}))
+    assert out["current_equity"] == 9_600.0
+    assert [p["equity"] for p in out["curve"]][0] == 9_600.0  # the 60-day-old trade is not drawn
+
+
+def test_sentiment_opposite_directions_do_not_freeze_each_other():
+    from sentiment_filter.filter import SentimentFilter
+
+    class Provider:
+        async def get_symbol_headlines(self, symbol):
+            return ["a", "b", "c"]
+
+    f = SentimentFilter(scorer=SimpleNamespace(score=lambda h: 0.6), provider=Provider())
+    decisions = [run(f.evaluate("US100.cash", d, "T"))["decision"] for d in ("SELL", "BUY") * 6]
+    assert decisions == ["BLOCK", "ALLOW"] * 6

@@ -190,7 +190,7 @@ async def delete_account(
         # Stop monitor only if no other account is still running
         accounts = await engine.list_accounts(db)
         still_running = any(a.get("is_running") for a in accounts)
-        if not still_running:
+        if not still_running and not await engine.get_all_open_positions(db):
             await monitor.stop()
             logger.info("[PAPER] Monitor stopped (no active accounts after delete)")
 
@@ -279,7 +279,8 @@ async def stop_paper_strategy(
         accounts = await engine.list_accounts(db)
         still_running = any(a.get("is_running") for a in accounts if a["account_id"] != account_id)
 
-        if not still_running:
+        # Open positions keep their stops checked: stopping a strategy only stops new entries.
+        if not still_running and not await engine.get_all_open_positions(db):
             await monitor.stop()
             logger.info("[PAPER] Monitor stopped (no active accounts)")
 
@@ -319,13 +320,11 @@ async def get_equity_curve(
         from datetime import timezone as _tz, timedelta
         cutoff = datetime.now(_tz.utc) - timedelta(days=days)
 
+        # All trades: older ones are outside the chart but still part of the equity.
         trades = await db[engine.COL_TRADES].find(
-            {
-                "account_id": account_id,
-                "closed_at": {"$gte": cutoff.isoformat()},
-            },
+            {"account_id": account_id},
             {"_id": 0, "closed_at": 1, "profit": 1},
-        ).sort("closed_at", 1).to_list(length=5000)
+        ).sort("closed_at", 1).to_list(length=None)
 
         # Build daily equity curve
         from collections import defaultdict
@@ -338,8 +337,9 @@ async def get_equity_curve(
         running = initial_balance
         for day in sorted(daily_pnl.keys()):
             running += daily_pnl[day]
-            curve.append({"date": day, "equity": round(running, 2),
-                          "pnl": round(daily_pnl[day], 2)})
+            if day >= cutoff.date().isoformat():
+                curve.append({"date": day, "equity": round(running, 2),
+                              "pnl": round(daily_pnl[day], 2)})
 
         # Add today if no trades today
         today = datetime.now(_tz.utc).date().isoformat()
@@ -455,10 +455,9 @@ async def close_manual_paper_trade(
             raise HTTPException(status_code=404, detail="Position not found")
 
         tick = await monitor.get_tick(pos["symbol"])
-        exit_price = (
-            tick.get("bid" if pos["action"] == "BUY" else "ask", 0)
-            if tick else pos["entry_price"]
-        )
+        if not tick:  # closing at the entry price would book a fake zero P&L
+            raise HTTPException(status_code=503, detail=f"No live price for {pos['symbol']}: position kept open")
+        exit_price = tick["bid"] if pos["action"] == "BUY" else tick["ask"]
 
         trade_doc = await engine.close_position(
             db, ticket, exit_price, "MANUAL",
@@ -631,7 +630,6 @@ async def bulk_create_accounts(
                 "US30.cash","US100.cash","US500.cash","AUDUSD",
                 "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY","BTCUSD",
                 "USOIL.cash","UKOIL.cash",
-                "USDCAD","USDCHF","NZDUSD","EURJPY","AUDJPY",
             ]
 
         result = await engine.bulk_create_accounts(

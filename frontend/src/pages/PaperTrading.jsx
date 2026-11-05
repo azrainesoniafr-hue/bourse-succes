@@ -188,7 +188,7 @@ function CreateAccountModal({ onClose, onCreated, availableStrategies }) {
             <div>
               <label className="text-xs text-gray-400 font-medium mb-1 block">Risk per trade (%)</label>
               <input
-                type="number" value={riskPct} min={0.1} max={5} step={0.1}
+                type="number" value={riskPct} min={0.1} max={1} step={0.1}
                 onChange={(e) => setRiskPct(e.target.value)}
                 className="w-full bg-[#0f1629] border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500"
               />

@@ -27,8 +27,7 @@ Exemptions (audit §5) :
 Logging : chaque décision émet un log JSON structuré `SENTIMENT_DECISION {...}`
 (stratégie, symbole, direction, score, n_articles, décision, raison).
 
-Fail-open : toute erreur interne → ALLOW (le filtre ne doit jamais bloquer
-le trading sur une panne de la source de news ou du modèle).
+Fail-closed : toute erreur interne ou source de news en panne → BLOCK par précaution.
 """
 import asyncio
 import json
@@ -209,7 +208,11 @@ class SentimentFilter:
                 self._log_decision(strategy_name, symbol, direction, result)
                 return result
 
-            score = self._apply_hysteresis(symbol, float(agg["score"]))
+            # One regime per direction: a BUY then a SELL on the same score is not a change of
+            # sentiment, and alternating them used up the daily budget, then froze the wrong answer.
+            d = direction.strip().upper()
+            regime_key = f"{symbol}:{d}"
+            score = self._apply_hysteresis(regime_key, float(agg["score"]))
             block_th = float(SENTIMENT_CONFIG["block_threshold"])
             reduce_th = float(SENTIMENT_CONFIG["reduce_threshold"])
             d = direction.strip().upper()
@@ -229,7 +232,7 @@ class SentimentFilter:
                 desired_regime = "conflict"
                 reason = f"moderate disagreement {reduce_th} < |score|={a:.2f} <= {block_th}"
 
-            regime, mult, frozen = self._resolve(symbol, desired_regime, desired_mult)
+            regime, mult, frozen = self._resolve(regime_key, desired_regime, desired_mult)
             if regime == "aligned":
                 result["decision"] = ALLOW
                 result["volume_multiplier"] = 1.0

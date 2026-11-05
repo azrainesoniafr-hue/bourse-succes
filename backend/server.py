@@ -107,7 +107,8 @@ async def lifespan(app: FastAPI):
         db = await get_database()
         if db is not None:
             running = await db["paper_accounts"].count_documents({"is_running": True})
-            if running > 0:
+            # Open positions of a stopped strategy still need their stops checked.
+            if running > 0 or await db["paper_positions"].count_documents({}) > 0:
                 mt5_conn = await get_mt5_connection()
                 paper_monitor.start(db=db, mt5_conn=mt5_conn)
                 logger.info(f"[OK] Paper monitor auto-started ({running} active accounts)")
