@@ -627,6 +627,26 @@ def test_calendar_blocks_news_on_sunday_evening_only(monkeypatch):
         assert off.can_trade_now("USDJPY")[0] is True
 
 
+@pytest.mark.parametrize("symbol", ["US100.cash", "US30.cash", "US500.cash", "NAS100", "US2000", "GER40.cash", "USOIL.cash", "UKOIL.cash"])
+def test_calendar_blocks_indices_and_oil_on_usd_news_only(monkeypatch, symbol):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 11, 6, 13, 25, tzinfo=timezone.utc)
+    _, cal = _calendar_at(monkeypatch, now)
+    news = {"currency": "USD"}
+
+    async def fetch():
+        return [_news(now + timedelta(minutes=5), currency=news["currency"])]
+
+    cal.fetch_events = fetch
+    run(cal.update_events(force=True))
+    assert cal.can_trade_now(symbol)[0] is False
+
+    news["currency"] = "EUR"
+    run(cal.update_events(force=True))
+    assert cal.can_trade_now(symbol)[0] is True
+
+
 def test_calendar_keeps_events_for_all_currencies(monkeypatch):
     from datetime import datetime, timezone
 

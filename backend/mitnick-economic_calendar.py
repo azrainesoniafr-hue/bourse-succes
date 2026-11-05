@@ -36,6 +36,9 @@ class EconomicCalendar:
     
     # Major forex currencies
     FOREX_CURRENCIES = ["USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF"]
+
+    # Indices and oil have no currency in their name: owner's decision 2026-11-05, block them on USD news
+    USD_NEWS_SYMBOLS = ("US30", "US100", "US500", "US2000", "NAS100", "SPX500", "GER40", "USOIL", "UKOIL", "WTI")
     
     def __init__(self):
         self.events_cache: List[Dict] = []
@@ -355,7 +358,10 @@ class EconomicCalendar:
         """
         try:
             symbol = symbol.upper().strip()
-            
+
+            if symbol.startswith(self.USD_NEWS_SYMBOLS):
+                return ["USD"]
+
             # Standard forex pair (6 characters)
             if len(symbol) == 6:
                 curr1 = symbol[:3]
