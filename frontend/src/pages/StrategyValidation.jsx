@@ -59,6 +59,7 @@ import {
   getLeaderboard,
   getChartData,
   getForwardTest,
+  getPbo,
 } from "@/api/strategyValidationApi";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -98,6 +99,7 @@ export default function StrategyValidation() {
   const [selectedSymbol, setSelectedSymbol]     = useState("all");
 
   const [forward, setForward] = useState(null);
+  const [pbo, setPbo] = useState(null);
 
   // Chart modal
   const [chartOpen, setChartOpen]       = useState(false);
@@ -186,6 +188,7 @@ export default function StrategyValidation() {
   // Initial load
   useEffect(() => {
     getForwardTest().then((res) => setForward(res.data)).catch(() => setForward(null));
+    getPbo().then((res) => setPbo(res.data)).catch(() => setPbo(null));
     fetchValidationOptions();
     fetchLeaderboard();
     fetchResults();
@@ -324,7 +327,7 @@ export default function StrategyValidation() {
             Strategy Validation
           </h1>
           <p className="text-slate-400 text-sm mt-1">
-            Anti-overfit validation: In-Sample · Bootstrap · Walk-Forward · WF Bootstrap · Deflated Sharpe · Monte-Carlo
+            Anti-overfit validation: In-Sample · Bootstrap · Walk-Forward · WF Bootstrap · Deflated Sharpe · Monte-Carlo · PBO
           </p>
         </div>
         <div className="flex gap-3 flex-wrap">
@@ -491,6 +494,29 @@ export default function StrategyValidation() {
 
       {/* Leaderboard */}
       {/* Forward test */}
+      {pbo && (
+        <Card className="border-slate-700 bg-slate-900">
+          <CardContent className="py-4 text-sm text-slate-300">
+            {pbo.pbo == null ? (
+              <span className="text-slate-400">
+                Backtest overfitting (PBO): not computed yet, it needs a validation run on at least 2 pairs with 30 trades.
+              </span>
+            ) : (
+              <span>
+                Backtest overfitting (PBO):{" "}
+                <span className={pbo.pbo >= 0.5 ? "text-red-400 font-semibold" : pbo.pbo < 0.25 ? "text-emerald-400 font-semibold" : "text-amber-400 font-semibold"}>
+                  {(pbo.pbo * 100).toFixed(0)}%
+                </span>
+                . The pair ranked best on half of the weeks finished in the lower half on the other weeks that often,
+                and lost money there in {(pbo.best_loses_out_of_sample * 100).toFixed(0)}% of the {pbo.splits} splits
+                ({pbo.trials} pairs with at least 30 trades, {pbo.periods} weeks). Pure noise gives about 50%, and one
+                measure varies widely, roughly 25% to 75% with this many pairs: a value in that range proves nothing.
+              </span>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {forward && (
         <Card className="border-slate-700 bg-slate-900">
           <CardHeader className="pb-2">

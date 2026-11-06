@@ -240,6 +240,32 @@ export default function ValidationChart({ chartData, loading = false }) {
         </Card>
       )}
 
+      {/* Costs and FTMO */}
+      {!chartData.error && (
+        <Card className="border-slate-700 bg-slate-900">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm text-slate-300">
+              Stress and FTMO challenge (information, not part of the approval)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!chartData.stress_costs && (
+              <p className="text-sm text-slate-400">Not computed for this record yet: run its validation again.</p>
+            )}
+            {chartData.stress_costs && (
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                <MetricBox label="Return, spread and slippage x2" value={fmt(chartData.stress_costs.total_return, 1)} unit="%" good={chartData.stress_costs.total_return > 0} />
+                <MetricBox label="Profit factor, costs x2" value={fmt(chartData.stress_costs.profit_factor)} good={chartData.stress_costs.profit_factor > 1} />
+                <MetricBox label="Sharpe, costs x2" value={fmt(chartData.stress_costs.sharpe)} good={chartData.stress_costs.sharpe >= 0.5} />
+                <MetricBox label="FTMO starts passed" value={`${chartData.ftmo_challenge?.passed ?? 0}/${chartData.ftmo_challenge?.attempts ?? 0}`} good={(chartData.ftmo_challenge?.passed ?? 0) > (chartData.ftmo_challenge?.failed ?? 0)} />
+                <MetricBox label="FTMO starts failed" value={chartData.ftmo_challenge?.failed ?? "—"} />
+                <MetricBox label="Median days to pass" value={chartData.ftmo_challenge?.median_days_to_pass ?? "—"} />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Monte-Carlo */}
       {!chartData.error && (
         <Card className="border-slate-700 bg-slate-900">

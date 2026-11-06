@@ -5,6 +5,9 @@ Provides stateless functions for Sharpe ratio, max drawdown, win rate,
 profit factor, and permutation p-value computation.
 All inputs/outputs are plain Python / numpy — no external dependencies.
 """
+from collections import defaultdict
+from datetime import timedelta
+from itertools import combinations
 from typing import List, Dict, Any, Optional
 from statistics import NormalDist
 import math
@@ -65,8 +68,9 @@ def run_permutation_test(
     rng_seed: int = 42
 ) -> Dict[str, float]:
     """
-    Bootstrap significance test: resample trade_returns WITH replacement,
-    compute Sharpe for each bootstrap sample.
+    Bootstrap significance test: resample trade_returns WITH replacement, in runs of about
+    n^(1/3) consecutive trades, and compute Sharpe for each sample. Runs keep the losing streaks
+    that drawing trades one by one would break up, which made the p-value too kind.
 
     p_value = fraction of bootstrapped Sharpes <= 0.
     Interpretation: probability that the strategy Sharpe is NOT above zero.
@@ -86,9 +90,12 @@ def run_permutation_test(
 
     rng = np.random.default_rng(rng_seed)
     n = len(arr)
+    run = max(1, round(n ** (1 / 3)))
+    offsets = np.arange(run)
     bootstrap_sharpes = np.empty(n_permutations)
     for k in range(n_permutations):
-        sample = arr[rng.integers(0, n, size=n)]   # resample with replacement
+        starts = rng.integers(0, n, size=math.ceil(n / run))
+        sample = arr[((starts[:, None] + offsets) % n).ravel()[:n]]  # circular, with replacement
         bootstrap_sharpes[k] = compute_sharpe(sample)
 
     # p_value: fraction of bootstraps where Sharpe <= 0 (one-sided H0: Sharpe <= 0)
@@ -127,6 +134,58 @@ def deflated_sharpe(returns: List[float], n_trials: int) -> float:
     )
     se = math.sqrt(max(1 - skew * sr + (kurtosis - 1) / 4 * sr * sr, 1e-12) / (n - 1))
     return round(nd.cdf((sr - e_max) / se), 4)
+
+
+def weekly_returns(trades: List[Dict[str, Any]]) -> Dict[str, float]:
+    """Percent return per week, by the Monday of each exit. What compute_pbo reads."""
+    weeks: Dict[str, float] = defaultdict(float)
+    for trade in trades:
+        day = trade["exit_time"]
+        weeks[(day - timedelta(days=day.weekday())).strftime("%Y-%m-%d")] += float(trade.get("return_pct", 0.0))
+    return {week: round(value, 4) for week, value in sorted(weeks.items())}
+
+
+def compute_pbo(returns: np.ndarray, n_parts: int = 16) -> Dict[str, Any]:
+    """
+    Probability of Backtest Overfitting, by combinatorially symmetric cross-validation
+    (Bailey, Borwein, Lopez de Prado, Zhu). One row per period, one column per pair tried.
+    Every half of the periods picks its best pair: how often does that pair end in the lower
+    half of the pairs on the other half? About 0.5 means the ranking says nothing. One measure is
+    noisy: on pure noise it ranged from 0.26 to 0.74 with 200 pairs and 320 weeks, so a value under
+    0.5 proves nothing alone.
+    """
+    arr = np.asarray(returns, dtype=float)
+    periods, trials = arr.shape
+    if trials < 2 or periods < 2 * n_parts:
+        return {"pbo": None, "best_loses_out_of_sample": None, "trials": trials, "periods": periods, "splits": 0}
+    parts = np.array_split(np.arange(periods), n_parts)
+    count = np.array([len(p) for p in parts], dtype=float)
+    total = np.array([arr[p].sum(axis=0) for p in parts])
+    squares = np.array([(arr[p] ** 2).sum(axis=0) for p in parts])
+
+    def sharpe(mask: np.ndarray) -> np.ndarray:
+        n = count[mask].sum()
+        mean = total[mask].sum(axis=0) / n
+        var = squares[mask].sum(axis=0) / n - mean * mean
+        return np.divide(mean, np.sqrt(np.maximum(var, 0.0)), out=np.zeros(trials), where=var > 1e-18)
+
+    below, losing, splits = 0, 0, 0
+    for chosen in combinations(range(n_parts), n_parts // 2):
+        mask = np.zeros(n_parts, dtype=bool)
+        mask[list(chosen)] = True
+        best = int(np.argmax(sharpe(mask)))
+        other = sharpe(~mask)
+        rank = (other < other[best]).sum() + 0.5 * ((other == other[best]).sum() - 1) + 1
+        below += rank / (trials + 1) <= 0.5
+        losing += other[best] <= 0
+        splits += 1
+    return {
+        "pbo": round(float(below / splits), 4),
+        "best_loses_out_of_sample": round(float(losing / splits), 4),
+        "trials": trials,
+        "periods": periods,
+        "splits": splits,
+    }
 
 
 def compute_metrics(

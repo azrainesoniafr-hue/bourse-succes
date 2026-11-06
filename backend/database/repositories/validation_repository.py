@@ -83,7 +83,7 @@ class ValidationRepository:
             query["tests.approved"] = True
 
         try:
-            cursor = self.collection.find(query, {"_id": 0}).sort(
+            cursor = self.collection.find(query, {"_id": 0, "weekly_returns": 0}).sort(
                 "tests.walk_forward_sharpe", -1
             )
             docs = await cursor.to_list(length=5000)
@@ -140,6 +140,12 @@ class ValidationRepository:
             logger.error(f"[ValidationRepo] get_leaderboard error: {e}")
             return []
 
+    async def get_weekly_returns(self, min_trades: int = 30) -> List[Dict[str, float]]:
+        """Weekly returns of every pair with enough trades to be picked, for compute_pbo."""
+        query = {"weekly_returns": {"$exists": True}, "error": None, "tests.in_sample_trades": {"$gte": min_trades}}
+        docs = await self.collection.find(query, {"_id": 0, "weekly_returns": 1}).to_list(length=5000)
+        return [doc["weekly_returns"] for doc in docs]
+
     async def get_chart_data(
         self,
         strategy_name: str,
@@ -160,6 +166,8 @@ class ValidationRepository:
                 "equity_curve":    doc.get("equity_curve", []),
                 "equity_curve_step": doc.get("equity_curve_step", 1),
                 "monte_carlo":     doc.get("monte_carlo"),
+                "stress_costs":    doc.get("stress_costs"),
+                "ftmo_challenge":  doc.get("ftmo_challenge"),
                 "error":           doc.get("error"),
                 "tests":           doc.get("tests", {}),
                 "validated_at":    doc.get("validated_at"),

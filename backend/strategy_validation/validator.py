@@ -22,8 +22,9 @@ import numpy as np
 
 from strategies.strategy_factory import StrategyFactory, in_simulation
 from strategies.base_strategy import BaseStrategy
-from config.ftmo_rules import pre_close_block
+from config.ftmo_rules import build_rules, pre_close_block
 from config.risk_config import M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
+from config.settings import get_settings
 from optimization.monte_carlo import MonteCarloSimulator
 from backtesting.engine import (
     DEFAULT_EXECUTION,
@@ -35,11 +36,13 @@ from backtesting.engine import (
 
 from .data_loader import CSVDataLoader
 from .forward_test import FORWARD_START
+from .ftmo_simulation import challenge_attempts
 from .performance_calculator import (
     compute_metrics,
     run_permutation_test,
     compute_sharpe,
     deflated_sharpe,
+    weekly_returns,
     N_PERMUTATIONS_DEFAULT,
 )
 
@@ -203,7 +206,7 @@ class StrategyValidator:
 
         # Information only: the approval rule above does not read it.
         monte_carlo = MonteCarloSimulator(seed=42).run_simulations(
-            is_trades, n_simulations=1000, methods=["bootstrap"], initial_capital=INITIAL_CAPITAL,
+            is_trades, n_simulations=1000, methods=["block_bootstrap"], initial_capital=INITIAL_CAPITAL,
         )
         monte_carlo.pop("histogram_data", None)
         curve_step = max(1, math.ceil(len(is_metrics["equity_curve"]) / 500))
@@ -242,6 +245,10 @@ class StrategyValidator:
             "equity_curve": is_metrics["equity_curve"][::curve_step],
             "equity_curve_step": curve_step,
             "monte_carlo": monte_carlo,
+            # Information only: the approval rule above does not read these either.
+            "stress_costs": self._stress_costs(is_trades, symbol, is_years),
+            "ftmo_challenge": self._ftmo_attempts(is_trades, symbol, df_m15),
+            "weekly_returns": weekly_returns(is_trades),
             "error": None,
         }
         logger.info(
@@ -895,7 +902,7 @@ class StrategyValidator:
             sl_hit = hi >= sl
             tp_hit = lo <= tp
         if sl_hit and tp_hit:
-            return "stop_loss"
+            return self._first_hit_on_m1(position, bar)
         if sl_hit:
             return "stop_loss"
         if tp_hit:
@@ -911,6 +918,42 @@ class StrategyValidator:
             if closes_at >= pd.Timestamp(position["exit_server_time"], tz="UTC"):
                 return "time_exit"
         return None
+
+    def _first_hit_on_m1(self, position: Dict[str, Any], bar: pd.Series) -> str:
+        """Stop and target both inside one M15 bar: the M1 bars say which came first. The stop when they cannot."""
+        extremes = getattr(getattr(self, "loader", None), "m1_extremes", None)
+        minutes = extremes(position["symbol"], bar.name, bar.name + _TF_BAR_DURATION["M15"]) if extremes else None
+        if minutes is None:
+            return "stop_loss"
+        highs, lows = minutes
+        buying = position["direction"] == "buy"
+        stop_hits = lows <= position["sl"] if buying else highs >= position["sl"]
+        target_hits = highs >= position["tp"] if buying else lows <= position["tp"]
+        if not target_hits.any():
+            return "stop_loss"
+        if not stop_hits.any():
+            return "take_profit"
+        return "take_profit" if target_hits.argmax() < stop_hits.argmax() else "stop_loss"  # same minute: the stop
+
+    @staticmethod
+    def _stress_costs(trades: List[Dict[str, Any]], symbol: str, period_years: float) -> Dict[str, float]:
+        """The same trades with spread and slippage paid twice. Stops are not replayed, so this is a little kind."""
+        spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
+        extra_pips = spec["spread"] + spec["slippage"]  # what _simulate charges on a round trip
+        stressed = []
+        for trade in trades:
+            pnl = float(trade["pnl"]) - extra_pips * spec["pip_val"] * float(trade["lot_size"])
+            stressed.append({"pnl": pnl, "return_pct": pnl / INITIAL_CAPITAL * 100.0})
+        metrics = compute_metrics(stressed, INITIAL_CAPITAL, period_years=period_years)
+        return {key: metrics[key] for key in ("total_return", "profit_factor", "sharpe")}
+
+    @staticmethod
+    def _ftmo_attempts(trades: List[Dict[str, Any]], symbol: str, df_m15: pd.DataFrame) -> Dict[str, Any]:
+        try:
+            return challenge_attempts(trades, {symbol: df_m15}, build_rules(get_settings()))
+        except Exception as exc:  # information only: it must not cost the validation
+            logger.warning(f"[Validator] FTMO attempts not computed for {symbol}: {exc}")
+            return {"attempts": 0, "error": str(exc)[:120]}
 
     def _calc_pnl(
         self,

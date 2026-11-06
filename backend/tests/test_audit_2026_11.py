@@ -850,6 +850,136 @@ def test_paper_api_refuses_an_empty_account_id():
     assert routes.CreateAccountRequest(strategy="RSI").account_id is None  # the engine names it
 
 
+def test_bootstrap_keeps_the_losing_streaks():
+    from strategy_validation.performance_calculator import compute_sharpe, run_permutation_test
+
+    streaks = np.tile(np.r_[np.full(60, 1.0), np.full(60, -0.8)], 6)
+    rng = np.random.default_rng(42)
+    one_by_one = np.mean([compute_sharpe(streaks[rng.integers(0, len(streaks), len(streaks))]) <= 0 for _ in range(1000)])
+    assert run_permutation_test(streaks.tolist())["p_value"] > one_by_one + 0.03
+    noise = np.random.default_rng(1).normal(0.1, 1.0, 900)
+    one_by_one = np.mean([compute_sharpe(noise[rng.integers(0, 900, 900)]) <= 0 for _ in range(1000)])
+    assert abs(run_permutation_test(noise.tolist())["p_value"] - one_by_one) < 0.03  # no streak, no change
+
+
+def test_monte_carlo_block_bootstrap_resamples_runs_of_trades():
+    from optimization.monte_carlo import MonteCarloSimulator
+
+    pnls = [float(i) for i in range(27)]
+    sample = MonteCarloSimulator(seed=1)._block_bootstrap_method(pnls)
+    assert len(sample) == 27 and sample[1] == (sample[0] + 1) % 27 and sample[2] == (sample[0] + 2) % 27
+    result = MonteCarloSimulator(seed=1).run_simulations([{"pnl": p - 13} for p in pnls], n_simulations=20, methods=["block_bootstrap"])
+    assert result["n_simulations"] == 20
+
+
+def test_pbo_separates_a_real_edge_from_noise():
+    from strategy_validation.performance_calculator import compute_pbo
+
+    average = np.mean([compute_pbo(np.random.default_rng(s).normal(0, 1, (320, 40)), n_parts=10)["pbo"] for s in range(30)])
+    assert 0.4 < average < 0.6
+    noise = np.random.default_rng(7).normal(0, 1, (320, 40))
+    edge = noise.copy()
+    edge[:, 3] += 1.0
+    found = compute_pbo(edge)
+    assert found["pbo"] == 0.0 and found["best_loses_out_of_sample"] == 0.0
+    assert found["trials"] == 40 and found["periods"] == 320 and found["splits"] == 12870
+    assert compute_pbo(noise[:10])["pbo"] is None
+    assert compute_pbo(np.zeros((320, 1)))["pbo"] is None
+
+
+def test_weekly_returns_group_on_the_monday_of_the_exit():
+    from strategy_validation.performance_calculator import weekly_returns
+
+    trades = [{"exit_time": pd.Timestamp(d, tz="UTC"), "return_pct": r}
+              for d, r in (("2026-03-02", 1.0), ("2026-03-06", -0.25), ("2026-03-09", 0.5))]
+    assert weekly_returns(trades) == {"2026-03-02": 0.75, "2026-03-09": 0.5}
+
+
+def test_pbo_route_reads_the_weekly_returns():
+    from collections import defaultdict
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api.routes import validation_routes as routes
+    from database.connection import get_database
+
+    rng = np.random.default_rng(3)
+    weeks = [f"w{i:03d}" for i in range(64)]
+    rows = [{w: float(x) for w, x in zip(weeks, rng.normal(0, 1, 64))} for _ in range(6)]
+
+    async def stored(self, min_trades=30):
+        return rows
+
+    async def nothing(self, min_trades=30):
+        return []
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[get_database] = lambda: defaultdict(object)
+    client = TestClient(app)
+    url = f"{routes.router.prefix}/pbo"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(routes.ValidationRepository, "get_weekly_returns", stored)
+        body = client.get(url).json()
+        assert body["trials"] == 6 and body["periods"] == 64 and 0.0 <= body["pbo"] <= 1.0
+        mp.setattr(routes.ValidationRepository, "get_weekly_returns", nothing)
+        assert client.get(url).json()["pbo"] is None
+
+
+class _Minutes:
+    """Loader with one M15 bar of M1 extremes."""
+
+    def __init__(self, highs, lows):
+        self.minutes = (np.array(highs, dtype=float), np.array(lows, dtype=float))
+
+    def m1_extremes(self, symbol, start, end):
+        return self.minutes
+
+
+def test_m1_bars_say_whether_the_stop_or_the_target_came_first():
+    v = StrategyValidator.__new__(StrategyValidator)
+    bar = pd.Series({"high": 125.0, "low": 90.0}, name=pd.Timestamp("2026-03-02 10:00", tz="UTC"))
+    buy = {"symbol": "XAUUSD", "direction": "buy", "entry_price": 100.0, "sl": 90.0, "tp": 125.0}
+    sell = {"symbol": "XAUUSD", "direction": "sell", "entry_price": 110.0, "sl": 125.0, "tp": 90.0}
+    assert v._check_exit(buy, bar) == "stop_loss"  # no loader, as before
+    v.loader = _Minutes([105, 125, 110], [99, 100, 90])
+    assert v._check_exit(buy, bar) == "take_profit"
+    assert v._check_exit(sell, bar) == "stop_loss"  # the same minutes reach its stop at 125 first
+    v.loader = _Minutes([105, 110, 125], [90, 100, 100])
+    assert v._check_exit(buy, bar) == "stop_loss"
+    assert v._check_exit(sell, bar) == "take_profit"
+    v.loader = _Minutes([125, 110], [90, 100])
+    assert v._check_exit(buy, bar) == "stop_loss"  # same minute: the worst case stays
+    v.loader = _Minutes([110, 125], [100, 101])
+    assert v._check_exit(buy, bar) == "take_profit"  # the stop was never touched on M1
+
+
+def test_loader_keeps_only_the_m1_extremes_and_cuts_them_by_time():
+    from strategy_validation.data_loader import CSVDataLoader
+
+    index = pd.date_range("2026-03-02 10:00", periods=30, freq="1min", tz="UTC")
+    frame = pd.DataFrame({"high": np.arange(30.0), "low": -np.arange(30.0)}, index=index)
+    loader = CSVDataLoader()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(CSVDataLoader, "_m1_arrays", {})
+        mp.setattr(loader, "_load_m1", lambda symbol: frame)
+        highs, lows = loader.m1_extremes("TEST", index[15], index[15] + pd.Timedelta(minutes=15))
+        assert highs.tolist() == list(np.arange(15.0, 30.0)) and lows[0] == -15.0
+        assert loader.m1_extremes("TEST", index[-1] + pd.Timedelta(hours=1), index[-1] + pd.Timedelta(hours=2)) is None
+        mp.setattr(loader, "_load_m1", lambda symbol: None)
+        assert loader.m1_extremes("NONE", index[0], index[1]) is None
+
+
+def test_cost_stress_pays_spread_and_slippage_twice():
+    from strategy_validation.validator import _SYMBOL_SPECS
+
+    spec = _SYMBOL_SPECS["EURUSD"]
+    trades = [{"pnl": 100.0, "lot_size": 1.0}, {"pnl": -50.0, "lot_size": 0.5}]
+    extra = (spec["spread"] + spec["slippage"]) * spec["pip_val"]
+    stressed = StrategyValidator._stress_costs(trades, "EURUSD", 1.0)
+    assert stressed["total_return"] == pytest.approx((50.0 - 1.5 * extra) / 100.0, abs=1e-3)
+    assert stressed["profit_factor"] == pytest.approx((100.0 - extra) / (50.0 + 0.5 * extra), abs=1e-3)
+
+
 def test_validator_sizes_like_the_live_policy():
     import inspect
     from config.risk_config import D1_DRAWDOWN_RISK_FRACTION, D1_MAX_RISK_FRACTION, M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
@@ -1451,8 +1581,10 @@ def _validate_with_trades(trades):
 def test_validation_returns_monte_carlo_and_a_sampled_curve():
     rng = np.random.default_rng(1)
     pnls = rng.normal(5, 50, 1500)
-    first = _validate_with_trades([{"pnl": float(p), "return_pct": float(p) / 100} for p in pnls])
-    second = _validate_with_trades([{"pnl": float(p), "return_pct": float(p) / 100} for p in pnls])
+    stamp = pd.Timestamp("2024-03-04", tz="UTC")
+    trades = [{"pnl": float(p), "return_pct": float(p) / 100, "lot_size": 0.1, "exit_time": stamp} for p in pnls]
+    first = _validate_with_trades(trades)
+    second = _validate_with_trades(trades)
 
     mc = first["monte_carlo"]
     assert mc["n_trades"] == 1500 and mc == second["monte_carlo"]
@@ -1466,7 +1598,9 @@ def test_validation_returns_monte_carlo_and_a_sampled_curve():
 
 
 def test_validation_reports_no_sharpe_on_a_handful_of_trades():
-    result = _validate_with_trades([{"pnl": -10.0, "return_pct": -0.1}, {"pnl": -10.001, "return_pct": -0.10001}])
+    stamp = pd.Timestamp("2024-03-04", tz="UTC")
+    result = _validate_with_trades([{"pnl": -10.0, "return_pct": -0.1, "lot_size": 0.1, "exit_time": stamp},
+                                    {"pnl": -10.001, "return_pct": -0.10001, "lot_size": 0.1, "exit_time": stamp}])
     assert result["tests"]["in_sample_sharpe"] == 0.0
     assert result["walk_forward_windows"] > 0 and result["tests"]["walk_forward_sharpe"] == 0.0
 

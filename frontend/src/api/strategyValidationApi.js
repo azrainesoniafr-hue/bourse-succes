@@ -20,6 +20,9 @@ export const runValidations = (strategies = null, symbols = null) =>
 export const getForwardTest = () =>
   axios.get(`${API}/forward`);
 
+export const getPbo = () =>
+  axios.get(`${API}/pbo`);
+
 export const stopValidations = () =>
   axios.post(`${API}/stop`);
 

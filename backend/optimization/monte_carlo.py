@@ -60,6 +60,8 @@ class MonteCarloSimulator:
                 sim_pnls = self._shuffle_method(pnls)
             elif method == "bootstrap":
                 sim_pnls = self._bootstrap_method(pnls, len(pnls))
+            elif method == "block_bootstrap":
+                sim_pnls = self._block_bootstrap_method(pnls)
             elif method == "slippage":
                 sim_pnls = self._slippage_method(pnls)
             else:
@@ -129,6 +131,16 @@ class MonteCarloSimulator:
     def _bootstrap_method(self, pnls: List[float], n: int) -> List[float]:
         """Resample with replacement."""
         return self._rng.choices(pnls, k=n)
+
+    def _block_bootstrap_method(self, pnls: List[float]) -> List[float]:
+        """Resample runs of about n^(1/3) consecutive trades, so that losing streaks survive."""
+        n = len(pnls)
+        run = max(1, round(n ** (1 / 3)))
+        out: List[float] = []
+        while len(out) < n:
+            start = self._rng.randrange(n)
+            out.extend(pnls[(start + k) % n] for k in range(run))
+        return out[:n]
 
     def _slippage_method(self, pnls: List[float], noise_pips: float = 3.0) -> List[float]:
         """Add random slippage noise (±noise_pips equivalent)."""

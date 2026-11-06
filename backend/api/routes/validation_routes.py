@@ -8,6 +8,9 @@ Endpoints:
   GET  /strategy-validation/leaderboard      — top 5 by WF Sharpe
   GET  /strategy-validation/charts/{strategy}/{symbol} — chart data
 """
+import asyncio
+
+import numpy as np
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends, Query
 from typing import Optional, List
 from pydantic import BaseModel
@@ -23,6 +26,7 @@ from strategy_validation.validation_engine import (
 )
 from database.repositories.validation_repository import ValidationRepository
 from strategy_validation.forward_test import forward_report
+from strategy_validation.performance_calculator import compute_pbo
 
 logger = get_logger("validation_routes")
 router = APIRouter(prefix="/strategy-validation", tags=["Strategy Validation"])
@@ -114,6 +118,18 @@ async def get_forward_test(db: Optional[AsyncIOMotorDatabase] = Depends(get_data
     if db is None:
         raise HTTPException(status_code=503, detail="Database not available")
     return await forward_report(db)
+
+
+# ── GET /pbo ─────────────────────────────────────────────────────────────────
+
+@router.get("/pbo", summary="Probability of backtest overfitting across the validated pairs")
+async def get_pbo(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+    rows = await ValidationRepository(db).get_weekly_returns()
+    weeks = sorted({week for row in rows for week in row})
+    matrix = np.array([[row.get(week, 0.0) for row in rows] for week in weeks]).reshape(len(weeks), len(rows))
+    return await asyncio.to_thread(compute_pbo, matrix)
 
 
 # ── GET /results ─────────────────────────────────────────────────────────────

@@ -89,6 +89,7 @@ class CSVDataLoader:
     """
 
     _cache: Dict[str, pd.DataFrame] = {}
+    _m1_arrays: Dict[str, Optional[Tuple[pd.DatetimeIndex, np.ndarray, np.ndarray]]] = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -125,6 +126,21 @@ class CSVDataLoader:
     @classmethod
     def clear_cache(cls) -> None:
         cls._cache.clear()
+        cls._m1_arrays.clear()
+
+    def m1_extremes(self, symbol: str, start: pd.Timestamp, end: pd.Timestamp) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+        """Highs and lows of the M1 bars in [start, end). Only these are kept: about 60 MB a symbol."""
+        if symbol not in self._m1_arrays:
+            df = self._load_m1(symbol)
+            self._m1_arrays[symbol] = None if df is None or df.empty else (
+                df.index, df["high"].to_numpy(dtype=float), df["low"].to_numpy(dtype=float)
+            )
+        arrays = self._m1_arrays[symbol]
+        if arrays is None:
+            return None
+        index, highs, lows = arrays
+        first, last = index.searchsorted(start), index.searchsorted(end)
+        return (highs[first:last], lows[first:last]) if last > first else None
 
     # ------------------------------------------------------------------
     # Internal — data loading
