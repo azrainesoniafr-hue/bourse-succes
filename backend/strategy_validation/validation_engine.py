@@ -13,6 +13,7 @@ from strategies import StrategyFactory
 
 # Max seconds to wait for a single strategy×symbol validation before skipping
 PER_TEST_TIMEOUT = 600  # 10 minutes
+SLOW_TEST_TIMEOUT = 3600  # SLOW_STRATEGIES, run by name only
 
 logger = logging.getLogger("validation_engine")
 
@@ -41,7 +42,24 @@ STRATEGIES: List[str] = [
     "QNN_REGIME",
     "TRADING_SASHA",
     "TREND_BREAKOUT_D1",
+    "BB_SQUEEZE_SCALPING",
+    "CHOON_SCALP",
+    "JUAN_SWING_FIB",
+    "PAUL_COT_FUNDAMENTAL",
+    "PEPIJN_PYRAMID",
+    "STATISTICAL_ARBITRAGE",
+    "TRIPLE_RSI_MEAN_REVERSION",
 ]
+
+# 12 to 50 min per test, measured 2026-11-06: at night they would only write timeouts, for 7 more
+# hours of CPU next to the paper scans. Not in the default run: run them by name (POST /run).
+SLOW_STRATEGIES = frozenset({
+    "BB_SQUEEZE_SCALPING",
+    "CHOON_SCALP",
+    "PEPIJN_PYRAMID",
+    "STATISTICAL_ARBITRAGE",
+    "TRIPLE_RSI_MEAN_REVERSION",
+})
 
 SYMBOLS: List[str] = [
     "EURUSD",
@@ -124,7 +142,7 @@ class ValidationEngine:
             logger.warning("[Engine] Validation already running — skipping")
             return []
 
-        strat_list = strategies if strategies else STRATEGIES
+        strat_list = strategies if strategies else [s for s in STRATEGIES if s not in SLOW_STRATEGIES]
         sym_list   = symbols   if symbols   else SYMBOLS
         combos     = [(s, sym) for s in strat_list for sym in sym_list]
 
@@ -157,6 +175,7 @@ class ValidationEngine:
 
                 ValidationEngine._progress["current"]     = f"{strategy_name} × {symbol}"
                 ValidationEngine._progress["current_pct"] = 0
+                timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
                 try:
                     # Run CPU-bound validation in thread pool with per-test timeout
                     fut = loop.run_in_executor(
@@ -166,12 +185,12 @@ class ValidationEngine:
                         symbol,
                         _bar_progress,
                     )
-                    result = await asyncio.wait_for(fut, timeout=PER_TEST_TIMEOUT)
+                    result = await asyncio.wait_for(fut, timeout=timeout)
                     results.append(result)
                     if repo is not None:
                         await repo.save(result)
                 except asyncio.TimeoutError:
-                    err_msg = f"{strategy_name}×{symbol}: timeout after {PER_TEST_TIMEOUT}s"
+                    err_msg = f"{strategy_name}×{symbol}: timeout after {timeout}s"
                     logger.error(f"[Engine] {err_msg}")
                     # wait_for ne tue PAS le thread sous-jacent : sans abort
                     # coopératif, il continuerait à brûler du CPU (threads
@@ -188,7 +207,7 @@ class ValidationEngine:
                             "strategy_name": strategy_name,
                             "symbol": symbol,
                             "validated_at": datetime.now(timezone.utc).isoformat(),
-                            "error": f"Timeout after {PER_TEST_TIMEOUT}s",
+                            "error": f"Timeout after {timeout}s",
                             "tests": {"approved": False, "in_sample_trades": 0},
                         })
                 except Exception as e:

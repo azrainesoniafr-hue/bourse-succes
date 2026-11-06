@@ -29,7 +29,7 @@ router = APIRouter(prefix="/strategy-validation", tags=["Strategy Validation"])
 
 
 class RunStrategyRequest(BaseModel):
-    strategies: Optional[List[str]] = None   # None = all strategies
+    strategies: Optional[List[str]] = None   # None = all but SLOW_STRATEGIES
     symbols:    Optional[List[str]] = None   # None = all symbols
 
 
@@ -58,7 +58,7 @@ async def run_validations(
     symbols    = body.symbols    if body else None
 
     background_tasks.add_task(_run_all_bg, engine, db, strategies, symbols)
-    label = f"{len(strategies)} strategies" if strategies else "all strategies"
+    label = f"{len(strategies)} strategies" if strategies else "all strategies but the slow ones"
     return {
         "status": "started",
         "message": f"Validation started ({label}) — poll /status for updates",

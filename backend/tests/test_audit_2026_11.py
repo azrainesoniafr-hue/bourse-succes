@@ -734,6 +734,27 @@ def test_trial_count_matches_the_validation_universe():
     assert N_VALIDATION_TRIALS == len(STRATEGIES) * len(SYMBOLS)
 
 
+def test_default_run_skips_the_slow_strategies_and_a_named_run_gets_them():
+    from strategy_validation import validation_engine as ve
+    seen, waits = [], []
+    real_wait_for = asyncio.wait_for
+
+    async def wait_for(fut, timeout):
+        waits.append(timeout)
+        return await real_wait_for(fut, timeout)
+
+    engine = ve.ValidationEngine.__new__(ve.ValidationEngine)
+    engine._validator = SimpleNamespace(validate=lambda name, symbol, cb: seen.append(name) or {})
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ve.asyncio, "wait_for", wait_for)
+        asyncio.run(engine.run_all(None, symbols=["EURUSD"]))
+        assert seen == [s for s in ve.STRATEGIES if s not in ve.SLOW_STRATEGIES]
+        assert set(waits) == {ve.PER_TEST_TIMEOUT}
+        seen.clear(), waits.clear()
+        asyncio.run(engine.run_all(None, strategies=["CHOON_SCALP"], symbols=["EURUSD"]))
+    assert seen == ["CHOON_SCALP"] and waits == [ve.SLOW_TEST_TIMEOUT]
+
+
 def test_validator_sizes_like_the_live_policy():
     import inspect
     from config.risk_config import D1_DRAWDOWN_RISK_FRACTION, D1_MAX_RISK_FRACTION, M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT

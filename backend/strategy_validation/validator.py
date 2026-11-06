@@ -68,7 +68,7 @@ THRESHOLD_IS_SHARPE = 0.5     # In-sample Sharpe must exceed this
 THRESHOLD_IS_PVALUE = 0.05    # IS bootstrap p-value (full period → high power)
 THRESHOLD_WF_PVALUE = 0.05    # bootstrap p-value on all OOS trades pooled
 THRESHOLD_DEFLATED_SHARPE = 0.95  # survives the number of strategy × symbol pairs tried
-N_VALIDATION_TRIALS = 200     # validation_engine: 20 strategies × 10 symbols
+N_VALIDATION_TRIALS = 270     # validation_engine: 27 strategies × 10 symbols
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
