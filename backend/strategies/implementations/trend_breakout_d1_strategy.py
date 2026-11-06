@@ -4,8 +4,8 @@ TREND_BREAKOUT_D1 — daily time-series momentum (Donchian breakout in the direc
 Hypothesis
   Prices keep drifting after a large move: news is absorbed slowly, central banks and corporates hedge
   against the trend, investors chase it (Moskowitz, Ooi, Pedersen 2012; Hurst, Ooi, Pedersen 2017).
-  Why here: the other 28 strategies trade M5-M15, where spread, slippage and commission eat a large share
-  of a tight stop. On daily bars the same costs are a small fraction of the stop.
+  Why here: most of the others aim at tight stops on M5-M15 bars, where spread, slippage and commission eat a
+  large share of the stop, and only MOMENTUM_CROSS_ASSET holds for weeks. On daily bars the same costs weigh little.
 
 Works in persistent macro trends. Fails in ranges (false breakouts, many small losses) and on sudden
 reversals. Profits come from a few large winners, so expect a low win rate and long flat periods.
