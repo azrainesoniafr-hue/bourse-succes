@@ -10,8 +10,8 @@ Prefix: /api/paper  (registered in server.py)
 
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel
-from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+from typing import Annotated, Any, Dict, List, Optional
 
 from config.logging_config import get_logger
 from database.connection import get_database
@@ -26,16 +26,20 @@ router = APIRouter(prefix="/paper", tags=["Paper Trading"])
 # Pydantic models
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Start creates the account it does not find: an empty id made a nameless running account.
+AccountId = Annotated[str, Field(pattern=r"\S")]
+
+
 class CreateAccountRequest(BaseModel):
     strategy:        str
     initial_balance: float = 10_000.0
-    account_id:      Optional[str] = None
+    account_id:      Optional[AccountId] = None
     symbols:         List[str] = ["EURUSD"]
     risk_pct:        float = 0.5
 
 
 class StartStrategyRequest(BaseModel):
-    account_id:  str
+    account_id:  AccountId
     symbols:     List[str]
     risk_pct:    float = 0.5
 
@@ -258,7 +262,7 @@ async def start_paper_strategy(
 
 
 class StopStrategyRequest(BaseModel):
-    account_id: str
+    account_id: AccountId
 
 
 @router.post("/strategies/{strategy_name}/stop")

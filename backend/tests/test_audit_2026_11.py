@@ -833,6 +833,23 @@ def test_paper_applies_the_exits_a_signal_asks_for():
         assert any("TIME_EXIT" in c for c in calls)
 
 
+def test_paper_api_refuses_an_empty_account_id():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api.routes import paper_trading_routes as routes
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    client = TestClient(app)
+    body = {"symbols": ["XAUUSD"], "risk_pct": 1.0}
+    for bad in ("", "   "):
+        assert client.post("/paper/strategies/RSI/start", json={**body, "account_id": bad}).status_code == 422
+        assert client.post("/paper/strategies/RSI/stop", json={"account_id": bad}).status_code == 422
+        assert client.post("/paper/accounts", json={"strategy": "RSI", "account_id": bad}).status_code == 422
+    assert routes.StartStrategyRequest(account_id="PAPER_RSI_1", symbols=["EURUSD"]).account_id == "PAPER_RSI_1"
+    assert routes.CreateAccountRequest(strategy="RSI").account_id is None  # the engine names it
+
+
 def test_validator_sizes_like_the_live_policy():
     import inspect
     from config.risk_config import D1_DRAWDOWN_RISK_FRACTION, D1_MAX_RISK_FRACTION, M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
