@@ -769,6 +769,70 @@ def test_default_run_skips_the_slow_strategies_and_a_named_run_gets_them():
     assert seen == ["CHOON_SCALP"] and waits == [ve.SLOW_TEST_TIMEOUT]
 
 
+def test_validation_applies_the_exits_a_signal_asks_for():
+    v = StrategyValidator.__new__(StrategyValidator)
+    pos = {"direction": "buy", "entry_price": 100.0, "sl": 90.0, "tp": 125.0, "breakeven_r": 1.5,
+           "exit_server_time": "2026-03-02T21:15:00"}
+    bar = lambda t, hi, lo: pd.Series({"high": hi, "low": lo}, name=pd.Timestamp(t, tz="UTC"))
+    assert v._check_exit(pos, bar("2026-03-02 10:00", 114.0, 95.0)) is None and pos["sl"] == 90.0
+    assert v._check_exit(pos, bar("2026-03-02 10:15", 115.0, 95.0)) is None and pos["sl"] == 100.0
+    assert v._check_exit(pos, bar("2026-03-02 10:30", 116.0, 99.0)) == "stop_loss"  # the moved stop
+    pos["sl"] = 90.0
+    assert v._check_exit(pos, bar("2026-03-02 20:45", 101.0, 99.0)) is None
+    assert v._check_exit(pos, bar("2026-03-02 21:00", 101.0, 99.0)) == "time_exit"
+    plain = {"direction": "buy", "entry_price": 100.0, "sl": 90.0, "tp": 125.0}
+    assert v._check_exit(plain, bar("2026-03-02 21:00", 115.0, 95.0)) is None and plain["sl"] == 90.0
+
+
+def test_paper_applies_the_exits_a_signal_asks_for():
+    from datetime import datetime, timezone
+    from paper_trading import paper_monitor as pm
+    from paper_trading.paper_engine import paper_engine
+
+    monitor = next(v for v in vars(pm).values() if isinstance(v, type) and hasattr(v, "_check_sl_tp"))
+    meta = {"breakeven_r": 1.5, "exit_server_time": "2026-03-02T21:15:00"}
+    pos = {"ticket": 7, "account_id": "A", "symbol": "XAUUSD", "action": "SELL", "entry_price": 100.0,
+           "stop_loss": 110.0, "take_profit": 75.0, "signal_metadata": meta}
+    # Server clock = New York + 7 h: 19:14 UTC is 21:14 in winter, 19:15 UTC is 21:15.
+    assert not monitor._time_exit_due(pos, datetime(2026, 3, 2, 19, 14, tzinfo=timezone.utc))
+    assert monitor._time_exit_due(pos, datetime(2026, 3, 2, 19, 15, tzinfo=timezone.utc))
+    assert not monitor._time_exit_due({**pos, "signal_metadata": {}})
+    assert not monitor._breakeven_due(pos, 85.5, 85.1)  # a SELL exits at the ask: 14.9 of the 15 needed
+    assert monitor._breakeven_due(pos, 85.0, 85.0)
+    assert not monitor._breakeven_due({**pos, "stop_loss": 100.0}, 85.0, 85.0)  # already moved
+    assert not monitor._breakeven_due({**pos, "signal_metadata": {}}, 85.0, 85.0)
+
+    calls = []
+
+    async def record(*args, **kwargs):
+        calls.append(args)
+
+    async def positions(db):
+        return [pos]
+
+    self = monitor.__new__(monitor)
+    self._db = object()
+
+    async def tick(symbol):
+        return {"bid": 85.0, "ask": 85.0}
+
+    async def gaps(db, open_positions):
+        return None
+
+    self._get_tick, self._check_weekend_gaps, self._close_and_notify = tick, gaps, record
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paper_engine, "get_all_open_positions", positions)
+        mp.setattr(paper_engine, "update_unrealized_pnl", record)
+        mp.setattr(paper_engine, "move_stop", record)
+        mp.setattr(monitor, "_time_exit_due", staticmethod(lambda p: False))
+        run(self._check_all_positions())
+        assert (self._db, 7, 100.0) in calls and not any("TIME_EXIT" in c for c in calls)
+        calls.clear()
+        mp.setattr(monitor, "_time_exit_due", staticmethod(lambda p: True))
+        run(self._check_all_positions())
+        assert any("TIME_EXIT" in c for c in calls)
+
+
 def test_validator_sizes_like_the_live_policy():
     import inspect
     from config.risk_config import D1_DRAWDOWN_RISK_FRACTION, D1_MAX_RISK_FRACTION, M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
@@ -1304,7 +1368,7 @@ def test_every_strategy_is_frozen_on_its_current_code():
 
     frozen = load_manifest()
     names = StrategyFactory.list_strategies()
-    assert len(names) == 29 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
+    assert len(names) == 30 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
 
 
 def test_forward_report_ignores_trades_opened_before_the_freeze():

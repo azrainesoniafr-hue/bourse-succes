@@ -589,6 +589,15 @@ class PaperTradingEngine:
             {"$set": {"unrealized_pnl": upnl, "current_price": current_price}},
         )
 
+    async def move_stop(self, db, ticket: int, stop: float, account_id: str = "") -> None:
+        """Set a new stop on an open position."""
+        if db is None:
+            return
+        query = {"ticket": ticket}
+        if account_id:
+            query["account_id"] = account_id
+        await db[self.COL_POSITIONS].update_one(query, {"$set": {"stop_loss": stop}})
+
     async def get_open_positions(self, db, account_id: str) -> List[Dict]:
         if db is None:
             return []

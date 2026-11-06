@@ -855,6 +855,9 @@ class StrategyValidator:
                 # Exit costs: the other half of the spread, slippage, round-trip commission.
                 "exit_cost": half_spread + slippage,
                 "commission": commission * lots,
+                # Exits a signal may ask for: LONDON_BREAKOUT_XAU, the only one so far.
+                "breakeven_r": sig.metadata.get("breakeven_r"),
+                "exit_server_time": sig.metadata.get("exit_server_time"),
             }
 
         if position is not None and end_idx > 0:
@@ -897,6 +900,16 @@ class StrategyValidator:
             return "stop_loss"
         if tp_hit:
             return "take_profit"
+        if position.get("breakeven_r"):
+            # The bar is over when this runs: the new stop only counts from the next bar.
+            entry = position["entry_price"]
+            reach = position["breakeven_r"] * position.setdefault("initial_risk", abs(entry - sl))
+            if (hi >= entry + reach) if position["direction"] == "buy" else (lo <= entry - reach):
+                position["sl"] = entry
+        if position.get("exit_server_time"):
+            closes_at = bar.name + _TF_BAR_DURATION["M15"]
+            if closes_at >= pd.Timestamp(position["exit_server_time"], tz="UTC"):
+                return "time_exit"
         return None
 
     def _calc_pnl(

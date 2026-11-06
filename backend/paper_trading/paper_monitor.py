@@ -1301,6 +1301,13 @@ class PaperPositionMonitor:
                     if rsi4_exit:
                         close_reason = "RSI4_ABOVE_60"
 
+                if close_reason is None and self._time_exit_due(pos):
+                    close_reason = "TIME_EXIT"
+
+                if close_reason is None and self._breakeven_due(pos, bid, ask):
+                    await paper_engine.move_stop(db, pos["ticket"], pos["entry_price"], account_id=acct_id)
+                    logger.info(f"[PAPER] Stop moved to the entry: {sym} #{pos['ticket']}")
+
                 if close_reason:
                     exit_price = bid if pos["action"] == "BUY" else ask
                     await self._close_and_notify(
@@ -1332,6 +1339,22 @@ class PaperPositionMonitor:
             if sl > 0 and ask >= sl:
                 return "SL"
         return None
+
+    @staticmethod
+    def _time_exit_due(pos: Dict, now: Optional[datetime] = None) -> bool:
+        """Has the server clock reached the exit time the signal asked for?"""
+        at = (pos.get("signal_metadata") or {}).get("exit_server_time")
+        return bool(at) and server_time(now or datetime.now(timezone.utc)) >= datetime.fromisoformat(at)
+
+    @staticmethod
+    def _breakeven_due(pos: Dict, bid: float, ask: float) -> bool:
+        """Is the position far enough in profit to move its stop to the entry, as the signal asked?"""
+        r_multiple = (pos.get("signal_metadata") or {}).get("breakeven_r")
+        entry, stop = pos.get("entry_price", 0.0), pos.get("stop_loss", 0.0)
+        if not r_multiple or not stop or stop == entry:
+            return False
+        gain = bid - entry if pos.get("action", "BUY").upper() == "BUY" else entry - ask
+        return gain >= r_multiple * abs(entry - stop)
 
     async def _check_triple_rsi_exit(self, pos: Dict) -> bool:
         """

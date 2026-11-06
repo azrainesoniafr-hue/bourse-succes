@@ -132,6 +132,21 @@ STRATEGY_DETAILS = {
         },
         "category": "Trend Following"
     },
+    "LONDON_BREAKOUT_XAU": {
+        "description": "London Breakout Gold — first M15 close beyond the 03:00-08:00 range. SL other side, 0.6 % at most, "
+                       "TP 2.5R, stop to entry at +1.5R, out at 21:15 server. Not validated. Paper only: the "
+                       "Backtesting page and the live engines do not apply its exits.",
+        "fixed_timeframe": "M15",
+        "default_timeframe": "M15",
+        "allowed_timeframes": ["M15"],
+        "supported_symbols": ["XAUUSD"],
+        "mtf_info": {
+            "main_tf": "M15",
+            "mtf_used": [],
+            "description": "M15 only: range from 03:00 to 08:00 server, entry until 21:00"
+        },
+        "category": "Breakout"
+    },
     "TRIPLE_RSI_MEAN_REVERSION": {
         "description": "Triple RSI Mean Reversion — Quantitative long-only strategy. "
                        "RSI(2)<10 + RSI(4)<30 + RSI(14)<45 + Price>SMA(200).",

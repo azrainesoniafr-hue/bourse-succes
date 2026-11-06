@@ -44,6 +44,7 @@ STRATEGY_TIMEFRAMES: Dict[str, str] = {
     "CHOON_SCALP":                  "M5, H1",
     "TRIPLE_RSI_MEAN_REVERSION":    "H4, D1",
     "TREND_BREAKOUT_D1":            "M15, D1",
+    "LONDON_BREAKOUT_XAU":          "M15",
     "JUAN_SWING_FIB":               "M15, H1, H4, D1",
     "PAUL_COT_FUNDAMENTAL":        "H1, H4",
     # ── Multi-TF ──────────────────────────────────────────────────
@@ -818,6 +819,33 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Was price still beyond the channel at the 10:00 server bar?",
             "Is the stop 2× ATR(20) daily and the target 3R from the entry?",
             "Did the move continue over several days, or was it a false breakout in a range?",
+        ],
+    },
+
+    # ══════════════════════════════════════════════════════════════════════
+    # 30  LONDON_BREAKOUT_XAU
+    # ══════════════════════════════════════════════════════════════════════
+    "LONDON_BREAKOUT_XAU": {
+        "description": (
+            "London Breakout Gold — breakout of the range formed before the London open, closed the same day. "
+            "Range: high and low from 03:00 to 08:00 server, skipped under 0.3 % or over 1.6 % of price. "
+            "Entry at market on the first M15 close beyond the range by 0.2, until 21:00, one trade a day. "
+            "SL = other side of the range, 0.6 % of price at most. TP = 2.5R. Stop moved to the entry at +1.5R. "
+            "Closed at 21:15 server. Not validated: lost money from 2020 to 2023."
+        ),
+        "indicators": [
+            "03:00-08:00 server range high and low",
+        ],
+        "key_levels": [
+            "Range high and low",
+            "Entry price as the stop after +1.5R",
+            "2.5R target",
+        ],
+        "checklist": [
+            "Was the range between 0.3 % and 1.6 % of price?",
+            "Was this the first M15 close beyond the range by 0.2 today?",
+            "Was the stop on the other side of the range, or at 0.6 % of price?",
+            "Did the stop move to the entry at +1.5R, and was the trade out by 21:15 server?",
         ],
     },
 

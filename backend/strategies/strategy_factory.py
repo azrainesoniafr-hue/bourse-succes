@@ -265,6 +265,7 @@ class StrategyFactory:
             "TJR":                 ["M15", "H4", "M5"],
             "TRIPLE_RSI_MEAN_REVERSION": ["M15", "D1", "H4"],
             "TREND_BREAKOUT_D1":   ["M15", "D1"],
+            "LONDON_BREAKOUT_XAU": ["M15"],
             "CHOON_SCALP":         ["M15", "H1", "H4", "M5"],
             # ── Added 2026-05-08: were missing from _RUNTIME_SPECS ─────────
             "JUAN_SWING_FIB":      ["M15", "H1", "D1", "H4"],
@@ -629,6 +630,12 @@ class StrategyFactory:
             "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
             "FVG": False, "OB": False, "EQH": False, "EQL": False,
             "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "LONDON_BREAKOUT_XAU": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": True, "ATR": False,
             "Premium/Discount": False, "Judas Levels": False,
         },
         # ── Volume ────────────────────────────────────────────────────

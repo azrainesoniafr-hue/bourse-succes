@@ -304,6 +304,7 @@ def test_new_strategy_stays_off_in_live_by_default():
     from trading.live_trading_engine import LiveTradingEngine
 
     assert "TREND_BREAKOUT_D1" in Settings.model_fields["live_disabled_strategies"].default
+    assert "LONDON_BREAKOUT_XAU" in Settings.model_fields["live_disabled_strategies"].default
     engine = LiveTradingEngine.__new__(LiveTradingEngine)
     engine._is_running, engine._active_strategies, engine._last_status_message = False, {}, None
     engine.mt5_conn = conn(FakeBridge())
