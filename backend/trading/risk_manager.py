@@ -27,12 +27,11 @@ import pandas as pd
 
 from config.logging_config import get_logger
 from config.settings import get_settings
+from config.ftmo_rules import FtmoRules, build_rules, cest_day, pre_close_block, server_time
 from config.risk_config import (
     M15_RISK_NORMAL_PCT,
     M15_RISK_DRAWDOWN_PCT,
     M15_MAX_RISK_PCT,
-    FTMO_MAX_DAILY_DD_PCT,
-    FTMO_MAX_TOTAL_DD_PCT,
 )
 from mt5.connection_manager import MT5ConnectionManager
 from mt5.position_manager import PositionManager, PositionsUnavailableError
@@ -111,6 +110,9 @@ MAX_TRADES_PER_HOUR = 3
 MAX_TRADES_PER_DAY  = 8
 MAX_SIMULTANEOUS    = 2   # Max open positions at once
 
+# A balance this far from the configured capital means FTMO_INITIAL_CAPITAL is wrong for this account.
+CAPITAL_MISMATCH_FRACTION = 0.5
+
 
 class RiskManager:
     """
@@ -139,12 +141,16 @@ class RiskManager:
         self.max_positions = min(self.settings.max_positions, MAX_SIMULTANEOUS)
         self.max_correlation = self.settings.max_correlation
 
-        # Adaptive risk: initial balance is captured on first trade
-        self._initial_balance: Optional[float] = None
+        # FTMO measures against the capital it gave, not the first balance the bot happens to see.
+        self.rules: FtmoRules = build_rules(self.settings)
+        self._initial_balance: float = self.rules.initial_capital
 
-        # B9: FTMO drawdown kill-switch state (day-start reference balance)
+        # FTMO kill-switch state
         self._day_start_balance: Optional[float] = None
-        self._day_start_date: Optional[str] = None  # UTC date string YYYY-MM-DD
+        self._day_start_date: Optional[str] = None  # CE(S)T date string YYYY-MM-DD
+        self._last_balance: Optional[float] = None
+        self._high_balance: Optional[float] = None  # highest end-of-day balance (1-Step)
+        self._trading_days: List[str] = []          # CE(S)T days with a position opened
         
         # Cache for MT5 symbol info (refreshed every 5 minutes)
         self._symbol_info_cache: Dict[str, dict] = {}
@@ -160,9 +166,11 @@ class RiskManager:
         try:
             state = json.loads(RISK_STATE_PATH.read_text(encoding="utf-8"))
             self._state_login = state.get("login")
-            self._initial_balance = state.get("initial_balance")
             self._day_start_balance = state.get("day_start_balance")
             self._day_start_date = state.get("day_start_date")
+            self._last_balance = state.get("last_balance")
+            self._high_balance = state.get("high_balance")
+            self._trading_days = list(state.get("trading_days", []))
             self._trade_timestamps = [datetime.fromisoformat(t) for t in state.get("trades", [])]
         except FileNotFoundError:
             pass
@@ -175,9 +183,11 @@ class RiskManager:
             tmp = RISK_STATE_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps({
                 "login": self._state_login,
-                "initial_balance": self._initial_balance,
                 "day_start_balance": self._day_start_balance,
                 "day_start_date": self._day_start_date,
+                "last_balance": self._last_balance,
+                "high_balance": self._high_balance,
+                "trading_days": self._trading_days,
                 "trades": [t.isoformat() for t in self._trade_timestamps],
             }), encoding="utf-8")
             tmp.replace(RISK_STATE_PATH)
@@ -191,9 +201,11 @@ class RiskManager:
             if self._state_login is not None:
                 logger.warning(f"Account changed ({self._state_login} → {login}): risk references reset")
             self._state_login = login
-            self._initial_balance = None
             self._day_start_balance = None
             self._day_start_date = None
+            self._last_balance = None
+            self._high_balance = None
+            self._trading_days = []
             self._trade_timestamps = []
     
     def set_risk_per_trade(self, risk_percentage: float) -> None:
@@ -219,12 +231,6 @@ class RiskManager:
             self._sync_account(account_info)
             balance = float(getattr(account_info, "balance", 0.0))
 
-            # Capture initial balance on first call
-            if self._initial_balance is None:
-                self._initial_balance = balance
-                self._save_risk_state()
-                logger.info(f"💰 Initial balance captured: {balance:.2f}")
-
             # Decide risk mode
             if balance < self._initial_balance:
                 risk_pct = RISK_DRAWDOWN_PCT        # 0.5 %
@@ -246,20 +252,31 @@ class RiskManager:
             logger.warning(f"Adaptive risk error: {e}: no balance, no size")
             return self.risk_per_trade, "default", 0.0
 
-    # ── B9: FTMO drawdown kill-switch ─────────────────────────────────
+    def _roll_day(self, balance: float, now: datetime) -> None:
+        """
+        FTMO's reference is the balance at midnight CE(S)T. The trading loop checks every cycle,
+        so this runs just after midnight. If the bot was off at midnight the true figure is unknown:
+        the higher of the last balance seen and the current one gives the stricter limit.
+        """
+        today = cest_day(now)
+        if self._day_start_date != today:
+            reference = max(balance, self._last_balance) if self._last_balance is not None else balance
+            self._day_start_date = today
+            self._day_start_balance = reference
+            self._high_balance = max(self._high_balance or 0.0, self._last_balance or balance)
+            logger.info(f"📅 Day-start balance: {reference:.2f} ({today} CE(S)T)")
+        self._last_balance = balance
+        self._save_risk_state()
+
+    # ── FTMO kill switch ──────────────────────────────────────────────
     async def check_drawdown_limits(self) -> Dict[str, Any]:
         """
-        Prop-firm drawdown guard (FTMO rules).
+        FTMO limits on equity, floating losses included (config/ftmo_rules.py).
 
-        Blocks new entries when:
-          • Daily DD  = (day_start_balance − equity) / day_start_balance
-                        >= FTMO_MAX_DAILY_DD_PCT (5 %)
-          • Total DD  = (initial_balance − equity) / initial_balance
-                        >= FTMO_MAX_TOTAL_DD_PCT (10 %)
-
-        Equity (not balance) is used so floating losses count, like FTMO.
-        Day-start reference = first balance seen each UTC day (approximation
-        of the FTMO server-midnight reset — documented).
+        Blocks new entries at the kill-switch levels, below the limits themselves:
+          • Daily: day-start balance − equity, against a % of the INITIAL capital
+          • Total: initial capital − equity (end-of-day high in 1-Step)
+          • Objective reached with the minimum days: no more risk to take
 
         Fail-closed: if account state cannot be fetched, new trades are
         blocked by precaution (same policy as the D1 engine).
@@ -285,58 +302,29 @@ class RiskManager:
                     "reason": f"DD check: invalid balance ({balance}) — blocked by precaution",
                 }
 
-            # Capture initial balance (shared with adaptive risk)
             self._sync_account(account_info)
-            if self._initial_balance is None:
-                self._initial_balance = balance
-                self._save_risk_state()
-                logger.info(f"💰 Initial balance captured: {balance:.2f}")
 
-            # Capture day-start reference on first check of each UTC day
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            if self._day_start_date != today:
-                self._day_start_date = today
-                self._day_start_balance = balance
-                self._save_risk_state()
-                logger.info(f"📅 Day-start balance captured: {balance:.2f} ({today} UTC)")
+            capital = self.rules.initial_capital
+            if abs(balance / capital - 1.0) > CAPITAL_MISMATCH_FRACTION:
+                return {
+                    "allowed": False,
+                    "reason": f"Balance {balance:.2f} is too far from FTMO_INITIAL_CAPITAL {capital:.2f}: "
+                              f"check the setting — blocked by precaution",
+                }
 
-            # ── Daily drawdown (equity-based, FTMO-style) ──
-            daily_dd_pct = 0.0
-            if self._day_start_balance and self._day_start_balance > 0:
-                daily_dd_pct = max(
-                    0.0,
-                    (self._day_start_balance - equity) / self._day_start_balance * 100.0,
-                )
-            if daily_dd_pct >= FTMO_MAX_DAILY_DD_PCT:
-                reason = (
-                    f"Daily DD limit hit: {daily_dd_pct:.2f}% >= {FTMO_MAX_DAILY_DD_PCT:.0f}% "
-                    f"(day_start={self._day_start_balance:.2f} equity={equity:.2f}) — "
-                    f"new trades halted today"
-                )
-                logger.warning(f"🛑 {reason}")
-                return {"allowed": False, "reason": reason}
-
-            # ── Total drawdown vs initial balance ──
-            total_dd_pct = 0.0
-            if self._initial_balance and self._initial_balance > 0:
-                total_dd_pct = max(
-                    0.0,
-                    (self._initial_balance - equity) / self._initial_balance * 100.0,
-                )
-            if total_dd_pct >= FTMO_MAX_TOTAL_DD_PCT:
-                reason = (
-                    f"Total DD limit hit: {total_dd_pct:.2f}% >= {FTMO_MAX_TOTAL_DD_PCT:.0f}% "
-                    f"(initial={self._initial_balance:.2f} equity={equity:.2f}) — "
-                    f"new trades halted"
-                )
-                logger.warning(f"🛑 {reason}")
-                return {"allowed": False, "reason": reason}
-
-            logger.debug(
-                f"DD check OK: daily={daily_dd_pct:.2f}% total={total_dd_pct:.2f}% "
-                f"(equity={equity:.2f})"
+            now = datetime.now(timezone.utc)
+            self._roll_day(balance, now)
+            status = self.rules.evaluate(
+                balance=balance,
+                equity=equity,
+                day_start_balance=self._day_start_balance,
+                high_balance=self._high_balance,
+                trading_days=len(self._trading_days),
             )
-            return {"allowed": True, "reason": "DD limits OK"}
+            status["equity"] = equity
+            if not status["allowed"]:
+                logger.warning(f"🛑 {status['reason']}")
+            return status
 
         except Exception as e:
             logger.warning(f"DD check error: {e} — blocked by precaution")
@@ -367,11 +355,17 @@ class RiskManager:
         Returns:
             Dictionary with 'allowed' bool and 'reason' string
         """
-        # ── B9: FTMO drawdown kill-switch (daily / total) ──
+        # ── FTMO kill switch (daily / total / objective) ──
         dd_check = await self.check_drawdown_limits()
         if not dd_check["allowed"]:
             logger.warning(f"🚫 Trade blocked for {symbol}: {dd_check['reason']}")
             return dd_check
+
+        # ── FTMO gap trading: two hours or less before a closure of two hours or more ──
+        gap_reason = pre_close_block(symbol, server_time(datetime.now(timezone.utc)))
+        if gap_reason:
+            logger.warning(f"🚫 Trade blocked for {symbol}: {gap_reason}")
+            return {'allowed': False, 'reason': gap_reason}
 
         # ── Check trade frequency limits ──
         freq_ok, freq_reason = self._check_trade_frequency()
@@ -579,9 +573,45 @@ class RiskManager:
         return True, ""
 
     def record_trade(self):
-        """Record a trade timestamp for frequency limiting."""
-        self._trade_timestamps.append(datetime.now(timezone.utc))
+        """Record a trade timestamp for frequency limiting, and its day for FTMO's minimum."""
+        now = datetime.now(timezone.utc)
+        self._trade_timestamps.append(now)
+        if cest_day(now) not in self._trading_days:
+            self._trading_days.append(cest_day(now))
         self._save_risk_state()
+
+    async def _open_risk_usd(self) -> float:
+        """What the open positions can still lose before their stops. Raises if it cannot be known."""
+        total = 0.0
+        for pos in await self.position_manager.get_open_positions(strict=True):
+            info = await self._get_symbol_info(pos["symbol"])
+            if info is None:
+                tick_value, tick_size, _ = self._get_fallback_specs(pos["symbol"])
+            else:
+                tick_value, tick_size = info["tick_value"], info["tick_size"]
+            if not pos.get("sl"):
+                raise ValueError(f"position {pos.get('ticket')} has no stop")
+            distance = abs(pos["price_current"] - pos["sl"])
+            total += distance / tick_size * tick_value * pos["volume"]
+        return total
+
+    async def _fits_ftmo_room(self, symbol: str, new_risk_usd: float) -> bool:
+        """Every open stop hit plus this one must stay above the FTMO floors, not just the kill switch."""
+        try:
+            status = await self.check_drawdown_limits()
+            if not status["allowed"]:
+                return False
+            needed = new_risk_usd + await self._open_risk_usd()
+            if needed > status["room_to_limit"]:
+                logger.warning(
+                    f"🚫 {symbol}: worst case {needed:.2f} exceeds the {status['room_to_limit']:.2f} "
+                    f"left before the FTMO limits: trade refused"
+                )
+                return False
+            return True
+        except Exception as e:
+            logger.warning(f"🚫 {symbol}: FTMO room unknown ({e}): trade refused")
+            return False
 
     async def calculate_position_size(
         self,
@@ -670,7 +700,8 @@ class RiskManager:
             sl_ticks = min_sl_ticks
         
         # ── Calculate risk amount ──
-        risk_amount = balance * (risk_pct / 100.0)
+        # Never above the % of the capital: FTMO's per-idea guidance is on the capital, not on gains.
+        risk_amount = min(balance, self.rules.initial_capital) * (risk_pct / 100.0)
         
         # ── Calculate lot size: lots = risk$ / (sl_ticks × tick_value) ──
         risk_per_lot = sl_ticks * tick_value
@@ -736,6 +767,9 @@ class RiskManager:
                 f"🚫 {symbol}: {lot_size:.2f} lots would risk {actual_risk_pct:.2f}% "
                 f"(cap {risk_pct}%): trade refused"
             )
+            return 0.0
+
+        if not await self._fits_ftmo_room(symbol, actual_risk_usd):
             return 0.0
         sl_pips_display = (sl_ticks * tick_size) / pip_size if pip_size > 0 else sl_ticks
         

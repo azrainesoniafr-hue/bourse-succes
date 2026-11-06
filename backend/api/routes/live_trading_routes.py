@@ -2,6 +2,7 @@
 Live trading control routes.
 """
 import asyncio
+from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from typing import Optional, Dict, Any, List
 import aiohttp
@@ -685,6 +686,15 @@ async def save_enabled_pairs(
 # ================================================================
 # Test trade endpoint
 # ================================================================
+
+@router.get("/ftmo-status")
+async def get_ftmo_status(engine: LiveTradingEngine = Depends(get_live_trading_engine)):
+    """Limits of the configured FTMO account, and where the account stands against them."""
+    return {
+        "rules": asdict(engine.risk_manager.rules),
+        "status": await engine.risk_manager.check_drawdown_limits(),
+    }
+
 
 @router.post("/test-trade")
 async def execute_test_trade(

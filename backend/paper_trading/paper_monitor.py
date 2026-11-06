@@ -25,12 +25,37 @@ from typing import Any, Dict, List, Optional, Set
 import aiohttp
 import pandas as pd
 
+from config.ftmo_rules import pre_close_block, server_time
 from config.settings import get_settings
 
 from config.risk_config import M15_MAX_RISK_PCT, M15_RISK_DRAWDOWN_PCT
 
 logger = logging.getLogger(__name__)
 _settings = get_settings()
+
+
+def _ftmo_entry_block(symbol: str, news_events: List[Dict], now: Optional[datetime] = None) -> Optional[str]:
+    """Same entry rules as live, so paper results describe what live would do: no trade close to a
+    closure, none around a high-impact release. Kill switch excluded: paper measures the strategy."""
+    now = now or datetime.now(timezone.utc)
+    gap = pre_close_block(symbol, server_time(now))
+    if gap:
+        return gap
+    from api.routes.economic_calendar_routes import _get_ec  # the route module imports this one
+
+    calendar = _get_ec()
+    window = calendar.BLOCKING_WINDOWS["High"]
+    currencies = calendar._extract_currencies(symbol)
+    for event in news_events:
+        if event.get("country") not in currencies and event.get("country") != "ALL":
+            continue
+        try:
+            minutes = (datetime.fromisoformat(event["date"]) - now).total_seconds() / 60
+        except (KeyError, TypeError, ValueError):
+            continue
+        if -window["after"] <= minutes <= window["before"]:
+            return f"News filter: {event.get('title')} ({event.get('country')}) at {event['date']}"
+    return None
 
 
 def _market_closed(symbol: str, now: Optional[datetime] = None) -> bool:
@@ -287,13 +312,14 @@ class PaperPositionMonitor:
         self,
         db,
         account_id: str,
+        symbol: str,
     ) -> Optional[str]:
-        """Get last rebalance month (e.g. '2026-02') for MOMENTUM_CROSS_ASSET."""
+        """Last rebalance month (e.g. '2026-02') of one symbol: one per account let a single symbol open a month."""
         if db is None:
             return None
         try:
             doc = await db[self.MOMENTUM_REBALANCE_COL].find_one(
-                {"account_id": account_id}
+                {"account_id": account_id, "symbol": symbol}
             )
             return doc.get("last_rebalance_month") if doc else None
         except Exception:
@@ -303,6 +329,7 @@ class PaperPositionMonitor:
         self,
         db,
         account_id: str,
+        symbol:     str,
         month_str:  str,   # e.g. "2026-02"
     ) -> None:
         """Update last rebalance month for MOMENTUM_CROSS_ASSET."""
@@ -310,7 +337,7 @@ class PaperPositionMonitor:
             return
         try:
             await db[self.MOMENTUM_REBALANCE_COL].update_one(
-                {"account_id": account_id},
+                {"account_id": account_id, "symbol": symbol},
                 {
                     "$set": {
                         "last_rebalance_month": month_str,
@@ -428,7 +455,7 @@ class PaperPositionMonitor:
             extra_kwargs["news_events"] = news_events or []
 
         if runtime_spec.get("requires_last_rebalance_date"):
-            extra_kwargs["last_rebalance_date"] = await self._get_momentum_last_rebalance(db, account_id)
+            extra_kwargs["last_rebalance_date"] = await self._get_momentum_last_rebalance(db, account_id, symbol)
 
         return extra_kwargs
 
@@ -692,6 +719,16 @@ class PaperPositionMonitor:
                         )
                         continue
 
+                    entry_block = _ftmo_entry_block(symbol, normalized_news_events)
+                    if entry_block:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price, False,
+                            f"Rejected: {entry_block}", reasons,
+                            timeframes=sig_timeframes,
+                        )
+                        continue
+
                     # ── BUY / SELL: deduplication (1 per strategy/symbol/hour) ───
                     # Include strategy_name in the key to allow same signal from different strategies
                     sig_key = (
@@ -876,7 +913,7 @@ class PaperPositionMonitor:
                         if strategy_name == "MOMENTUM_CROSS_ASSET":
                             now_utc = datetime.now(timezone.utc)
                             month_str = f"{now_utc.year}-{now_utc.month:02d}"
-                            await self._set_momentum_last_rebalance(db, account_id, month_str)
+                            await self._set_momentum_last_rebalance(db, account_id, symbol, month_str)
                     else:
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,

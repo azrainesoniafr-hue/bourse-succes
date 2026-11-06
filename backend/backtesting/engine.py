@@ -12,7 +12,6 @@ Key features:
 import asyncio
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
-from zoneinfo import ZoneInfo
 import importlib
 import pkgutil
 import pandas as pd
@@ -21,6 +20,7 @@ import uuid
 import random
 from dataclasses import dataclass, asdict
 
+from config.ftmo_rules import pre_close_block, server_time  # noqa: F401  server_time is imported from here too
 from config.logging_config import get_logger
 from strategies.strategy_factory import StrategyFactory, in_simulation
 from strategies.base_strategy import Signal
@@ -106,9 +106,6 @@ def swap_amount(symbol: str, direction: str, lots: float, opened, closed, price:
     return round(rollover_charges(symbol, opened, closed) * per_lot * lots, 2)
 
 
-def server_time(moment: datetime) -> datetime:
-    """FTMO server clock: New York + 7 h, so its midnight is the 17:00 New York rollover."""
-    return moment.astimezone(ZoneInfo("America/New_York")).replace(tzinfo=None) + timedelta(hours=7)
 
 # Duration of one bar per timeframe. A TF bar's timestamp is its OPEN time,
 # so the bar is only fully closed at open + duration. Used to exclude the
@@ -618,6 +615,10 @@ class BacktestEngine:
             if hasattr(current_time, "weekday") and current_time.weekday() == 6:
                 continue
 
+            # FTMO gap trading: no new trade two hours or less before a closure.
+            if position is None and hasattr(current_time, "weekday") and pre_close_block(config.symbol, current_time):
+                continue
+
             if position is None and (i - last_trade_bar) < cooldown_bars:
                 continue
 
@@ -859,7 +860,8 @@ class BacktestEngine:
         pip_value = params["pip_size"]
         pip_value_per_lot = params["pip_value_per_lot"]
 
-        risk_amount = capital * (risk_per_trade / 100.0)
+        # Same base as trading/risk_manager.py: FTMO's limits are on the initial capital, never on the gains.
+        risk_amount = min(capital, config.initial_capital) * (risk_per_trade / 100.0)
         stop_loss_distance = abs(entry_price - signal.stop_loss)
         stop_loss_pips = stop_loss_distance / pip_value
 

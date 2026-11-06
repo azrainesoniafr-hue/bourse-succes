@@ -128,6 +128,11 @@ class CorrelationManager:
         # US100 (Nasdaq) et US500 (S&P500)
         ("US100", "US500"): 0.95,  # Très corrélés - NE PAS TRADER ENSEMBLE
         ("US100.cash", "US500.cash"): 0.95,  # Alias avec .cash
+        # Measured 2026-11-05 on 500 daily bars of the FTMO terminal: these were read as 0.
+        ("US30.cash", "US100.cash"): 0.77,
+        ("US30.cash", "US500.cash"): 0.90,
+        ("USOIL.cash", "UKOIL.cash"): 0.97,
+        ("GBPUSD", "NZDUSD"): 0.75,
         
         # US100 avec forex
         ("US100", "EURUSD"): 0.35,
@@ -387,10 +392,11 @@ class CorrelationManager:
                 'risk_level': 'medium'
             }
         
-        # CHECK 4: Corrélation Forte (>0.70) même direction
+        # CHECK 4: strong correlation, whatever the direction. Same exposure stacks the risk of one
+        # trade idea; opposite exposure is a hedge on correlated instruments. FTMO names both.
         for pos in open_positions:
             corr = self.get_correlation(new_symbol, pos.get('symbol', ''))
-            if abs(corr) > 0.70 and pos.get('direction') == new_direction:
+            if abs(corr) > 0.70:
                 return {
                     'allowed': False,
                     'reason': f"High correlation with {pos['symbol']} ({corr:.2f})",

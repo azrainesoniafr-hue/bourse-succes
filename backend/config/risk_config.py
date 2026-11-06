@@ -7,7 +7,7 @@ Policy confirmed by the account owner on 2026-11-03: 1 % per trade, 0.5 % in dra
                                       (trading/risk_manager.py, expressed in PERCENT)
   - D1 signal engine risk           : same policy (d1_signal_engine.py, expressed as FRACTION)
   - DEFAULT_RISK_PER_TRADE (0.5) and the risk_per_trade sent at start do NOT size trades.
-  - FTMO prop-firm limits           : 5 % daily DD / 10 % total DD
+  - FTMO limits and kill switch      : config/ftmo_rules.py, from the FTMO_* settings
 
 Do NOT change these values without explicit approval — they are live
 trading parameters.

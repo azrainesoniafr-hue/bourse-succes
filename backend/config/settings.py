@@ -66,6 +66,20 @@ class Settings(BaseSettings):
     max_positions: int = 3
     max_correlation: float = 0.7
 
+    # FTMO account. Limits left at None use the official figures for the type, see config/ftmo_rules.py.
+    ftmo_account_type: str = "2-Step"     # owner, 2026-11-05: 2-Step
+    ftmo_phase: str = "challenge"         # challenge | verification | funded
+    ftmo_account_style: str = "standard"  # standard | swing
+    ftmo_initial_capital: float = 10_000.0
+    ftmo_daily_loss_pct: Optional[float] = None
+    ftmo_max_loss_pct: Optional[float] = None
+    ftmo_profit_target_pct: Optional[float] = None
+    ftmo_daily_kill_fraction: float = 0.8   # stop new trades at 80 % of the daily limit
+    ftmo_total_kill_fraction: float = 0.9   # and at 90 % of the total limit
+    ftmo_stop_at_target: bool = True        # target and minimum days reached: stop opening risk
+    # Comma-separated. Created and tested, but the live engine refuses them until removed from this list.
+    live_disabled_strategies: str = "TREND_BREAKOUT_D1"
+
     # API Configuration
     api_prefix: str = "/api"
     # Bridge URL: loads from BRIDGE_URL env (set by docker-compose.yml in Docker).

@@ -16,6 +16,7 @@ import math
 import pandas as pd
 
 from config.logging_config import get_logger
+from config.ftmo_rules import server_time
 from config.settings import get_settings
 from strategies.strategy_factory import StrategyFactory
 from strategies.base_strategy import Signal, BaseStrategy
@@ -150,6 +151,7 @@ class LiveTradingEngine:
         self._last_signal_time: Dict[str, datetime] = {}  # {symbol: last_time}
         self._processed_signals: Set[str] = set()  # Signal deduplication
         self._last_status_message: Optional[str] = None
+        self._ftmo_halt_reason: Optional[str] = None
         
         # ── Track open positions for closed-trade detection ──────────────
         # {ticket: {symbol, action, entry_price, sl, tp, volume, strategy,
@@ -159,7 +161,7 @@ class LiveTradingEngine:
         # Configuration
         self.check_interval = 60  # Check for signals every 60 seconds
         self.signal_cooldown = 300  # 5 minutes cooldown between signals per symbol
-        self._momentum_last_rebalance_month: Optional[str] = None
+        self._momentum_rebalanced: Dict[str, str] = {}  # {symbol: last rebalance month}
 
     @property
     def is_running(self) -> bool:
@@ -219,11 +221,16 @@ class LiveTradingEngine:
             registered = list(StrategyFactory._strategy_registry.keys())
             logger.info(f"Registry has {len(registered)} strategies: {registered}")
 
+            disabled = {s.strip() for s in self.settings.live_disabled_strategies.split(",") if s.strip()}
+
             # Initialize strategies for each symbol
             for symbol in symbols:
                 symbol_strategies = []
 
                 for strategy_name in strategies:
+                    if StrategyFactory.resolve_name(strategy_name) in disabled:
+                        logger.warning(f"⛔ {strategy_name} is in LIVE_DISABLED_STRATEGIES: not activated")
+                        continue
                     strategy = StrategyFactory.create(
                         strategy_name=strategy_name,
                         symbol=symbol,
@@ -313,7 +320,7 @@ class LiveTradingEngine:
         self._active_strategies.clear()
         self._last_signal_time.clear()
         self._processed_signals.clear()
-        self._momentum_last_rebalance_month = None
+        self._momentum_rebalanced = {}
 
         self._last_status_message = "Live trading stopped"
 
@@ -378,16 +385,17 @@ class LiveTradingEngine:
             })
         return normalized
 
-    async def _get_last_momentum_rebalance_month(self) -> Optional[str]:
-        if self._momentum_last_rebalance_month:
-            return self._momentum_last_rebalance_month
+    async def _get_last_momentum_rebalance_month(self, symbol: str) -> Optional[str]:
+        """Per symbol: one month for all of them let a single symbol open each month."""
+        if symbol in self._momentum_rebalanced:
+            return self._momentum_rebalanced[symbol]
 
         if self.trade_repo is None or not hasattr(self.trade_repo, "collection"):
             return None
 
         try:
             doc = await self.trade_repo.collection.find_one(
-                {"strategy": "MOMENTUM_CROSS_ASSET"},
+                {"strategy": "MOMENTUM_CROSS_ASSET", "symbol": symbol},
                 sort=[("timestamp", -1)],
             )
             if not doc or not doc.get("timestamp"):
@@ -397,8 +405,8 @@ class LiveTradingEngine:
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
 
-            self._momentum_last_rebalance_month = f"{dt.year}-{dt.month:02d}"
-            return self._momentum_last_rebalance_month
+            self._momentum_rebalanced[symbol] = f"{dt.year}-{dt.month:02d}"
+            return self._momentum_rebalanced[symbol]
         except Exception as e:
             logger.debug(f"Could not load MOMENTUM_CROSS_ASSET rebalance month: {e}")
             return None
@@ -513,6 +521,14 @@ class LiveTradingEngine:
                 # Arming expires on the bridge: if this loop dies, orders stop by themselves.
                 await self._set_order_arming(True)
 
+                # FTMO's daily reference is the balance at midnight CE(S)T: read it every cycle,
+                # not only when a signal shows up, and say once when the kill switch trips.
+                ftmo_status = await self.risk_manager.check_drawdown_limits()
+                if not ftmo_status["allowed"] and ftmo_status["reason"] != self._ftmo_halt_reason:
+                    await self._notify_ftmo_halt(ftmo_status["reason"])
+                self._ftmo_halt_reason = None if ftmo_status["allowed"] else ftmo_status["reason"]
+                await self._flatten_before_close()
+
                 # Refresh economic calendar (cached — only fetches if > 30 min old)
                 if self.economic_calendar:
                     try:
@@ -540,13 +556,28 @@ class LiveTradingEngine:
         
         logger.info("🔄 Trading loop stopped")
     
+    async def _notify_ftmo_halt(self, reason: str) -> None:
+        logger.warning(f"🛑 FTMO: new trades stopped — {reason}")
+        try:
+            async with aiohttp.ClientSession() as session:
+                await self._send_telegram_text(session, f"🛑 FTMO: new trades stopped\n{reason}")
+        except Exception as e:
+            logger.error(f"FTMO halt not sent to Telegram: {e}")
+
+    async def _flatten_before_close(self) -> None:
+        """A funded Standard account must be flat before the weekend. Challenge and Swing may hold."""
+        rules = self.risk_manager.rules
+        clock = server_time(datetime.now(timezone.utc))
+        if not rules.must_flatten_before_close or clock.weekday() != 4 or (clock.hour, clock.minute) < (23, 30):
+            return
+        logger.warning("FTMO funded Standard account: closing all positions before the weekend")
+        await self._close_all_positions()
+
     async def _check_signals(self) -> None:
         """
         Check all active strategies for signals.
         """
         market_data_cache: Dict[str, Any] = {}
-        momentum_last_rebalance_month = await self._get_last_momentum_rebalance_month()
-
         for symbol, strategies in self._active_strategies.items():
             if not self._check_cooldown(symbol):
                 continue
@@ -586,7 +617,10 @@ class LiveTradingEngine:
                             symbol=symbol,
                             strategy_name=strategy.get_name(),
                             market_data_cache=market_data_cache,
-                            momentum_last_rebalance_month=momentum_last_rebalance_month,
+                            momentum_last_rebalance_month=(
+                                await self._get_last_momentum_rebalance_month(symbol)
+                                if strategy.get_name() == "MOMENTUM_CROSS_ASSET" else None
+                            ),
                             candle_time=candle_time_for_kwargs,
                         )
 
@@ -609,7 +643,7 @@ class LiveTradingEngine:
                             )
                             if executed and strategy.get_name() == "MOMENTUM_CROSS_ASSET":
                                 now_utc = datetime.now(timezone.utc)
-                                self._momentum_last_rebalance_month = f"{now_utc.year}-{now_utc.month:02d}"
+                                self._momentum_rebalanced[symbol] = f"{now_utc.year}-{now_utc.month:02d}"
                         else:
                             if signal.entry_price is None and market_data is not None:
                                 try:

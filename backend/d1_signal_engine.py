@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import calendar
 import json
 import math
 import logging
@@ -46,6 +47,7 @@ import numpy as np
 from dotenv import load_dotenv
 
 from config.settings import get_settings
+from config.ftmo_rules import CEST, build_rules, server_time
 from config.risk_config import D1_DRAWDOWN_RISK_FRACTION, D1_MAX_RISK_FRACTION, FTMO_MAX_DAILY_DD_PCT
 
 # ---------------------------------------------------------------------------
@@ -476,19 +478,29 @@ def symbol_already_in_position(positions: list[dict], symbol: str) -> bool:
 
 
 async def check_ftmo_daily_dd(session: aiohttp.ClientSession, state: DailyState) -> bool:
-    """Retourne True si drawdown journalier < 5%. Retourne False si impossible de vérifier."""
+    """Same limits as the live engine (config/ftmo_rules.py). False when they cannot be checked."""
     state.reset_if_new_day()
     # FIX-2: appel direct pour distinguer échec API vs 0 deals
-    data = await _post(session, "/mt5/history_deals", {"hours_back": 24})
-    if not data or not data.get("success"):
+    data = await _post(session, "/mt5/history_deals", {"hours_back": 48})
+    account = await _get(session, "/mt5/account")
+    if not data or not data.get("success") or not isinstance(account, dict) or account.get("balance") is None:
         logger.warning("Impossible de vérifier le DD FTMO — trades suspendus par précaution")
         return False
-    deals = data.get("deals", [])
-    state.realized_pnl = sum(float(d.get("profit", 0)) for d in deals if isinstance(d, dict))
-    if state.dd_pct >= MAX_DD_DAILY_PCT:
-        logger.warning(f"FTMO DD limit: {state.dd_pct:.2%} >= {MAX_DD_DAILY_PCT:.0%} — bloqué")
+    # Deal times are on the server clock; FTMO's day starts at midnight CE(S)T.
+    midnight = datetime.now(CEST).replace(hour=0, minute=0, second=0, microsecond=0)
+    since = calendar.timegm(server_time(midnight).timetuple())
+    deals = [d for d in data.get("deals", []) if isinstance(d, dict) and int(d.get("time", 0)) >= since]
+    state.realized_pnl = sum(float(d.get("profit", 0)) + float(d.get("swap", 0)) + float(d.get("commission", 0)) for d in deals)
+    balance = float(account["balance"])
+    status = build_rules(get_settings()).evaluate(
+        balance=balance,
+        equity=float(account.get("equity", balance)),
+        day_start_balance=balance - state.realized_pnl,
+    )
+    if not status["allowed"]:
+        logger.warning(f"FTMO: {status['reason']} — bloqué")
         return False
-    logger.debug(f"FTMO DD: PnL={state.realized_pnl:+.2f} DD={state.dd_pct:.2%} — OK")
+    logger.debug(f"FTMO DD: PnL={state.realized_pnl:+.2f} perte du jour={status['daily_loss']:.2f} — OK")
     return True
 
 
