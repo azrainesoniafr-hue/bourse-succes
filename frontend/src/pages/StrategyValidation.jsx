@@ -510,7 +510,7 @@ export default function StrategyValidation() {
                 . The pair ranked best on half of the weeks finished in the lower half on the other weeks that often,
                 and lost money there in {(pbo.best_loses_out_of_sample * 100).toFixed(0)}% of the {pbo.splits} splits
                 ({pbo.trials} pairs with at least 30 trades, {pbo.periods} weeks). Pure noise gives about 50%, and one
-                measure varies widely, roughly 25% to 75% with this many pairs: a value in that range proves nothing.
+                measure varies widely, roughly 25% to 75% with 200 pairs and more with fewer: a value in that range proves nothing.
               </span>
             )}
           </CardContent>
