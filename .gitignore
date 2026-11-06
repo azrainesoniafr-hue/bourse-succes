@@ -95,6 +95,7 @@ backtest-data/**/*MT5*.csv
 *.log
 server_output.log
 backend_full_logs*.txt
+backend/logs/risk_state.json
 PERFORMANCE_REPORT*.txt
 
 # Secrets
