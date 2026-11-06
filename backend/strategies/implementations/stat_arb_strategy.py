@@ -96,6 +96,8 @@ class StatisticalArbitrageStrategy(BaseStrategy):
     Uses H1 data (via df_h1 / df_basket kwargs) for stable return series.
     """
 
+    MAX_SIGNALS_PER_DAY = 3  # no cap of its own
+
     SUPPORTED_SYMBOLS = ALL_BASKET_SYMBOLS
 
     Z_ENTRY      = 2.0    # z-score threshold to trigger a signal

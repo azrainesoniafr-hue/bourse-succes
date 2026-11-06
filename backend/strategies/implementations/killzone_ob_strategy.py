@@ -7,9 +7,9 @@ Concept:
   an Order Block (OB) from the previous move, this gives precise entries
   with tight SL and strong RR. Historically ~58% WR, RR 2.5:1.
 
-Killzones (UTC+1 — FTMO server time):
-  London KZ:  09:00 – 11:00
-  NY KZ:      14:00 – 16:00
+Killzones, server clock (New York + 7 h, UTC+2 or UTC+3):
+  London KZ:  09:00 – 12:00 (02:00–05:00 New York)
+  NY KZ:      15:00 – 18:00 (08:00–11:00 New York)
 
 Pipeline:
   STEP 1  Check active Killzone (London or NY)
@@ -51,11 +51,9 @@ _DEFAULT_CFG: Dict[str, Any] = {
     "pip": 0.0001, "min_sl_pips": 10, "min_rr": 2.5, "spread": 0.00015
 }
 
-# Killzone windows (UTC+1 hour ranges — FTMO server time, inclusive start, exclusive end)
-# London KZ  = 08:00-11:00 UTC = 09:00-11:00 UTC+1
-# NY KZ      = 13:00-16:00 UTC = 14:00-16:00 UTC+1
-_LONDON_KZ  = (9,  11)   # 09:00–11:00 UTC+1
-_NY_KZ      = (14, 16)   # 14:00–16:00 UTC+1
+# Server clock, inclusive start, exclusive end. Same New York hours as ICT_KILLZONE_JUDAS.
+_LONDON_KZ  = (9,  12)
+_NY_KZ      = (15, 18)
 
 # Daily per-symbol cap
 _daily_signals: Dict[str, int] = {}   # {date_symbol: count}
@@ -232,7 +230,7 @@ def _daily_increment(symbol: str) -> None:
 class KillzoneOrderBlockStrategy(BaseStrategy):
     """
     ICT Killzone + Order Block strategy.
-    Only fires during London (09-11 UTC+1) or NY (14-16 UTC+1) killzones
+    Only fires during London (09-12 server) or NY (15-18 server) killzones
     when price retests a valid M15 Order Block aligned with H4 EMA200 bias
     and a M5 displacement candle confirms institutional participation.
     """
@@ -284,11 +282,11 @@ class KillzoneOrderBlockStrategy(BaseStrategy):
             except Exception:
                 h = 0
             return _hold(
-                [f"KZ_OB Step1 FAIL: outside killzone (UTC+1 {h:02d}h) "
-                 f"— London 08-10 or NY 13-15 only"],
+                [f"KZ_OB Step1 FAIL: outside killzone (server {h:02d}h) "
+                 f"— London 09-12 or NY 15-18 only"],
                 conf=0.0,
             )
-        reasons.append(f"Step1 OK: active {kz_name.replace('_', ' ').upper()} (09-11 or 14-16 UTC+1)")
+        reasons.append(f"Step1 OK: active {kz_name.replace('_', ' ').upper()} (09-12 or 15-18 server)")
 
         # ── Daily cap ─────────────────────────────────────────────────────
         if _daily_count(sym) >= MAX_DAILY_PER_SYMBOL:

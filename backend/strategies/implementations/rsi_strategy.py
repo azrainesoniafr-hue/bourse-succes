@@ -14,7 +14,7 @@ Pipeline:
   STEP 3  H4 EMA50 trend filter: prefer trend-aligned entries (counter-trend only with bonus)
   STEP 4  SL: ATR×1.5 beyond entry; TP: ATR×3.0 (RR = 2:1)
 
-Sessions: London + NY (08:00–21:00 UTC) only.
+Sessions: London + NY (08:00–21:00 server time) only.
 Max 2 signals per day per symbol.
 """
 import pandas as pd
@@ -178,7 +178,7 @@ class RSIStrategy(BaseStrategy):
         if df_h4 is None or len(df_h4) < 20:
             return _hold(["RSI: no H4 data — cannot confirm HTF context"])
 
-        # ── Session filter: London + NY (08:00–21:00 UTC) ─────────────────────
+        # ── Session filter: London + NY (08:00–21:00 server time) ─────────────────────
         try:
             ts = df.index[-1]
             hour = ts.hour if hasattr(ts, "hour") else pd.Timestamp(ts).hour
@@ -186,7 +186,7 @@ class RSIStrategy(BaseStrategy):
             hour = 12
 
         if not (8 <= hour < 21):
-            return _hold([f"RSI: outside session (UTC {hour:02d}h) — need 08:00-21:00"])
+            return _hold([f"RSI: outside session (server {hour:02d}h) — need 08:00-21:00"])
 
         # ── Daily cap ─────────────────────────────────────────────────────────
         if _daily_count(sym) >= MAX_DAILY:
@@ -304,7 +304,8 @@ class RSIStrategy(BaseStrategy):
         min_sl = _MIN_SL_PIPS.get(sym, 10) * pip
 
         sl_dist = max(atr_val * self.SL_ATR, min_sl)
-        tp_dist = atr_val * self.TP_ATR
+        # Keep the reward ratio when the minimum stop widens the stop: it fell as low as 0.67.
+        tp_dist = sl_dist * self.TP_ATR / self.SL_ATR
 
         if direction == "BUY":
             sl = entry - sl_dist

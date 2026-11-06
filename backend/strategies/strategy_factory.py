@@ -183,6 +183,9 @@ class StrategyFactory:
         "TRIPLE_RSI_MEAN_REVERSION": {
             "timeframes": {"df_d1": "D1", "df_h4": "H4"},
         },
+        "TREND_BREAKOUT_D1": {
+            "timeframes": {"df_d1": "D1"},
+        },
         "CHOON_SCALP": {
             "timeframes": {"df_h1": "H1", "df_m5": "M5", "df_h4": "H4"},
         },
@@ -261,6 +264,7 @@ class StrategyFactory:
             "VolumeProfile_FTMO":  ["M15", "H4"],
             "TJR":                 ["M15", "H4", "M5"],
             "TRIPLE_RSI_MEAN_REVERSION": ["M15", "D1", "H4"],
+            "TREND_BREAKOUT_D1":   ["M15", "D1"],
             "CHOON_SCALP":         ["M15", "H1", "H4", "M5"],
             # ── Added 2026-05-08: were missing from _RUNTIME_SPECS ─────────
             "JUAN_SWING_FIB":      ["M15", "H1", "D1", "H4"],
@@ -350,6 +354,9 @@ class StrategyFactory:
             if cls._daily_state_dicts is not None:
                 return
             dicts: List[MutableMapping] = []
+            from . import base_strategy as _base
+            _base._daily_signals = _SimulationScoped(_base._daily_signals)
+            dicts.append(_base._daily_signals)
             import strategies.implementations as _impls
             for info in pkgutil.iter_modules(_impls.__path__):
                 try:
@@ -617,6 +624,12 @@ class StrategyFactory:
             "Sweep": False, "Sessions": False, "ATR": False,
             "Premium/Discount": False, "Judas Levels": False,
             "RSI": True,
+        },
+        "TREND_BREAKOUT_D1": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": True,
+            "Premium/Discount": False, "Judas Levels": False,
         },
         # ── Volume ────────────────────────────────────────────────────
         "VolumeProfile_FTMO": {

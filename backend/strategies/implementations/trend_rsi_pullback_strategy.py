@@ -30,7 +30,7 @@ Filters to improve quality:
 SL = ATR × 1.5  (beyond recent range low)
 TP = ATR × 3.0  (2:1 RR — break-even at 33%, edge at 47%)
 
-Session: 07:00–20:00 UTC (London + NY momentum sessions).
+Session: 07:00–20:00 server time (London + NY momentum sessions).
 Max 3 signals per day per symbol.
 """
 import pandas as pd
@@ -160,7 +160,7 @@ class TrendRSIPullbackStrategy(BaseStrategy):
         if df is None or len(df) < required_bars:
             return _hold([f"TRP: need ≥{required_bars} bars"])
 
-        # ── Session: 07:00–20:00 UTC ───────────────────────────────────────────
+        # ── Session: 07:00–20:00 server time ───────────────────────────────────────────
         try:
             ts   = df.index[-1]
             hour = ts.hour if hasattr(ts, "hour") else pd.Timestamp(ts).hour
@@ -308,7 +308,8 @@ class TrendRSIPullbackStrategy(BaseStrategy):
         pip    = _SYMBOL_PIP.get(sym, 0.0001)
         min_sl = _MIN_SL_PIPS.get(sym, 8) * pip
         sl_dist = max(atr * self.SL_ATR, min_sl)
-        tp_dist = atr * self.TP_ATR
+        # Keep the reward ratio when the minimum stop widens the stop: it fell as low as 0.67.
+        tp_dist = sl_dist * self.TP_ATR / self.SL_ATR
 
         entry = c
         if direction == "BUY":

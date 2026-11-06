@@ -24,7 +24,7 @@ Pipeline:
   STEP 5  Entry at close of rejection candle; SL: ATR x 1.5 beyond level; TP: POC
           (or opposite value area boundary for minimum RR 2:1)
 
-Sessions: London + NY (08:00-21:00 UTC).
+Sessions: London + NY (08:00-21:00 server time).
 Max 2 signals per day per symbol.
 """
 import pandas as pd
@@ -255,7 +255,7 @@ class VolumeProfileStrategy(BaseStrategy):
         if df is None or len(df) < 30:
             return _hold(["VP: insufficient data (need >= 30 bars)"])
 
-        # ── Session filter (08:00-21:00 UTC) ──────────────────────────────────
+        # ── Session filter (08:00-21:00 server time) ──────────────────────────────────
         try:
             ts   = df.index[-1]
             hour = ts.hour if hasattr(ts, "hour") else pd.Timestamp(ts).hour
@@ -263,7 +263,7 @@ class VolumeProfileStrategy(BaseStrategy):
             hour = 12
 
         if not (8 <= hour < 21):
-            return _hold([f"VP: outside session (UTC {hour:02d}h) — need 08:00-21:00"])
+            return _hold([f"VP: outside session (server {hour:02d}h) — need 08:00-21:00"])
 
         # ── Daily cap ─────────────────────────────────────────────────────────
         if _daily_count(sym) >= MAX_DAILY:
@@ -388,6 +388,11 @@ class VolumeProfileStrategy(BaseStrategy):
                 tp = val
             else:
                 tp = entry - sl_dist * min_rr
+
+        # Price can be well past the level: the stop then sits on the wrong side, or a pip away. One signal in
+        # five was thrown out by the engines this way, after using up the daily cap.
+        if sl_dist < min_sl or not self.is_geometry_valid(direction, entry, sl, tp):
+            return _hold(reasons + [f"VP: price {entry:.5g} is too far past {level_name} for its stop {sl:.5g}"], conf=confidence)
 
         rr = abs(tp - entry) / sl_dist if sl_dist > 0 else min_rr
 

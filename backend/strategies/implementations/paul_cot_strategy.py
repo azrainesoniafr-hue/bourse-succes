@@ -120,6 +120,8 @@ class PaulCOTStrategy(BaseStrategy):
     Weekly RSI + MACD bias → H4 RSI divergence → H1 MACD cross entry.
     """
 
+    MAX_SIGNALS_PER_DAY = 2  # no cap of its own
+
     SUPPORTED_SYMBOLS = [
         "EURUSD", "GBPUSD", "USDJPY", "XAUUSD",
         "GBPJPY", "EURJPY", "AUDUSD", "NZDUSD", "XAGUSD",

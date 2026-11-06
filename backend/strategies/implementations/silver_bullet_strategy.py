@@ -4,10 +4,10 @@ ICT_SILVER_BULLET — Inner Circle Trader Silver Bullet Model.
 Three 1-hour precision windows per day where institutional order flow creates
 repeatable liquidity sweeps followed by strong directional moves.
 
-Windows (UTC+1 — FTMO server time):
-  London  : 11:00 – 12:00 (03:00–04:00 EST / 10:00-11:00 UTC)
-  NY AM   : 16:00 – 17:00 (10:00–11:00 EST / 15:00-16:00 UTC)  ← strongest window
-  NY PM   : 20:00 – 21:00 (14:00–15:00 EST / 19:00-20:00 UTC)
+Windows, server clock (New York + 7 h, UTC+2 or UTC+3):
+  London  : 10:00-11:00 (03:00-04:00 New York)
+  NY AM   : 17:00-18:00 (10:00-11:00 New York), the strongest
+  NY PM   : 21:00-22:00 (14:00-15:00 New York)
 
 Pipeline:
   STEP 1  Active window check (one of the 3 Silver Bullet hours)
@@ -19,7 +19,7 @@ Pipeline:
   STEP 7  SL beyond the sweep extreme + buffer; TP = next Draw on Liquidity (RR ≥ 2.5)
 
 Historical performance: WR 55-67%, avg RR 2.5-3:1.
-Max 3 signals per day (one per window), 1 per symbol per window.
+Max 4 signals per day across all symbols, 1 per symbol per window.
 """
 from __future__ import annotations
 
@@ -49,18 +49,11 @@ SYMBOL_CONFIGS: Dict[str, Dict[str, Any]] = {
 }
 _DEFAULT_CFG: Dict[str, Any] = {"pip": 0.0001, "min_sl_pips": 10, "min_rr": 2.5, "spread": 0.00015}
 
-# Silver Bullet windows in UTC+1 hours (FTMO server time) [start, end) — exclusive end
-# London SB = 10:00-11:00 UTC = 11:00-12:00 UTC+1
-# NY AM SB  = 15:00-16:00 UTC = 16:00-17:00 UTC+1  ← strongest
-# NY PM SB  = 19:00-20:00 UTC = 20:00-21:00 UTC+1
-# Windows in UTC (= UTC+1 minus 1h)
-# London SB  = 11:00–12:00 UTC+1 = 10:00–11:00 UTC
-# NY AM SB   = 16:00–17:00 UTC+1 = 15:00–16:00 UTC  ← strongest
-# NY PM SB   = 20:00–21:00 UTC+1 = 19:00–20:00 UTC
+# Server clock, [start, end). Bars carry server time: hours written for UTC ran these 2 h early.
 _WINDOWS = [
     (10, 11, "london_sb"),
-    (15, 16, "ny_am_sb"),
-    (19, 20, "ny_pm_sb"),
+    (17, 18, "ny_am_sb"),
+    (21, 22, "ny_pm_sb"),
 ]
 
 # Daily cap: 1 signal per symbol per window
@@ -266,8 +259,8 @@ class ICTSilverBulletStrategy(BaseStrategy):
     """
     ICT Silver Bullet — three 1-hour precision windows per day.
     Liquidity sweep → M5 MSS → FVG retest entry.
-    Only fires during London SB (11-12 UTC+1), NY AM SB (16-17 UTC+1),
-    or NY PM SB (20-21 UTC+1).
+    Only fires during London SB (10-11 server), NY AM SB (17-18 server),
+    or NY PM SB (21-22 server).
     """
 
     SUPPORTED_SYMBOLS = list(SYMBOL_CONFIGS.keys())
@@ -321,8 +314,8 @@ class ICTSilverBulletStrategy(BaseStrategy):
             except Exception:
                 h = 0
             return _hold(
-                [f"SB Step1 FAIL: outside Silver Bullet windows (UTC {h:02d}h) "
-                 f"— active: 10-11, 15-16, 19-20 UTC (= 11-12, 16-17, 20-21 UTC+1)"],
+                [f"SB Step1 FAIL: outside Silver Bullet windows (server {h:02d}h) "
+                 f"— active: 10-11, 17-18, 21-22 server"],
             )
 
         # ── Daily cap ─────────────────────────────────────────────────────

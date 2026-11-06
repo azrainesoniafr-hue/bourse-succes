@@ -10,6 +10,7 @@ from .smc_ict_strategy import (
     SMCICTBestStrategy
 )
 from .volume_profile_strategy import VolumeProfileStrategy
+from .trend_breakout_d1_strategy import TrendBreakoutD1Strategy
 from .trading_sasha_strategy import TradingSashaStrategy
 from .tjr_strategy import TJRStrategy
 from .triple_rsi_strategy import TripleRSIMeanReversionStrategy
@@ -65,4 +66,5 @@ __all__ = [
     "QNNRegimeStrategy",
     "ICTKillzoneJudasStrategy",
     "TrendRSIPullbackStrategy",
+    "TrendBreakoutD1Strategy",
 ]

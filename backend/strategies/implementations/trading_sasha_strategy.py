@@ -227,14 +227,15 @@ def _detect_sweeps(highs, lows, closes, lookback: int = 10) -> list:
 
 
 def _session_ok(hour: int, session_filter: str) -> bool:
+    """hour is on the server clock (New York + 7 h)."""
     if session_filter == "all":
         return True
     if session_filter == "london":
-        return 7 <= hour < 16
+        return 10 <= hour < 19
     if session_filter == "newyork":
-        return 13 <= hour < 21
+        return 15 <= hour < 23
     if session_filter == "london_newyork":
-        return 7 <= hour < 21
+        return 10 <= hour < 23
     return True
 
 
@@ -839,6 +840,8 @@ class TradingSashaStrategy(BaseStrategy):
     TP: first opposing zone at min 2.0 RR.
     Risk: 1% normal, 0.5% drawdown (handled by risk_manager).
     """
+
+    MAX_SIGNALS_PER_DAY = 3  # no cap of its own
 
     def __init__(self, symbol: str, timeframe: int, parameters: Dict[str, Any] = None):
         super().__init__(symbol, timeframe, parameters)

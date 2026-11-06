@@ -4,7 +4,9 @@ Base strategy class defining the interface for all trading strategies.
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional, Tuple
 from dataclasses import dataclass
+from datetime import date
 from enum import Enum
+from functools import wraps
 import numpy as np
 import pandas as pd
 from config.logging_config import get_logger
@@ -67,6 +69,29 @@ class StrategySignal:
         }
 
 
+_daily_signals: Dict[Any, int] = {}  # scoped for simulations by StrategyFactory
+
+
+def _with_daily_cap(analyze):
+    """Applies MAX_SIGNALS_PER_DAY, per strategy and symbol, on the bar's own date."""
+    @wraps(analyze)
+    def wrapper(self, *args, **kwargs):
+        signal = analyze(self, *args, **kwargs)
+        cap = self.MAX_SIGNALS_PER_DAY
+        if cap is None or signal.signal == Signal.HOLD:
+            return signal
+        df = kwargs.get("df", args[0] if args else None)
+        bar = df.index[-1] if df is not None and len(df) else None
+        day = bar.date() if hasattr(bar, "date") else date.today()
+        key = (self.get_name(), kwargs.get("symbol") or self.symbol, day)
+        if _daily_signals.get(key, 0) >= cap:
+            return StrategySignal(signal=Signal.HOLD, confidence=0.0,
+                                  reasons=[f"{self.get_name()}: daily cap reached ({cap} signals)"])
+        _daily_signals[key] = _daily_signals.get(key, 0) + 1
+        return signal
+    return wrapper
+
+
 class BaseStrategy(ABC):
     """
     Abstract base class for all trading strategies.
@@ -74,8 +99,17 @@ class BaseStrategy(ABC):
     All strategies must implement:
     - analyze(): Generate trading signal from market data
     - calculate_position_size(): Determine lot size based on risk
+
+    Strategies without a daily cap of their own set MAX_SIGNALS_PER_DAY.
     """
-    
+
+    MAX_SIGNALS_PER_DAY: Optional[int] = None
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if "analyze" in cls.__dict__:
+            cls.analyze = _with_daily_cap(cls.__dict__["analyze"])
+
     def __init__(self, symbol: str, timeframe: int, parameters: Optional[Dict[str, Any]] = None):
         """
         Initialize strategy.

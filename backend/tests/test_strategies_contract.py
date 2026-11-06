@@ -1,0 +1,206 @@
+"""Every registered strategy on real bars: one valid signal, then a daily limit that really stops the next one.
+
+The bars come from a run over 2024. The day is replayed through the validator's own loop with the data cut just after
+the bar, so a signal that needed later bars would fail here. No database, no network, no order.
+"""
+import importlib
+import math
+
+import pandas as pd
+import pytest
+
+import strategies.implementations  # noqa: F401
+from strategies.base_strategy import BaseStrategy, Signal
+from strategies.strategy_factory import StrategyFactory
+from strategy_validation.validator import StrategyValidator
+from test_ftmo_rules import risk, set_account  # noqa: F401
+from test_audit_2026_11 import run
+
+VALIDATOR = StrategyValidator()  # keeps the loaded bars between tests
+FIRST_BAR = pd.Timestamp("2023-08-04", tz="UTC")  # the run started here, 150 days before 2024
+
+SIGNAL_BARS = {
+    "ASIAN_RANGE_BREAKOUT": ("EURUSD", "2024-01-02 09:45"),
+    "BB_SQUEEZE_SCALPING": ("EURUSD", "2024-01-02 03:45"),
+    "CHOON_SCALP": ("EURUSD", "2024-01-02 09:15"),
+    "EMA_PULLBACK_TREND": ("EURUSD", "2024-01-19 09:45"),
+    "ICT_KILLZONE_JUDAS": ("EURUSD", "2024-05-07 02:45"),
+    "ICT_SILVER_BULLET": ("EURUSD", "2024-04-24 17:00"),
+    "JUAN_SWING_FIB": ("EURUSD", "2024-01-04 19:45"),
+    "KILLZONE_ORDER_BLOCK": ("EURUSD", "2024-01-15 09:00"),
+    "LIQUIDITY_SWEEP_REVERSAL": ("EURUSD", "2024-01-02 19:15"),
+    # Real release: first NFP of 2024, 08:30 New York = 15:30 on the bars. No news history exists for a longer run.
+    "MACRO_NEWS_SNIPER": ("GBPUSD", "2024-01-05 15:30"),
+    "MOMENTUM_CROSS_ASSET": ("EURUSD", "2024-02-01 01:00"),
+    "MovingAverage": ("EURUSD", "2024-01-02 08:00"),
+    "ORB_LONDON_OPEN": ("EURUSD", "2024-04-29 07:15"),
+    "PAUL_COT_FUNDAMENTAL": ("EURUSD", "2024-03-05 07:45"),
+    "PEPIJN_PYRAMID": ("EURUSD", "2024-01-02 16:45"),
+    "QNN_REGIME": ("EURUSD", "2024-10-01 05:30"),
+    "RSI": ("EURUSD", "2024-01-02 14:00"),
+    "TJR": ("EURUSD", "2024-01-04 15:45"),
+    "SMC_ICT": ("EURUSD", "2024-01-02 00:00"),
+    "SMC_ICT_BEST": ("EURUSD", "2024-01-02 00:00"),
+    "SMC_ICT_BOOST": ("EURUSD", "2024-01-02 00:00"),
+    "SMC_ICT_LIQUIDITY": ("EURUSD", "2024-01-02 00:00"),
+    "STATISTICAL_ARBITRAGE": ("EURUSD", "2024-01-02 01:45"),
+    "TRADING_SASHA": ("EURUSD", "2024-01-10 14:45"),
+    "TREND_BREAKOUT_D1": ("EURUSD", "2024-02-06 10:00"),
+    "TREND_RSI_PULLBACK": ("EURUSD", "2024-01-02 09:15"),
+    "TRIPLE_RSI_MEAN_REVERSION": ("EURUSD", "2024-01-17 02:00"),
+    "VWAP_INSTITUTIONAL_REVERSAL": ("EURUSD", "2024-01-02 15:30"),
+    "VolumeProfile_FTMO": ("EURUSD", "2024-01-03 09:30"),
+}
+# The stated entry was a level the market order never saw, so the stated reward ratio was wrong.
+MARKET_ENTRY = ("JUAN_SWING_FIB", "PEPIJN_PYRAMID", "TJR")
+
+# Where each daily limit lives: a constant of the strategy's module, or an attribute of its class.
+MODULE_LIMITS = {
+    "ASIAN_RANGE_BREAKOUT": ("asian_range_strategy", "MAX_DAILY_SIGNALS"),
+    "BB_SQUEEZE_SCALPING": ("gamma_scalping_strategy", "MAX_DAILY"),
+    "EMA_PULLBACK_TREND": ("ema_pullback_strategy", "MAX_DAILY_SIGNALS"),
+    "ICT_SILVER_BULLET": ("silver_bullet_strategy", "MAX_DAILY_TOTAL"),
+    "KILLZONE_ORDER_BLOCK": ("killzone_ob_strategy", "MAX_DAILY_PER_SYMBOL"),
+    "LIQUIDITY_SWEEP_REVERSAL": ("liquidity_sweep_strategy", "MAX_DAILY"),
+    "MovingAverage": ("moving_average_strategy", "MAX_DAILY"),
+    "QNN_REGIME": ("qnn_regime_strategy", "MAX_DAILY"),
+    "RSI": ("rsi_strategy", "MAX_DAILY"),
+    "TREND_BREAKOUT_D1": ("trend_breakout_d1_strategy", "MAX_DAILY"),
+    "TREND_RSI_PULLBACK": ("trend_rsi_pullback_strategy", "MAX_DAILY"),
+    "VolumeProfile_FTMO": ("volume_profile_strategy", "MAX_DAILY"),
+    "VWAP_INSTITUTIONAL_REVERSAL": ("vwap_reversal_strategy", "MAX_DAILY"),
+}
+CLASS_LIMITS = {"CHOON_SCALP": "MAX_DAILY_TRADES"}
+BUILT_IN_ONE_A_DAY = {"ORB_LONDON_OPEN"}  # its own flag; the strategy itself stays untouched
+
+
+def news_of(name, when):
+    if name != "MACRO_NEWS_SNIPER":
+        return {}
+    released = pd.Timestamp(when).tz_localize("Etc/GMT-2").tz_convert("UTC")  # winter: bars are UTC+2
+    event = {"title": "Non-Farm Employment Change", "country": "USD", "impact": "High", "date": released.isoformat()}
+    return {"news_events": [event], "wall_clock_utc": (released + pd.Timedelta(minutes=15)).to_pydatetime()}
+
+
+def replay(name, symbol=None, when=None):
+    """The signal at the strategy's bar, and the answer when asked again: daily counters only exist inside a simulation."""
+    from_bar = when is not None or name == "MACRO_NEWS_SNIPER"  # macro reads the clock of its one bar only
+    if when is None:
+        symbol, when = SIGNAL_BARS[name]
+    bars = VALIDATOR.loader.load(symbol, "M15")
+    if bars is None or bars.empty:
+        pytest.skip(f"no backtest data for {symbol}")
+    bar = pd.Timestamp(when, tz="UTC")
+    window = bars.iloc[bars.index.searchsorted(FIRST_BAR): bars.index.get_loc(bar) + 2]  # one bar to fill on, no more
+    extra = news_of(name, when)
+    start = window.index.get_loc(bar) if from_bar else int(window.index.searchsorted(bar.normalize()))
+    strategy = StrategyFactory.create(strategy_name=name, symbol=symbol, timeframe=15, parameters={"risk_per_trade": 0.5})
+    analyze, seen = strategy.analyze, {}
+
+    def spy(**kwargs):
+        if kwargs["df"].index[-1] != bar:
+            return analyze(**kwargs)
+        seen["signal"], seen["again"] = analyze(**{**kwargs, **extra}), analyze(**{**kwargs, **extra})
+        return seen["signal"]
+
+    strategy.analyze = spy
+    VALIDATOR._simulate(
+        strategy=strategy, df_m15=window, strategy_name=name, runtime_context=VALIDATOR._load_runtime_context(name, symbol),
+        symbol=symbol, start_idx=start,
+    )
+    assert "signal" in seen, f"the loop never asked {name} about {bar}"
+    return seen["signal"], seen["again"]
+
+
+def test_every_registered_strategy_is_covered():
+    assert set(StrategyFactory.list_strategies()) == set(SIGNAL_BARS)
+
+
+@pytest.mark.parametrize("name", sorted(SIGNAL_BARS))
+def test_signal_is_valid(name):
+    signal, _ = replay(name)
+    assert signal.signal in (Signal.BUY, Signal.SELL), signal.reasons
+    entry, stop, target = signal.entry_price, signal.stop_loss, signal.take_profit
+    assert all(math.isfinite(float(x)) for x in (entry, stop, target))
+    assert BaseStrategy.is_geometry_valid(signal.signal.value, entry, stop, target)
+    assert signal.risk_reward_ratio == pytest.approx(abs(target - entry) / abs(entry - stop), rel=0.25)
+    assert 0 <= signal.confidence <= 100
+    if name in MARKET_ENTRY:
+        symbol, when = SIGNAL_BARS[name]
+        assert entry == pytest.approx(VALIDATOR.loader.load(symbol, "M15").loc[pd.Timestamp(when, tz="UTC"), "close"])
+
+
+@pytest.mark.parametrize("name", sorted(SIGNAL_BARS))
+def test_daily_limit_stops_the_next_signal(name, monkeypatch):
+    if name in MODULE_LIMITS:
+        module, constant = MODULE_LIMITS[name]
+        monkeypatch.setattr(importlib.import_module(f"strategies.implementations.{module}"), constant, 1)
+    elif name not in BUILT_IN_ONE_A_DAY:
+        monkeypatch.setattr(StrategyFactory._strategy_registry[name], CLASS_LIMITS.get(name, "MAX_SIGNALS_PER_DAY"), 1)
+    first, again = replay(name)
+    assert first.signal in (Signal.BUY, Signal.SELL), first.reasons
+    assert again.signal == Signal.HOLD
+
+
+@pytest.mark.parametrize("name, symbol, when", [
+    ("VolumeProfile_FTMO", "EURUSD", "2024-01-02 14:00"),  # BUY with its stop above the price
+    ("TJR", "XAUUSD", "2024-09-12 19:30"),  # SELL with its stop below the price
+    ("JUAN_SWING_FIB", "EURUSD", "2024-01-02 14:00"),  # announced 3.7, under 2 from the price
+])
+def test_a_signal_the_engines_would_throw_out_is_no_longer_sent(name, symbol, when):
+    signal, _ = replay(name, symbol, when)
+    assert signal.signal == Signal.HOLD, signal.reasons
+
+
+def test_smc_variants_differ_only_by_their_confidence_threshold(monkeypatch):
+    from smc_ict_liquidity_strategy import smc_ict_liquidity
+
+    bars = pd.DataFrame({"close": [1.1]}, index=pd.date_range("2024-01-02 10:00", periods=1, tz="UTC"))
+    answer = {}
+    monkeypatch.setattr(smc_ict_liquidity, "get_signal", lambda **kwargs: ("BUY", answer["confidence"], {"stop_loss": 1.09, "take_profit": 1.13, "rr_ratio": 3.0}))
+
+    def sides(confidence):
+        answer["confidence"] = confidence
+        StrategyFactory.reset_strategy_daily_state()
+        return [StrategyFactory.create(n, "EURUSD", 15).analyze(df=bars, index=0, indicators={}).signal
+                for n in ("SMC_ICT_BOOST", "SMC_ICT", "SMC_ICT_LIQUIDITY", "SMC_ICT_BEST")]
+
+    assert sides(30) == [Signal.HOLD] * 4
+    assert sides(38) == [Signal.BUY, Signal.HOLD, Signal.HOLD, Signal.HOLD]
+    assert sides(45) == [Signal.BUY, Signal.BUY, Signal.BUY, Signal.HOLD]  # SMC_ICT and LIQUIDITY are the same strategy
+    assert sides(55) == [Signal.BUY] * 4
+
+
+def test_new_strategy_is_refused_by_the_kill_switch(risk):  # noqa: F811
+    signal, _ = replay("TREND_BREAKOUT_D1")
+    assert signal.signal in (Signal.BUY, Signal.SELL) and signal.stop_loss is not None
+    manager = risk()
+    assert run(manager.check_new_position("EURUSD", signal.signal.value))["allowed"] is True
+    set_account(manager, 10_000.0, equity=9_590.0)  # 410 lost today: over 80 % of the 500 limit
+    refused = run(manager.check_new_position("EURUSD", signal.signal.value))
+    assert refused["allowed"] is False and "Kill switch" in refused["reason"]
+
+
+def test_macro_waits_for_the_release_and_two_minutes_more():
+    symbol, when = SIGNAL_BARS["MACRO_NEWS_SNIPER"]
+    before = pd.Timestamp(when, tz="UTC") - pd.Timedelta(minutes=15)
+    extra = news_of("MACRO_NEWS_SNIPER", when)
+    extra["wall_clock_utc"] = pd.Timestamp(extra["news_events"][0]["date"]).to_pydatetime()  # at the release itself
+    bars = VALIDATOR.loader.load(symbol, "M15")
+    window = bars[bars.index <= before]
+    strategy = StrategyFactory.create("MACRO_NEWS_SNIPER", symbol, 15)
+    signal = strategy.analyze(df=window, symbol=symbol, index=len(window) - 1, indicators={}, **extra)
+    assert signal.signal == Signal.HOLD and "2 minutes after" in signal.reasons[-1]
+
+
+def test_momentum_also_rebalances_on_daily_bars():
+    """The backtest page runs it on D1, where every bar carries hour 0."""
+    day = pd.Timestamp("2024-02-01", tz="UTC")
+    context = VALIDATOR._load_runtime_context("MOMENTUM_CROSS_ASSET", "EURUSD")
+    daily = VALIDATOR.loader.load("EURUSD", "D1")
+    daily = daily[daily.index <= day]
+    basket = {symbol: frame[frame.index <= day] for symbol, frame in context["basket"].items()}
+    signal = StrategyFactory.create("MOMENTUM_CROSS_ASSET", "EURUSD", 15).analyze(
+        df=daily, symbol="EURUSD", index=len(daily) - 1, indicators={}, df_d1=daily, df_basket=basket, current_time=day,
+    )
+    assert signal.signal == Signal.SELL, signal.reasons  # same side as on the 01:00 M15 bar of that day

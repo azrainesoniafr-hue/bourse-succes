@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from strategies.strategy_factory import StrategyFactory
 from .performance_calculator import compute_metrics, deflated_sharpe, run_permutation_test
 
-FORWARD_START = "2026-11-06T00:00:00+00:00"
+FORWARD_START = "2026-11-07T00:00:00+00:00"
 
 # Written before the first forward trade: changing them after seeing results would void the test.
 MIN_TRADES = 30

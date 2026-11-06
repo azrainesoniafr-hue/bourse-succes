@@ -43,6 +43,7 @@ STRATEGY_TIMEFRAMES: Dict[str, str] = {
     "MACRO_NEWS_SNIPER":            "M5, H1",
     "CHOON_SCALP":                  "M5, H1",
     "TRIPLE_RSI_MEAN_REVERSION":    "H4, D1",
+    "TREND_BREAKOUT_D1":            "M15, D1",
     "JUAN_SWING_FIB":               "M15, H1, H4, D1",
     "PAUL_COT_FUNDAMENTAL":        "H1, H4",
     # ── Multi-TF ──────────────────────────────────────────────────
@@ -183,7 +184,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     # ══════════════════════════════════════════════════════════════════════
     "ASIAN_RANGE_BREAKOUT": {
         "description": (
-            "Asian Range Breakout — London open triggers the range built during Asian session. "
+            "Asian Range Breakout, hours on the server clock — London open triggers the range built during Asian session. "
             "STEP1: build Asian range 01:00-09:00 UTC+1. "
             "STEP2: confirm M15 close above Asian High (BUY) or below Asian Low (SELL). "
             "STEP3: H4 trend must align with the breakout (price, EMA20 and EMA50 stacked). "
@@ -363,7 +364,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "KILLZONE_ORDER_BLOCK": {
         "description": (
             "Killzone + Order Block — ICT session-based strategy. "
-            "Active during London (09:00-11:00 UTC+1) and NY (14:00-16:00 UTC+1) killzones. "
+            "Active during London (09:00-12:00 server time) and NY (15:00-18:00 server time) killzones. "
             "H4 EMA200 sets the bias. "
             "M15: identify the Order Block (last opposing candle before the impulse). "
             "M5: displacement candle (body > ATR×1.5) confirms institutional flow. "
@@ -400,7 +401,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "ICT_SILVER_BULLET": {
         "description": (
             "ICT Silver Bullet — precision intraday strategy. "
-            "Three 1-hour windows per day, checked on the bar clock: 10:00-11:00, 15:00-16:00, 19:00-20:00. "
+            "Three 1-hour windows per day, server time: 10:00-11:00, 17:00-18:00, 21:00-22:00 (03:00, 10:00, 14:00 New York). "
             "H4/D1 EMA200 sets daily bias. "
             "M5: liquidity sweep + Market Structure Shift (MSS) + FVG after the sweep. "
             "Entry at FVG midpoint after MSS confirmation. "
@@ -726,7 +727,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Entry: limit at 61.8% Fib or market after M15 BOS. "
             "SL beyond 78.6% + ATR buffer. "
             "TP1 = previous H4 swing H/L (1:2 min); TP2 = next H4 liquidity (1:4). "
-            "Sessions: NY only (12-21 UTC)."
+            "Sessions: NY only (14-23 server time)."
         ),
         "indicators": [
             "D1 SMA200",
@@ -790,6 +791,37 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     },
 
     # ══════════════════════════════════════════════════════════════════════
+    # 29  TREND_BREAKOUT_D1
+    # ══════════════════════════════════════════════════════════════════════
+    "TREND_BREAKOUT_D1": {
+        "description": (
+            "Trend Breakout D1 — daily time-series momentum. "
+            "Long: yesterday's D1 close is the first above the 20-day high, and above SMA(200). Short: the mirror. "
+            "Entry at market on the 10:00 server M15 bar, if price is still beyond the channel. "
+            "SL = 2× ATR(20) daily. TP = 3R. One signal per symbol per day. "
+            "Expects a low win rate and a few large winners."
+        ),
+        "indicators": [
+            "D1 20-day channel high and low",
+            "D1 SMA(200)",
+            "D1 ATR(20)",
+        ],
+        "key_levels": [
+            "20-day channel level",
+            "SMA(200)",
+            "2× ATR(20) stop distance",
+            "3R target",
+        ],
+        "checklist": [
+            "Was yesterday's D1 close the first one beyond the 20-day channel?",
+            "Was that close on the right side of SMA(200)?",
+            "Was price still beyond the channel at the 10:00 server bar?",
+            "Is the stop 2× ATR(20) daily and the target 3R from the entry?",
+            "Did the move continue over several days, or was it a false breakout in a range?",
+        ],
+    },
+
+    # ══════════════════════════════════════════════════════════════════════
     # 21  TRIPLE_RSI_MEAN_REVERSION
     # ══════════════════════════════════════════════════════════════════════
     "TRIPLE_RSI_MEAN_REVERSION": {
@@ -841,7 +873,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "  BOTTOM 2 → SHORT "
             "  Middle → HOLD "
             "Momentum = (Price[t-21] - Price[t-252]) / Price[t-252]. "
-            "Rebalance: day 1 of each month at hour 0 UTC only. "
+            "Rebalance: first weekday of each month at 01:00 server time only. "
             "Up to 2 longs and 2 shorts. "
             "SL: 3% stop, TP: 9% target (3:1 RR)."
         ),
@@ -857,7 +889,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "9% TP (3:1 RR target)",
         ],
         "checklist": [
-            "Was this trade triggered on day 1 of the month at hour 0 UTC (the only valid entry window)?",
+            "Was this trade triggered on the first weekday of the month at 01:00 server time (the only valid entry window)?",
             "Was the symbol correctly ranked in the TOP 2 (LONG) or BOTTOM 2 (SHORT) for the month?",
             "Was this a duplicate signal for the same month?",
             "Was the 3% SL placed correctly (was the stop-loss exactly 3% from entry)?",
@@ -871,7 +903,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "MACRO_NEWS_SNIPER": {
         "description": (
             "Macro News Sniper — high-RRR news trading. "
-            "Active 2h before and 30min after high-impact news (NFP, CPI, FOMC, etc.). "
+            "Active from 2 to 30 minutes after high-impact news (NFP, CPI, FOMC, etc.): no entry while a release is pending. "
             "STEP1: H1 VWAP (≈SMA50) + EMA200 pre-news bias. "
             "STEP2: wait for news spike direction on M5. "
             "STEP3: wait for M5 FVG retracement after spike. "
@@ -893,7 +925,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "15 pip SL",
         ],
         "checklist": [
-            "Was the trade inside the window: from 2h before to 30min after a high-impact event?",
+            "Was the trade inside the window: from 2 to 30 minutes after a high-impact event?",
             "Was the spike direction on M5 aligned with the pre-news H1 bias?",
             "Was entry at the 50% retracement level of the M5 FVG — not at the spike extreme?",
             "Was the 15 pip SL respected or hit by noise?",
@@ -941,13 +973,13 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
     "CHOON_SCALP": {
         "description": (
             "Choon Scalp — high-frequency scalping. "
-            "Max 3 trades/day. The +200/-100 pip daily limits never trigger: pips are never recorded. "
+            "Max 3 trades/day. The +200/-100 pip daily limits cannot be reached with 3 trades of 12 pips. "
             "STEP1: H1 EMA20 bias. STEP2: H1 2 nearest S/R levels. "
             "STEP3: M5 BB(20,2) outer touch + RSI(14) divergence. "
             "STEP4: M5 next candle body in reversal direction. "
             "Entry: market at the close of that candle. SL = 12 pips. TP = 12 pips (RRR 1:1). "
             "Position size comes from the account risk setting. "
-            "Sessions: London Open (8-12:30 UTC+1) / NY Open (13-17:30 UTC+1)."
+            "Sessions, server time: London Open (9-13:30) / NY Open (14-18:30)."
         ),
         "indicators": [
             "H1 EMA20 bias",
@@ -984,7 +1016,7 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "The pyramid levels (+1R, +2R, 50% close at +3R) are reported only: nothing adds to or partly closes the position. "
             "SL: below last M5 swing low (long) / above swing high (short). "
             "TP: 2× ATR beyond the H4 BOS level, or 2.5× the SL distance when that gives less than RR 1.5. "
-            "Sessions: London (wait 15min after open) / NY (wait 15min after 9:30 EST)."
+            "Sessions, server time: London 10:15-19:00 / NY 16:45-23:00."
         ),
         "indicators": [
             "H4 BOS direction",

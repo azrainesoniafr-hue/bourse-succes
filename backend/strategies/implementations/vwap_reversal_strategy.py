@@ -16,11 +16,11 @@ Pipeline:
   STEP 2  Price touches or exceeds ±2σ band
   STEP 3  H4 EMA50 bias: don't fight the major trend (reduced conf only)
   STEP 4  M5 rejection candle at the 2σ level: pin bar, engulfing, or strong close
-  STEP 5  Session filter: London + NY (08:00–21:00 UTC)
+  STEP 5  Session filter: London + NY (08:00–21:00 server time)
   STEP 6  Entry at close of rejection candle
   STEP 7  SL: beyond ±2.5σ band; TP1: VWAP (midline), TP2: opposite ±1σ
 
-Max 3 signals per day. Sessions: London + NY (08:00–21:00 UTC).
+Max 3 signals per day. Sessions: London + NY (08:00–21:00 server time).
 Historical WR: ~60% | avg RR: 2.0-3:1.
 """
 from __future__ import annotations
@@ -275,7 +275,7 @@ class VWAPInstitutionalReversalStrategy(BaseStrategy):
             hour = 12
 
         if not (8 <= hour < 21):
-            return _hold([f"VWAP_REV: outside session (UTC {hour:02d}h) — need 08:00-21:00"])
+            return _hold([f"VWAP_REV: outside session (server {hour:02d}h) — need 08:00-21:00"])
 
         # ── Daily cap ─────────────────────────────────────────────────────
         if _daily_count() >= MAX_DAILY:

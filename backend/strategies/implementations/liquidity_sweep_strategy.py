@@ -17,7 +17,7 @@ Pipeline:
   STEP 7  TP: opposite liquidity pool (PDL for BUY, PDH for SELL), RR ≥ 3.0
 
 Historical WR: ~58% | avg RR: 3.0-4:1 | Max 4 signals/day.
-Active: London + NY sessions (09:00–22:00 UTC+1 — FTMO server time).
+Active: London + NY sessions (09:00–22:00 server time).
 """
 from __future__ import annotations
 
@@ -427,7 +427,7 @@ class LiquiditySweepReversalStrategy(BaseStrategy):
         if df is None or len(df) < 30:
             return _hold(["LSR: insufficient M15 data"])
 
-        # ── Session filter: 09:00–22:00 UTC+1 (FTMO server time) ─────────
+        # ── Session filter: 09:00–22:00 server time ─────────
         try:
             ts = df.index[-1]
             if not hasattr(ts, "hour"):
@@ -437,7 +437,7 @@ class LiquiditySweepReversalStrategy(BaseStrategy):
             hour = 13
 
         if not (9 <= hour < 22):
-            return _hold([f"LSR: outside session (UTC+1 {hour:02d}h) — need London/NY 09:00-22:00"])
+            return _hold([f"LSR: outside session (server {hour:02d}h) — need London/NY 09:00-22:00"])
 
         # ── Daily cap ─────────────────────────────────────────────────────
         if _daily_count() >= MAX_DAILY:

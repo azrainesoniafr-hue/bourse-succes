@@ -60,6 +60,8 @@ class TripleRSIMeanReversionStrategy(BaseStrategy):
     Uses H4 data (or D1 if passed as df_d1).
     """
 
+    MAX_SIGNALS_PER_DAY = 1  # no cap of its own
+
     SUPPORTED_SYMBOLS = [
         "US30.cash", "US100.cash", "EURUSD", "XAUUSD",
         "GBPUSD", "USDJPY", "GBPJPY", "EURJPY",

@@ -29,13 +29,13 @@ STRATEGY_DETAILS = {
     "MovingAverage": {
         "description": "Classic dual moving average crossover strategy with trend confirmation",
         "fixed_timeframe": None,
-        "default_timeframe": "H1",
+        "default_timeframe": "M15",
         "category": "Trend Following"
     },
     "RSI": {
         "description": "RSI overbought/oversold strategy with divergence detection",
         "fixed_timeframe": None,
-        "default_timeframe": "H1",
+        "default_timeframe": "M15",
         "category": "Mean Reversion"
     },
     "SMC_ICT_BEST": {
@@ -116,6 +116,21 @@ STRATEGY_DETAILS = {
             "description": "H4 (liquidity sweep) → M15 (BOS/CHoCH/FVG confirmation + entry zone) → M5 (micro trigger)"
         },
         "category": "Smart Money (ICT/TJR)"
+    },
+    "TREND_BREAKOUT_D1": {
+        "description": "Trend Breakout D1 — first close beyond the 20-day channel, with the 200-day trend. "
+                       "SL 2 x ATR(20) daily, TP 3R, entry at 10:00 server time. Off in live by default.",
+        "fixed_timeframe": "M15",
+        "default_timeframe": "M15",
+        "allowed_timeframes": ["M15"],
+        "supported_symbols": ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD",
+                              "US100.cash", "US500.cash"],
+        "mtf_info": {
+            "main_tf": "M15",
+            "mtf_used": ["D1"],
+            "description": "D1 closed bars for the setup, the 10:00 server M15 bar for the entry"
+        },
+        "category": "Trend Following"
     },
     "TRIPLE_RSI_MEAN_REVERSION": {
         "description": "Triple RSI Mean Reversion — Quantitative long-only strategy. "
@@ -219,7 +234,7 @@ STRATEGY_DETAILS = {
     "MOMENTUM_CROSS_ASSET": {
         "description": "Momentum Cross-Asset — Monthly 12-1 month momentum portfolio. "
                        "Ranks EURUSD/GBPUSD/USDJPY/XAUUSD/US100.cash/US30.cash. "
-                       "Long top-2, Short bottom-2. Rebalances on day 1 at 00:00 server time. RR 3:1.",
+                       "Long top-2, Short bottom-2. Rebalances on the first weekday of the month at 01:00 server time. RR 3:1.",
         "fixed_timeframe": "D1",
         "default_timeframe": "D1",
         "allowed_timeframes": ["D1"],

@@ -2,7 +2,7 @@
 MOMENTUM_CROSS_ASSET — Monthly rebalancing 12-1 month momentum strategy.
 
 Symbols ranked:  EURUSD, GBPUSD, USDJPY, XAUUSD, NAS100, US30
-Rebalance:       Day 1 of each month at hour 0 UTC only
+Rebalance:       First weekday of each month at 01:00 server time only
 Momentum:        (Price[t-21d] - Price[t-252d]) / Price[t-252d]
                  (12-month return, skipping last month = "12-1 momentum")
 Selection:
@@ -13,7 +13,7 @@ Selection:
 Risk per position: 0.5% of account (hardcoded in reason; paper engine uses account.risk_pct)
 SL/TP:   3% stop, 9% take profit (3:1 RR)
 
-FIX 4: Strict rebalance guard — day==1 AND hour==0 (UTC)
+FIX 4: Strict rebalance guard — first weekday AND REBALANCE_HOUR (server clock)
        MongoDB tracking prevents duplicate signals within same month.
 
 Requires D1 data:
@@ -39,6 +39,7 @@ MOMENTUM_SYMBOLS = [
 ]
 MOMENTUM_DAYS    = 252    # ~12 months of trading days
 SKIP_DAYS        = 21     # skip last month (12-1 momentum = avoid reversal)
+REBALANCE_HOUR   = 1
 MIN_DAYS         = 80     # minimum bars required to compute a score
 
 
@@ -78,6 +79,8 @@ class MomentumCrossAssetStrategy(BaseStrategy):
     Only generates signals during the first 5 days of each month.
     """
 
+    MAX_SIGNALS_PER_DAY = 1  # monthly: never more than one a day
+
     SUPPORTED_SYMBOLS = MOMENTUM_SYMBOLS
 
     LONG_SLOTS    = 2
@@ -108,16 +111,21 @@ class MomentumCrossAssetStrategy(BaseStrategy):
         reasons: List[str] = []
         now     = current_time or datetime.now(timezone.utc)
 
-        # ── FIX 4: Strict rebalance guard — day 1 at hour 0 UTC ───────────────
+        # ── Rebalance once a month: first weekday, 01:00 server. Hour 0 has no bar on gold, silver
+        # and indices (daily break), and a 1st falling on a weekend skipped the whole month.
+        # ── FIX 4: Strict rebalance guard ───────────────
         # This ensures rebalance only triggers once per month
-        if now.day != 1:
+        first_weekday = 1 + {5: 2, 6: 1}.get(now.replace(day=1).weekday(), 0)
+        if now.day != first_weekday:
             return _hold(
-                [f"MOM_CROSS: day {now.day} — rebalance only on day 1 of month"],
+                [f"MOM_CROSS: day {now.day} — rebalance only on the first weekday of the month ({first_weekday})"],
                 conf=5,
             )
-        if now.hour != 0:
+        # A daily bar carries hour 0 (the backtest page defaults to D1). Two gaps: a weekend alone is one.
+        daily_bars = len(df) >= 3 and min(df.index[-1] - df.index[-2], df.index[-2] - df.index[-3]) >= pd.Timedelta(days=1)
+        if now.hour != REBALANCE_HOUR and not daily_bars:
             return _hold(
-                [f"MOM_CROSS: hour {now.hour} — rebalance only at hour 0 UTC"],
+                [f"MOM_CROSS: hour {now.hour} — rebalance only at {REBALANCE_HOUR}:00 server"],
                 conf=5,
             )
 

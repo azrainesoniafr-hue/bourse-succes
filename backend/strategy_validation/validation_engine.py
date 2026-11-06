@@ -40,6 +40,7 @@ STRATEGIES: List[str] = [
     "SMC_ICT_BEST",
     "QNN_REGIME",
     "TRADING_SASHA",
+    "TREND_BREAKOUT_D1",
 ]
 
 SYMBOLS: List[str] = [

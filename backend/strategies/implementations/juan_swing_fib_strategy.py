@@ -28,7 +28,7 @@ from ..strategy_factory import StrategyFactory
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
-_NY_H = range(12, 21)  # 12-21 UTC — Juan trades NY session only
+_NY_H = range(14, 23)  # server clock, 07:00-16:00 New York — Juan trades NY session only
 
 
 def _in_session(ts) -> bool:
@@ -125,6 +125,8 @@ class JuanSwingFibStrategy(BaseStrategy):
     with H1 liquidity sweep confirmation and M15 BOS trigger.
     """
 
+    MAX_SIGNALS_PER_DAY = 3  # up to 36 signals a day without it
+
     SUPPORTED_SYMBOLS = [
         "GBPJPY", "XAUUSD", "EURUSD", "GBPUSD",
         "USDJPY", "EURJPY", "AUDUSD", "NZDUSD",
@@ -160,7 +162,7 @@ class JuanSwingFibStrategy(BaseStrategy):
         ts = df.index[-1] if hasattr(df.index[-1], "hour") else \
              (df["time"].iloc[-1] if "time" in df.columns else datetime.now(timezone.utc))
         if not _in_session(ts):
-            return _hold(["JUAN: off-hours — NY session only (12-21 UTC)"])
+            return _hold(["JUAN: off-hours — NY session only (14-23 server)"])
 
         # ── STEP 1: D1 SMA200 bias ────────────────────────────────────────
         if df_d1 is None or len(df_d1) < 205:
@@ -252,7 +254,14 @@ class JuanSwingFibStrategy(BaseStrategy):
         if sl_d < 1e-9:
             return _hold(reasons + ["JUAN: SL distance near zero"], conf=30)
 
-        rr = abs(tp1 - entry) / sl_d
+        # The order goes at market, up to 0.9 % away from the level: the reward ratio is the one from
+        # the price. Measured from the level it read 3-4 while the fill was a median 2 R further.
+        entry = current_price
+        if not self.is_geometry_valid("buy" if direction == "LONG" else "sell", entry, sl, tp1):
+            return _hold(reasons + ["JUAN: price already beyond the stop or the target"], conf=30)
+        rr = abs(tp1 - entry) / abs(entry - sl)
+        if rr < self.MIN_RR:
+            return _hold(reasons + [f"JUAN: RR {rr:.2f} from the price is below {self.MIN_RR}"], conf=30)
 
         confidence = (
             50

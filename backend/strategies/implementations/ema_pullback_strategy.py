@@ -17,7 +17,7 @@ Pipeline:
   STEP 6  TP  → Previous swing High (SELL) / Low (BUY) on H4, min RR 2.5
 
 Max 3 signals per day across all symbols.
-Sessions: London + NY (08:00–21:00 UTC).
+Sessions: London + NY (08:00–21:00 server time).
 """
 from __future__ import annotations
 
@@ -293,7 +293,7 @@ class EMAPullbackTrendStrategy(BaseStrategy):
         if df is None or len(df) < 30:
             return _hold(["EMA_PULLBACK: insufficient M15 data"])
 
-        # ── Session filter: 08:00–21:00 UTC ───────────────────────────────
+        # ── Session filter: 08:00–21:00 server time ───────────────────────────────
         try:
             ts  = df.index[-1]
             if not hasattr(ts, "hour"):
@@ -303,7 +303,7 @@ class EMAPullbackTrendStrategy(BaseStrategy):
             hour = 12
 
         if not (8 <= hour < 21):
-            return _hold([f"EMA_PULLBACK: outside session (UTC {hour:02d}h) — need 08:00-21:00"])
+            return _hold([f"EMA_PULLBACK: outside session (server {hour:02d}h) — need 08:00-21:00"])
 
         # ── Daily cap ─────────────────────────────────────────────────────
         if _daily_count(sym) >= MAX_DAILY_SIGNALS:

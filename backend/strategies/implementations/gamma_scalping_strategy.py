@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from ..base_strategy import BaseStrategy, Signal, StrategySignal
@@ -59,6 +59,10 @@ def _atr(df: pd.DataFrame, n: int = 14) -> float:
 
 
 # ── Strategy ──────────────────────────────────────────────────────────────────
+
+MAX_DAILY = 5  # per symbol
+_daily_signals: Dict[str, int] = {}
+
 
 @StrategyFactory.register("BB_SQUEEZE_SCALPING")
 class BBSqueezeScalpingStrategy(BaseStrategy):
@@ -112,6 +116,12 @@ class BBSqueezeScalpingStrategy(BaseStrategy):
 
         sym     = symbol or self.symbol
         reasons: List[str] = []
+
+        # The cap of 5 a day existed only in the paper monitor: backtest and live went past it.
+        bar = df.index[-1]
+        day_key = f"{bar.date().isoformat() if hasattr(bar, 'date') else date.today().isoformat()}_{sym}"
+        if _daily_signals.get(day_key, 0) >= MAX_DAILY:
+            return _hold([f"BB_SQUEEZE: daily cap reached ({MAX_DAILY}/{MAX_DAILY}) for {sym}"])
 
         # ── Symbol validation ─────────────────────────────────────────────────
         sym_up = sym.upper()
@@ -264,6 +274,7 @@ class BBSqueezeScalpingStrategy(BaseStrategy):
             )
 
         rr = self.TP_ATR_MULT / self.SL_ATR_MULT  # 3.0
+        _daily_signals[day_key] = _daily_signals.get(day_key, 0) + 1
 
         reasons.append(
             f"BB_SQUEEZE {direction}: entry={curr_close:.2f} SL={sl:.2f} "

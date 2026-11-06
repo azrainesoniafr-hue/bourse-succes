@@ -22,6 +22,7 @@ import numpy as np
 
 from strategies.strategy_factory import StrategyFactory, in_simulation
 from strategies.base_strategy import BaseStrategy
+from config.ftmo_rules import pre_close_block
 from config.risk_config import M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
 from optimization.monte_carlo import MonteCarloSimulator
 from backtesting.engine import (
@@ -67,7 +68,7 @@ THRESHOLD_IS_SHARPE = 0.5     # In-sample Sharpe must exceed this
 THRESHOLD_IS_PVALUE = 0.05    # IS bootstrap p-value (full period → high power)
 THRESHOLD_WF_PVALUE = 0.05    # bootstrap p-value on all OOS trades pooled
 THRESHOLD_DEFLATED_SHARPE = 0.95  # survives the number of strategy × symbol pairs tried
-N_VALIDATION_TRIALS = 190     # validation_engine: 19 strategies × 10 symbols
+N_VALIDATION_TRIALS = 200     # validation_engine: 20 strategies × 10 symbols
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
@@ -746,6 +747,9 @@ class StrategyValidator:
                         "return_pct": ret,
                         "exit_reason": exit_reason,
                         "lot_size": position["lots"],
+                        "symbol": symbol,
+                        "direction": position["direction"],
+                        "stop_loss": position["sl"],
                     })
                     capital += pnl
                     position = None
@@ -761,6 +765,10 @@ class StrategyValidator:
 
             # Needs a next bar to fill on (signal known at the close of bar i).
             if i + 1 >= end_idx or excluded[i + 1]:
+                continue
+
+            # FTMO gap trading: no new trade two hours or less before a closure.
+            if pre_close_block(symbol, df_m15.index[i + 1]):
                 continue
 
             bar_indicators = {}
@@ -830,7 +838,7 @@ class StrategyValidator:
 
             # Same policy as trading/risk_manager.py: 1 %, 0.5 % once below the starting capital.
             risk_pct = M15_RISK_NORMAL_PCT if capital >= INITIAL_CAPITAL else M15_RISK_DRAWDOWN_PCT
-            risk_amount = capital * (risk_pct / 100.0)
+            risk_amount = min(capital, INITIAL_CAPITAL) * (risk_pct / 100.0)
             sl_pips = sl_dist / pip
             lots = risk_amount / max(sl_pips * pv, 1e-10)
             lots = max(0.01, min(lots, 2.0))
@@ -866,6 +874,9 @@ class StrategyValidator:
             "return_pct": ret,
             "exit_reason": reason,
             "lot_size": position["lots"],
+            "symbol": position["symbol"],
+            "direction": position["direction"],
+            "stop_loss": position["sl"],
         }
 
     def _check_exit(self, position: Dict[str, Any], bar: pd.Series) -> Optional[str]:

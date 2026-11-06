@@ -55,12 +55,10 @@ SMT_PAIRS: Dict[str, str] = {
     "XAGUSD": "XAUUSD",
 }
 
-# Session hours in UTC+1 (FTMO server time)
-# London = 08:00-17:00 UTC = 09:00-18:00 UTC+1
-# NY     = 13:00-21:00 UTC = 14:00-22:00 UTC+1
-_LONDON_START, _LONDON_END    = 9,  18
-_NY_START,     _NY_END        = 14, 22
-_PREMARKET_START, _PREMARKET_END = 13, 14
+# Server clock (New York + 7 h). London 08:00-17:00 London, New York 08:00-16:00 New York.
+_LONDON_START, _LONDON_END    = 10, 19
+_NY_START,     _NY_END        = 15, 23
+_PREMARKET_START, _PREMARKET_END = 14, 15
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -276,6 +274,8 @@ class TJRStrategy(BaseStrategy):
       6  Target: nearest Draw on Liquidity, RR >= 2.0
     """
 
+    MAX_SIGNALS_PER_DAY = 3  # no cap of its own
+
     SUPPORTED_SYMBOLS = [
         "EURUSD", "GBPUSD", "USDJPY", "GBPJPY",
         "XAUUSD", "XAGUSD", "US30.cash", "EURJPY",
@@ -430,7 +430,12 @@ class TJRStrategy(BaseStrategy):
             tp = min_tp
             reasons.append(f"Step6: ATR-based TP {tp:.5g} (RR {min_rr:.1f})")
 
-        rr = abs(tp - entry) / sl_dist if sl_dist > 0 else 0.0
+        # The order goes at market. The levels stay those of the zone; its minimum ratio is the one the fill gets.
+        entry = float(df["close"].iloc[-1])
+        if not self.is_geometry_valid(direction, entry, sl, tp):
+            return _hold(reasons + [f"TJR: price {entry:.5g} is beyond its stop {sl:.5g} or target {tp:.5g}"], conf=35.0)
+
+        rr = abs(tp - entry) / abs(entry - sl)
         if rr < min_rr:
             return _hold(
                 reasons + [f"TJR Step6 FAIL: RR {rr:.2f} < min {min_rr:.1f}"],

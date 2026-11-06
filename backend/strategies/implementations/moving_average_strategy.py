@@ -26,7 +26,7 @@ Pipeline:
     SMA20 crosses above/below SMA50 -> entry at cross
     SL: ATR x 1.5; TP: RR 3.0 (higher RR for major trend change)
 
-Sessions: London + NY (08:00-21:00 UTC).
+Sessions: London + NY (08:00-21:00 server time).
 Max 3 signals per day per symbol.
 """
 import pandas as pd
@@ -118,7 +118,7 @@ class MovingAverageStrategy(BaseStrategy):
         if df is None or len(df) < self.slow_period + 5:
             return _hold([f"MA: insufficient data (need >= {self.slow_period + 5} bars)"])
 
-        # ── Session filter (08:00-21:00 UTC) ──────────────────────────────────
+        # ── Session filter (08:00-21:00 server time) ──────────────────────────────────
         try:
             ts = df.index[-1]
             hour = ts.hour if hasattr(ts, "hour") else pd.Timestamp(ts).hour
@@ -126,7 +126,7 @@ class MovingAverageStrategy(BaseStrategy):
             hour = 12
 
         if not (8 <= hour < 21):
-            return _hold([f"MA: outside session (UTC {hour:02d}h) — need 08:00-21:00"])
+            return _hold([f"MA: outside session (server {hour:02d}h) — need 08:00-21:00"])
 
         # ── Daily cap ─────────────────────────────────────────────────────────
         if _daily_count(sym) >= MAX_DAILY:

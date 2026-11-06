@@ -17,7 +17,7 @@ Entry:  Market at next candle open after signal
 SL:     10-15 pips beyond S/R level
 TP:     10-15 pips (RRR 1:1, high win-rate compounding)
 Risk:   0.5% per trade
-Sessions: London Open (8-12:30 UTC+1) / NY Open (13-17:30 UTC+1) — FTMO server time
+Sessions, server clock: London Open (9-13:30) / NY Open (14-18:30) — FTMO server time
 """
 from __future__ import annotations
 
@@ -144,10 +144,10 @@ def _session_ok_scalp(ts) -> Tuple[bool, str]:
     except Exception:
         return True, "unknown"
     minutes = h * 60 + m
-    # UTC+1 (FTMO server time): London = 08:00-12:30, NY = 13:00-17:30
-    if 480 <= minutes < 750:    # 8:00-12:30 UTC+1  (London killzone)
+    # Server clock (UTC+2 or UTC+3). Written for UTC+1, these ran an hour early.
+    if 540 <= minutes < 810:    # 9:00-13:30 (London killzone)
         return True, "london_open"
-    if 780 <= minutes < 1050:   # 13:00-17:30 UTC+1 (NY open + London/NY overlap)
+    if 840 <= minutes < 1110:   # 14:00-18:30 (NY open + London/NY overlap)
         return True, "ny_open"
     return False, "off_hours"
 

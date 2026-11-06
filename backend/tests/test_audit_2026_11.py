@@ -268,7 +268,8 @@ def test_drawdown_references_survive_restart(risk):
 
 def test_other_account_does_not_inherit_references(risk):
     run(risk(account=ACCOUNT).check_drawdown_limits())
-    other = SimpleNamespace(balance=5_000.0, equity=5_000.0, login=2)
+    # Its own day start is 9 600: a loss of 300, under the kill switch. Against the first account's 10 000 it would trip.
+    other = SimpleNamespace(balance=9_600.0, equity=9_300.0, login=2)
     assert run(risk(account=other).check_drawdown_limits())["allowed"] is True
 
 
@@ -1065,7 +1066,7 @@ def test_momentum_median_of_three_symbols_holds():
     sig = mom.analyze(
         frame(0.001), symbol="B", df_d1=frame(0.001),
         df_basket={"A": frame(0.0), "C": frame(0.002)},
-        current_time=datetime(2024, 6, 1, 0, tzinfo=timezone.utc),
+        current_time=datetime(2024, 6, 3, 1, tzinfo=timezone.utc),  # 1 June was a Saturday
     )
     assert sig.signal.value == "HOLD" and any("both lists" in r for r in sig.reasons)
 
@@ -1268,7 +1269,7 @@ def test_every_strategy_is_frozen_on_its_current_code():
 
     frozen = load_manifest()
     names = StrategyFactory.list_strategies()
-    assert len(names) == 28 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
+    assert len(names) == 29 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
 
 
 def test_forward_report_ignores_trades_opened_before_the_freeze():
@@ -1314,7 +1315,8 @@ def test_validation_never_reads_the_forward_period():
 
     validator._simulate = simulate
     validator.validate("RSI", "EURUSD")
-    assert seen["last"] < pd.Timestamp("2026-11-06", tz="UTC")
+    from strategy_validation.forward_test import FORWARD_START
+    assert seen["last"] < pd.Timestamp(FORWARD_START)
 
 
 # -- Validation page -----------------------------------------------------------

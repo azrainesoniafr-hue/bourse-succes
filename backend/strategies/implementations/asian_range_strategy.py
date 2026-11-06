@@ -2,19 +2,19 @@
 ASIAN_RANGE_BREAKOUT — London Open breakout of the Asian consolidation range.
 
 Concept:
-  The Asian session (01:00–09:00 UTC+1) builds a liquidity range (stop building).
-  London Open (09:00–12:00 UTC+1) systematically breaks one side to hunt those
+  The Asian session (01:00–09:00 server time) builds a liquidity range (stop building).
+  London Open (09:00–12:00 server time) systematically breaks one side to hunt those
   stops before the real move. WR ~62% historically on major FX pairs + XAUUSD.
 
 Pipeline:
-  STEP 1  Build Asian range (01:00–09:00 UTC+1) from M15 bars
+  STEP 1  Build Asian range (01:00–09:00 server time) from M15 bars
   STEP 2  Confirm breakout: M15 close ABOVE Asian High (BUY) or BELOW Asian Low (SELL)
   STEP 3  H4 EMA20 trend alignment (breakout must be in H4 trend direction)
   STEP 4  Retracement entry: wait for price to pull back to 50% of breakout candle body
   STEP 5  SL: opposite side of Asian Range + ATR buffer
   STEP 6  TP: nearest H4 swing high/low (DoL), min RR 2.5
 
-Active window: 08:45–12:00 UTC+1 (wait for range build + London open)
+Active window: 08:45–12:00 server time (wait for range build + London open)
 Max 2 signals per day across all symbols.
 """
 from __future__ import annotations
@@ -65,7 +65,7 @@ def _atr(df: pd.DataFrame, n: int = 14) -> float:
 def _build_asian_range(df: pd.DataFrame) -> Optional[Dict[str, float]]:
     """
     Extract Asian session High/Low from M15 bars of the SAME trading day.
-    Asian session = 01:00-09:00 UTC+1 (FTMO server time).
+    Asian session = 01:00-09:00 server time.
     Returns {"high": float, "low": float, "mid": float} or None if < 4 bars.
     """
     try:
@@ -78,7 +78,7 @@ def _build_asian_range(df: pd.DataFrame) -> Optional[Dict[str, float]]:
     now_ts = df.index[-1]
     today  = now_ts.normalize()  # midnight of current day in server time
 
-    # Asian bars: today 01:00-09:00 UTC+1 (FTMO server time)
+    # Asian bars: today 01:00-09:00 server time
     mask = (df.index >= today) & (df.index.hour >= 1) & (df.index.hour < 9) & (df.index < now_ts)
     asian_data = df.loc[mask]
     if len(asian_data) < 4:
@@ -180,7 +180,7 @@ class AsianRangeBreakoutStrategy(BaseStrategy):
         if df is None or len(df) < 50:
             return _hold(["ASIAN_RNG: insufficient M15 data"])
 
-        # ── Session guard: active 08:45–12:00 UTC+1 (FTMO server time) ─────
+        # ── Session guard: active 08:45–12:00 server time ─────
         try:
             ts = df.index[-1]
             if not hasattr(ts, "hour"):
@@ -191,7 +191,7 @@ class AsianRangeBreakoutStrategy(BaseStrategy):
             total_min = 10 * 60  # assume OK
 
         if not (8 * 60 + 45 <= total_min <= 12 * 60 + 0):
-            return _hold([f"ASIAN_RNG: outside active window (UTC+1 {hour:02d}:{minute:02d}) — wait for London 08:45-12:00"])
+            return _hold([f"ASIAN_RNG: outside active window (server {hour:02d}:{minute:02d}) — wait for London 08:45-12:00"])
 
         # ── Daily signal cap ──────────────────────────────────────────────
         if _daily_count() >= MAX_DAILY_SIGNALS:
@@ -200,7 +200,7 @@ class AsianRangeBreakoutStrategy(BaseStrategy):
         # ── STEP 1: Build Asian range ──────────────────────────────────────
         asian = _build_asian_range(df)
         if asian is None:
-            return _hold(["ASIAN_RNG Step1 FAIL: not enough Asian session bars (need 01:00-09:00 UTC+1 data)"])
+            return _hold(["ASIAN_RNG Step1 FAIL: not enough Asian session bars (need 01:00-09:00 server time data)"])
 
         asian_high = asian["high"]
         asian_low  = asian["low"]

@@ -30,8 +30,9 @@ from ..strategy_factory import StrategyFactory
 
 
 # ─── Session helpers ──────────────────────────────────────────────────────────
-# London = 8:15–17:00 UTC (15 min buffer after 8:00 open)
-# NY     = 13:45–21:00 UTC (15 min buffer after 13:30 open)
+# Server clock (New York + 7 h):
+# London = 10:15–19:00 (15 min buffer after the 08:00 London open)
+# NY     = 16:45–23:00 (15 min buffer after the 09:30 New York open)
 
 def _session_ok(ts) -> Tuple[bool, str]:
     try:
@@ -40,9 +41,9 @@ def _session_ok(ts) -> Tuple[bool, str]:
     except Exception:
         return True, "unknown"
     minutes = h * 60 + m
-    if 495 <= minutes < 1020:    # 8:15–17:00
+    if 615 <= minutes < 1140:    # 10:15–19:00
         return True, "london"
-    if 825 <= minutes < 1260:    # 13:45–21:00
+    if 1005 <= minutes < 1380:   # 16:45–23:00
         return True, "new_york"
     return False, "off_hours"
 
@@ -144,6 +145,8 @@ class PepijnPyramidStrategy(BaseStrategy):
     H4 BOS → H1 FVG/OB → M5 CHoCH entry.
     Pyramid metadata included in signal for paper engine tracking.
     """
+
+    MAX_SIGNALS_PER_DAY = 3  # no cap of its own
 
     SUPPORTED_SYMBOLS = [
         "XAUUSD", "EURUSD", "GBPUSD", "GBPJPY",
@@ -293,6 +296,15 @@ class PepijnPyramidStrategy(BaseStrategy):
                 reasons + [f"PEPIJN: confidence {confidence:.0f}% < {self.MIN_CONFIDENCE}%"],
                 conf=confidence,
             )
+
+        # No limit order exists: the order goes at market, even for a "(limit)" zone not reached yet. The levels
+        # stay those of the zone; what is announced is what the fill gets. Measured from the zone the ratio read
+        # up to 280 with the fill 800 R away, and one signal in three was thrown out after using up the daily cap.
+        meta["zone_mid"] = round(zone_mid, 5)
+        entry = current_price
+        if not BaseStrategy.is_geometry_valid(direction, entry, sl, tp):
+            return _hold(reasons + [f"PEPIJN: price {entry:.5g} is beyond its stop {sl:.5g} or target {tp:.5g}"], conf=confidence)
+        rr = abs(tp - entry) / abs(entry - sl)
 
         sig = Signal.BUY if direction == "LONG" else Signal.SELL
 

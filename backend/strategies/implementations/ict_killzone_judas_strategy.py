@@ -50,13 +50,11 @@ SYMBOL_CONFIGS: Dict[str, Dict[str, float]] = {
 DEFAULT_CONFIG = {"pip": 0.0001, "sl_buffer": 0.0005, "min_sl_pips": 10, "rr": 2.5}
 
 # NY/ET local kill zones (inclusive start, exclusive end) — ICT-standard times
-# Correspondence: Asian 01:00-03:00 UTC+1 | London 08:00-11:00 UTC+1
-#                 NY 14:00-17:00 UTC+1    | London Close 17:00-19:00 UTC+1
 KILL_ZONES: Dict[str, Tuple[int, int]] = {
-    "ASIAN":        (19, 21),   # 19:00-21:00 NY = 00:00-02:00 UTC = 01:00-03:00 UTC+1
-    "LONDON":       (2,  5),    # 02:00-05:00 NY = 07:00-10:00 UTC = 08:00-11:00 UTC+1
-    "NY":           (8,  11),   # 08:00-11:00 NY = 13:00-16:00 UTC = 14:00-17:00 UTC+1
-    "LONDON_CLOSE": (11, 13),   # 11:00-13:00 NY = 16:00-18:00 UTC = 17:00-19:00 UTC+1
+    "ASIAN":        (19, 21),   # 19:00-21:00 NY = 00:00-02:00 UTC in winter
+    "LONDON":       (2,  5),    # 02:00-05:00 NY = 07:00-10:00 UTC in winter
+    "NY":           (8,  11),   # 08:00-11:00 NY = 13:00-16:00 UTC in winter
+    "LONDON_CLOSE": (11, 13),   # 11:00-13:00 NY = 16:00-18:00 UTC in winter
 }
 
 
@@ -64,11 +62,17 @@ def _cfg(symbol: str) -> Dict[str, float]:
     return SYMBOL_CONFIGS.get(symbol, DEFAULT_CONFIG)
 
 
+SERVER_HOURS_FROM_NEW_YORK = pd.Timedelta(hours=7)
+
+
 def _utc_timestamp(ts: Any) -> pd.Timestamp:
+    """Bar stamps are on the server clock (New York + 7 h), even when labelled UTC.
+    Read as true UTC they put every New York kill zone 2 to 3 hours off."""
     p = pd.Timestamp(ts)
-    if p.tzinfo is None:
-        return p.tz_localize("UTC")
-    return p.tz_convert("UTC")
+    wall = p.tz_localize(None) if p.tzinfo is not None else p
+    return (wall - SERVER_HOURS_FROM_NEW_YORK).tz_localize(
+        "America/New_York", ambiguous=True, nonexistent="shift_forward"
+    ).tz_convert("UTC")
 
 
 def _utc_index(df: pd.DataFrame) -> pd.DatetimeIndex:
@@ -86,9 +90,10 @@ def _utc_index(df: pd.DataFrame) -> pd.DatetimeIndex:
             "cannot derive kill zones without real timestamps"
         )
 
-    if idx.tz is None:
-        return idx.tz_localize("UTC")
-    return idx.tz_convert("UTC")
+    wall = idx.tz_localize(None) if idx.tz is not None else idx
+    return (wall - SERVER_HOURS_FROM_NEW_YORK).tz_localize(
+        "America/New_York", ambiguous=np.ones(len(wall), dtype=bool), nonexistent="shift_forward"
+    ).tz_convert("UTC")
 
 
 def _atr(df: pd.DataFrame, n: int = 14) -> float:
@@ -277,6 +282,8 @@ def _detect_displacement(df_m5: pd.DataFrame, direction: str, mss_idx: int, atr_
 @StrategyFactory.register("ICT_KILLZONE_JUDAS")
 class ICTKillzoneJudasStrategy(BaseStrategy):
     """ICT Kill Zone + Judas Swing strategy adapted to this bot architecture."""
+
+    MAX_SIGNALS_PER_DAY = 2  # its description says 2 a day, nothing applied it
 
     MIN_CONFIDENCE = 62.0
 

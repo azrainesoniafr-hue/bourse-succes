@@ -20,6 +20,8 @@ class SMCICTLiquidityStrategy(BaseStrategy):
     - Liquidity sweep detection
     - Risk:Reward optimization
     """
+
+    MAX_SIGNALS_PER_DAY = 3  # no cap of its own, inherited by the three other names
     
     def __init__(self, symbol: str, timeframe: int, parameters: Dict[str, Any] = None):
         super().__init__(symbol, timeframe, parameters)
@@ -65,6 +67,12 @@ class SMCICTLiquidityStrategy(BaseStrategy):
                 signal_enum = Signal.BUY
             elif signal_str == "SELL":
                 signal_enum = Signal.SELL
+
+            # Each variant sets min_confidence, the one thing that tells them apart: it was never read.
+            if signal_enum != Signal.HOLD and confidence < self.min_confidence:
+                return StrategySignal(signal=Signal.HOLD, confidence=confidence, reasons=[
+                    f"SMC: confidence {confidence:.0f} below {self.min_confidence}"
+                ])
             
             current_price = float(df.iloc[index]['close'])
             stop_loss = details.get('stop_loss')

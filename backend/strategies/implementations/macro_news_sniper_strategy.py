@@ -104,6 +104,9 @@ def _nearest_event(symbol: str, now_utc: datetime,
     return best
 
 
+MIN_SECONDS_AFTER_NEWS = 120
+
+
 def _symbol_currencies(symbol: str) -> List[str]:
     """Return currency codes relevant to the symbol."""
     s = symbol.upper()
@@ -213,6 +216,8 @@ class MacroNewsSniperStrategy(BaseStrategy):
     Expected RRR: 1:10 to 1:20.
     """
 
+    MAX_SIGNALS_PER_DAY = 2  # no cap of its own
+
     SUPPORTED_SYMBOLS = [
         "XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "GBPJPY",
         "EURJPY", "AUDUSD", "NZDUSD", "XAGUSD",
@@ -264,6 +269,11 @@ class MacroNewsSniperStrategy(BaseStrategy):
         meta["news_event"]  = ev_name
         meta["delta_min"]   = round(delta_s / 60, 1)
         meta["event_utc"]   = event.get("event_utc", "")
+
+        # FTMO: opening while a release is pending is gap trading, and a funded Standard account
+        # may not execute within 2 minutes of it. A spike seen before the release used to pass here.
+        if delta_s > -MIN_SECONDS_AFTER_NEWS:
+            return _hold(reasons + ["NEWS_SNIPER: waiting until 2 minutes after the release"], conf=20)
 
         # ── STEP 1: H1 pre-news bias ──────────────────────────────────────
         h1 = df_h1 if df_h1 is not None and len(df_h1) >= 210 else \
