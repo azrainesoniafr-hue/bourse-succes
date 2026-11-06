@@ -420,6 +420,20 @@ def test_histdata_is_shifted_to_server_time():
     assert df.index[0] == pd.Timestamp("2024-01-04 00:00", tz="UTC")
 
 
+def test_histdata_follows_the_server_between_the_clock_changes():
+    from strategy_validation.data_loader import CSVDataLoader
+    stamps = {
+        "20260306 100000": "2026-03-06 17:00",  # both on winter time
+        "20260310 100000": "2026-03-10 18:00",  # New York changed on the 8th, Athens not yet
+        "20260330 100000": "2026-03-30 17:00",  # both on summer time
+        "20261027 100000": "2026-10-27 18:00",  # Athens changed back on the 25th, New York not yet
+        "20261103 100000": "2026-11-03 17:00",  # both back
+    }
+    raw = "".join(f"{k};1.1;1.2;1.0;1.15;0\n" for k in stamps).encode()
+    df = CSVDataLoader()._parse_histdata_csv(raw)
+    assert sorted(df.index) == sorted(pd.Timestamp(v, tz="UTC") for v in stamps.values())
+
+
 def test_qnn_validation_model_is_separate_from_live():
     import numpy as np
     from strategies.implementations import qnn_regime_strategy as q

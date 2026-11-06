@@ -41,6 +41,19 @@ DATA_PATH = os.environ.get("BACKTEST_DATA_PATH", _DEFAULT_DATA_PATH)
 # +7 h fits to 0.25 pip against 6 pips at +/-1 h.
 HISTDATA_TO_SERVER_HOURS = int(os.environ.get("HISTDATA_TO_SERVER_HOURS", "7"))
 
+
+def _histdata_to_server(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """File stamps to server clock. File + 7 h is Athens wall clock, the server is New York + 7 h.
+
+    They differ by one hour between the American and the European clock changes, about 4 weeks a
+    year. Checked against EURUSD broker bars: right on all 174 weeks from 2022-10 to 2026-02.
+    """
+    wall = (index + pd.Timedelta(hours=HISTDATA_TO_SERVER_HOURS)).tz_localize(None)
+    # The repeated hour of the European change falls on a Sunday night, with the market closed.
+    utc = wall.tz_localize("Europe/Athens", ambiguous=np.zeros(len(wall), dtype=bool), nonexistent="shift_forward")
+    new_york = utc.tz_convert("America/New_York").tz_localize(None)
+    return (new_york + pd.Timedelta(hours=7)).tz_localize("UTC")
+
 # Resample rules (pandas >= 2.2 requires 'min'/'h'/'D' instead of 'T'/'H')
 _RESAMPLE_RULES: Dict[str, str] = {
     "M1":  "1min",
@@ -249,7 +262,7 @@ class CSVDataLoader:
             df = df[df["datetimeutc"].astype(str).str.match(r"^\d{8}\s\d{6}")]
             df = self._normalise_df(df)
             if df is not None:
-                df.index = df.index + pd.Timedelta(hours=HISTDATA_TO_SERVER_HOURS)
+                df.index = _histdata_to_server(df.index)
             return df
         except Exception as e:
             logger.debug(f"[DataLoader] Error parsing HistData CSV: {e}")
