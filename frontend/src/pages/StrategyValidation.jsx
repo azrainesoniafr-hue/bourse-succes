@@ -504,13 +504,18 @@ export default function StrategyValidation() {
             ) : (
               <span>
                 Backtest overfitting (PBO):{" "}
-                <span className={pbo.pbo >= 0.5 ? "text-red-400 font-semibold" : pbo.pbo < 0.25 ? "text-emerald-400 font-semibold" : "text-amber-400 font-semibold"}>
+                <span className={pbo.pbo >= 0.5 ? "text-red-400 font-semibold" : "text-slate-100 font-semibold"}>
                   {(pbo.pbo * 100).toFixed(0)}%
                 </span>
                 . The pair ranked best on half of the weeks finished in the lower half on the other weeks that often,
-                and lost money there in {(pbo.best_loses_out_of_sample * 100).toFixed(0)}% of the {pbo.splits} splits
+                and lost money there in{" "}
+                <span className={pbo.best_loses_out_of_sample >= 0.5 ? "text-red-400 font-semibold" : "text-emerald-400 font-semibold"}>
+                  {(pbo.best_loses_out_of_sample * 100).toFixed(0)}%
+                </span>{" "}
+                of the {pbo.splits} splits
                 ({pbo.trials} pairs with at least 30 trades, {pbo.periods} weeks). Pure noise gives about 50%, and one
                 measure varies widely, roughly 25% to 75% with 200 pairs and more with fewer: a value in that range proves nothing.
+                A low PBO only says the ranking persists, which also happens when most pairs keep losing: read the money lost with it.
               </span>
             )}
           </CardContent>

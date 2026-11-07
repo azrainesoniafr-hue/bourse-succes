@@ -152,7 +152,8 @@ def compute_pbo(returns: np.ndarray, n_parts: int = 16) -> Dict[str, Any]:
     Every half of the periods picks its best pair: how often does that pair end in the lower
     half of the pairs on the other half? About 0.5 means the ranking says nothing. One measure is
     noisy: on pure noise it ranged from 0.26 to 0.74 with 200 pairs and 320 weeks, so a value under
-    0.5 proves nothing alone.
+    0.5 proves nothing alone. Nor does a low one: losers staying losers keep the ranking stable while
+    the best pair still loses money, which best_loses_out_of_sample shows (0.06 and 0.63 on 2026-11-07).
     """
     arr = np.asarray(returns, dtype=float)
     periods, trials = arr.shape
