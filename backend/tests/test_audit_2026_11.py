@@ -1449,6 +1449,24 @@ def test_swap_amount_follows_side_lots_and_mode():
     assert swap_amount("NOT_LISTED", "buy", 1.0, *night) == 0.0
 
 
+def test_swap_follows_the_price_and_the_rates_of_the_time():
+    from backtesting.engine import SWAP_REF_PRICE, _policy_rate, swap_amount
+
+    night = ("2026-11-03 12:00", "2026-11-04 12:00")  # a Tuesday night, the week the table was read
+    ref = SWAP_REF_PRICE["XAUUSD"]
+    assert swap_amount("XAUUSD", "buy", 1.0, *night, price=ref) == -59.96
+    assert swap_amount("XAUUSD", "buy", 1.0, *night, price=ref / 2) == -29.98
+    assert swap_amount("XAUUSD", "buy", 1.0, *night) == -59.96  # no price: the table, as before
+    assert _policy_rate("USD", "2021-06-15") == 0.00125 and _policy_rate("USD", "2026-11-04") == 0.03875
+    assert _policy_rate("XAU", "2021-06-15") is None
+    old = ("2021-06-15 12:00", "2021-06-16 12:00")  # the dollar at 0.125 % instead of 3.875 %
+    carry = 1800.0 * 100 / 360 * (0.03875 - 0.00125)  # a lot of 100 oz at 1 800 $
+    assert swap_amount("XAUUSD", "buy", 1.0, *old, price=1800.0) == pytest.approx(-59.96 * 1800 / ref + carry, abs=0.01)
+    assert swap_amount("XAUUSD", "sell", 1.0, *old, price=1800.0) == pytest.approx(-4.20 * 1800 / ref - carry, abs=0.01)
+    eur = swap_amount("EURUSD", "buy", 1.0, *old, price=1.2)
+    assert eur == pytest.approx(-10.06 * 1.2 / SWAP_REF_PRICE["EURUSD"] + 1.2e5 / 360 * ((0.0 - 0.00125) - (0.025 - 0.03875)), abs=0.01)
+
+
 def test_server_midnight_is_the_new_york_rollover_in_winter_and_summer():
     from datetime import datetime, timezone
     from backtesting.engine import server_time
@@ -1463,13 +1481,15 @@ def test_validation_and_backtest_book_the_swap():
                 "entry_time": pd.Timestamp("2024-01-08 10:00", tz="UTC")}
     flat, _ = validator._calc_pnl(position, 2000.0, 10.0)
     held, _ = validator._calc_pnl(position, 2000.0, 10.0, pd.Timestamp("2024-01-09 10:00", tz="UTC"))
-    assert flat == 0.0 and held == -59.96
+    from backtesting.engine import swap_amount
+    night = (position["entry_time"], pd.Timestamp("2024-01-09 10:00", tz="UTC"))
+    assert flat == 0.0 and held == swap_amount("XAUUSD", "buy", 1.0, *night, 2000.0) < 0
 
     pos = long_position()
     pos["entry_time"] = pd.Timestamp("2024-01-08 10:00")
     with_swap, _ = engine()._close_position_realistic(dict(pos), 1.1100, pd.Timestamp("2024-01-09 10:00"), "tp", SWAP_CFG(True))
     without, _ = engine()._close_position_realistic(dict(pos), 1.1100, pd.Timestamp("2024-01-09 10:00"), "tp", SWAP_CFG(False))
-    assert with_swap.swap == round(-10.06 * pos["lot_size"], 2)
+    assert with_swap.swap == swap_amount("EURUSD", "buy", pos["lot_size"], pos["entry_time"], pd.Timestamp("2024-01-09 10:00"), pos["entry_price"]) < 0
     assert with_swap.pnl == pytest.approx(without.pnl + with_swap.swap)
 
 
@@ -1480,7 +1500,7 @@ def test_paper_close_charges_the_swap_to_balance_and_trade():
     now = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)  # Tuesday
     pos = {"symbol": "EURUSD", "action": "BUY", "volume": 2.0, "entry_price": 1.1,
            "opened_at": (now - timedelta(days=1)).isoformat()}
-    assert _position_swap(pos, now) == -20.12
+    assert _position_swap(pos, now) == round(-10.06 * 1.1 / 1.12165 * 2, 2)  # today's rates, at its own price
     assert _position_swap({**pos, "opened_at": None}, now) == 0.0
 
 

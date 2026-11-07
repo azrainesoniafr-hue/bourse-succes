@@ -10,6 +10,9 @@ Key features:
   - High/Low intra-bar SL/TP hit detection
 """
 import asyncio
+import csv
+from bisect import bisect_right
+from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 import importlib
@@ -71,9 +74,8 @@ def commission_per_lot(symbol: str) -> float:
 
 
 # Swap in dollars per lot per night (long, short). Read 2026-11-05 from the FTMO terminal:
-# swap points x tick value. Positive is paid to the account.
-# shortcut: today's rates over the whole history, rates were different in 2020-2021;
-# upgrade if the broker's past swaps can be found.
+# swap points x tick value. Positive is paid to the account. swap_amount moves these figures with
+# the price and the central bank rates of the time, see SWAP_REF_PRICE.
 SWAP_PER_LOT: Dict[str, Tuple[float, float]] = {
     "EURUSD": (-10.06, 0.40), "GBPUSD": (-4.88, -5.04), "AUDUSD": (-2.57, -6.37), "NZDUSD": (-4.67, -0.09),
     "USDCAD": (0.41, -7.45), "USDCHF": (2.30, -16.18), "USDJPY": (2.16, -11.03), "EURJPY": (0.81, -6.50),
@@ -82,6 +84,46 @@ SWAP_PER_LOT: Dict[str, Tuple[float, float]] = {
     "USOIL.cash": (0.91, -5.20), "UKOIL.cash": (5.07, -23.36),
 }
 BTC_SWAP_PCT_PER_YEAR = -30.0  # BTCUSD is charged as interest on the position value, both ways
+
+# Closes of 2026-11-05, the day SWAP_PER_LOT was read. A swap is a rate on the position's value: a fixed
+# figure per lot charged 2013 gold or Nasdaq lots, worth a third of today's, as if they were today's.
+SWAP_REF_PRICE: Dict[str, float] = {
+    "EURUSD": 1.12165, "GBPUSD": 1.34477, "AUDUSD": 0.69261, "NZDUSD": 0.55925, "USDCAD": 1.40185,
+    "USDCHF": 0.81662, "USDJPY": 157.704, "EURJPY": 176.886, "GBPJPY": 212.075, "AUDJPY": 109.228,
+    "XAUUSD": 4087.62, "XAGUSD": 51.749, "US30.cash": 51268.43, "US100.cash": 26511.04, "US500.cash": 7327.23,
+    "USOIL.cash": 91.461, "UKOIL.cash": 102.484,
+}
+SWAP_REF_TIME = pd.Timestamp("2026-11-05")
+_RATE_AREAS = {"USD": "US", "EUR": "XM", "GBP": "GB", "JPY": "JP", "AUD": "AU", "NZD": "NZ", "CAD": "CA", "CHF": "CH"}
+
+
+def _load_policy_rates() -> Dict[str, Tuple[List[str], List[float]]]:
+    with open(Path(__file__).resolve().parent.parent / "config" / "policy_rates.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(line for line in f if not line.startswith("#")))
+    months = [row["month"] for row in rows]
+    return {area: (months, [float(row[area]) / 100.0 for row in rows]) for area in rows[0] if area != "month"}
+
+
+_POLICY_RATES = _load_policy_rates()
+
+
+def _policy_rate(currency: Optional[str], when) -> Optional[float]:
+    """Policy rate of a currency's central bank, as known at that time: a month's figure counts from the next month."""
+    area = _RATE_AREAS.get(currency or "")
+    if area is None:
+        return None
+    months, values = _POLICY_RATES[area]
+    known = (pd.Timestamp(when) - pd.DateOffset(months=1)).strftime("%Y-%m")
+    return values[max(bisect_right(months, known) - 1, 0)]
+
+
+def _rate_gap(symbol: str, when) -> float:
+    """Base minus quote rate. Metals, indices and oil earn no rate of their own: minus the dollar rate."""
+    base, quote = (symbol[:3], symbol[3:6]) if len(symbol) == 6 and symbol.isalpha() else (None, "USD")
+    quote_rate = _policy_rate(quote, when)
+    if quote_rate is None:
+        return 0.0
+    return (_policy_rate(base, when) or 0.0) - quote_rate
 
 
 def rollover_charges(symbol: str, opened, closed) -> int:
@@ -101,8 +143,16 @@ def swap_amount(symbol: str, direction: str, lots: float, opened, closed, price:
     if symbol == "BTCUSD":
         per_lot = price * BTC_SWAP_PCT_PER_YEAR / 100.0 / 360.0
     else:
+        buying = direction.lower() == "buy"
         long_swap, short_swap = SWAP_PER_LOT.get(symbol, (0.0, 0.0))
-        per_lot = long_swap if direction.lower() == "buy" else short_swap
+        per_lot = long_swap if buying else short_swap
+        ref_price = SWAP_REF_PRICE.get(symbol)
+        if price and ref_price:
+            # Today's rate on the position's value, moved by how far that month's rates stood from today's.
+            spec = SYMBOL_EXECUTION.get(symbol, DEFAULT_EXECUTION)
+            notional = price * spec["pip_value_per_lot"] / spec["pip_size"]
+            gap = _rate_gap(symbol, opened) - _rate_gap(symbol, SWAP_REF_TIME)
+            per_lot = per_lot * price / ref_price + (1 if buying else -1) * notional / 360.0 * gap
     return round(rollover_charges(symbol, opened, closed) * per_lot * lots, 2)
 
 
