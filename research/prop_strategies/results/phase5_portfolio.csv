@@ -1,0 +1,4 @@
+portfolio,risk,p_phase1,p_passed,median_days_to_pass,p_daily_loss,p_max_loss,p_kill_global,p_unfinished
+ibs US100 + nr7 USDJPY + donchian GBPJPY + ttm_squeeze XAUUSD,0.25,0.822,0.71,942.0,0.0,0.0,0.064,0.226
+ibs US100 + nr7 USDJPY + donchian GBPJPY + ttm_squeeze XAUUSD,0.5,0.732,0.538,413.0,0.0,0.0,0.394,0.068
+ibs US100 + nr7 USDJPY + donchian GBPJPY + ttm_squeeze XAUUSD,0.75,0.702,0.522,232.0,0.0,0.0,0.464,0.014

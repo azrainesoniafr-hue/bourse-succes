@@ -1,0 +1,124 @@
+{
+ "n_trials": 2604,
+ "sr_std_daily": 0.07036300454027758,
+ "configs": {
+  "EURUSD": {
+   "nr7": {
+    "setup": "nr7",
+    "sl": "far",
+    "rr": null,
+    "start": 1
+   },
+   "supertrend": {
+    "atr": 10,
+    "mult": 3.0,
+    "tf": "1h"
+   }
+  },
+  "GBPUSD": {
+   "nr7": {
+    "setup": "inside",
+    "sl": "far",
+    "rr": 2.0,
+    "start": 9
+   },
+   "donchian": {
+    "n": 20,
+    "sl_atr": 3.0,
+    "tf": "4h"
+   }
+  },
+  "USDJPY": {
+   "nr7": {
+    "setup": "inside",
+    "sl": "mid",
+    "rr": null,
+    "start": 1
+   },
+   "williams_vb": {
+    "k": 0.3,
+    "sl": "half",
+    "rr": null,
+    "start": 1
+   },
+   "ema_cross_adx": {
+    "fast": 10,
+    "slow": 50,
+    "adx": 0,
+    "sl_atr": 2.0,
+    "rr": null
+   },
+   "supertrend": {
+    "atr": 14,
+    "mult": 4.0,
+    "tf": "1h"
+   },
+   "ttm_squeeze": {
+    "kc": 1.5,
+    "sl_atr": 1.5,
+    "rr": null,
+    "tf": "1h"
+   }
+  },
+  "GBPJPY": {
+   "nr7": {
+    "setup": "inside",
+    "sl": "far",
+    "rr": null,
+    "start": 1
+   },
+   "ema_cross_adx": {
+    "fast": 10,
+    "slow": 100,
+    "adx": 0,
+    "sl_atr": 2.0,
+    "rr": null
+   },
+   "donchian": {
+    "n": 100,
+    "sl_atr": 3.0,
+    "tf": "1h"
+   },
+   "supertrend": {
+    "atr": 10,
+    "mult": 4.0,
+    "tf": "4h"
+   }
+  },
+  "XAUUSD": {
+   "donchian": {
+    "n": 20,
+    "sl_atr": 3.0,
+    "tf": "4h"
+   },
+   "ibs": {
+    "thr": 0.1,
+    "exit": "ibs",
+    "sl_atr": 2.0,
+    "sides": "long"
+   },
+   "ttm_squeeze": {
+    "kc": 1.0,
+    "sl_atr": 2.5,
+    "rr": null,
+    "tf": "1h"
+   }
+  },
+  "US100": {
+   "ibs": {
+    "thr": 0.2,
+    "exit": "ibs",
+    "sl_atr": 2.0,
+    "sides": "long"
+   }
+  },
+  "US500": {
+   "ibs": {
+    "thr": 0.1,
+    "exit": "next",
+    "sl_atr": 3.0,
+    "sides": "long"
+   }
+  }
+ }
+}

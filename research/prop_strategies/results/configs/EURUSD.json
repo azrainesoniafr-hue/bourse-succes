@@ -1,0 +1,51 @@
+{
+ "nr7": {
+  "parametres": "{'setup': 'nr7', 'sl': 'far', 'rr': None, 'start': 1}",
+  "verdict": "rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais ; perd sur le test final ; moins d'un challenge sur deux réussi",
+  "walk_forward_2013_2023": {
+   "trades": 399,
+   "esperance_r": 0.027215022731440285,
+   "profit_factor": 1.064597837668351,
+   "max_dd_r": 14.92141548580673,
+   "deflated_sharpe": 3.765114766945409e-38
+  },
+  "test_2023_2026": {
+   "trades": 113,
+   "esperance_r": -0.031672957132407926,
+   "profit_factor": 0.908168791341529,
+   "p_value": 0.660965071408835
+  },
+  "challenge_ftmo": {
+   "risque_0.5": {
+    "reussite": 0.0,
+    "jours_medians": NaN
+   },
+   "risque_0.75": {
+    "reussite": 0.32,
+    "jours_medians": 2672.0
+   },
+   "risque_1.0": {
+    "reussite": 0.444,
+    "jours_medians": 1765.5
+   }
+  }
+ },
+ "supertrend": {
+  "parametres": "{'atr': 10, 'mult': 3.0, 'tf': '1h'}",
+  "verdict": "rejetée : espérance walk-forward négative ; Deflated Sharpe 0.000 < 0,95 sur 2604 essais ; perd sur le test final",
+  "walk_forward_2013_2023": {
+   "trades": 770,
+   "esperance_r": -0.020376441411518363,
+   "profit_factor": 0.9545135319126502,
+   "max_dd_r": 46.75733084972964,
+   "deflated_sharpe": 7.306122331945839e-41
+  },
+  "test_2023_2026": {
+   "trades": 422,
+   "esperance_r": -0.07759465934011792,
+   "profit_factor": 0.8419971096686636,
+   "p_value": 0.8938407613767867
+  },
+  "challenge_ftmo": {}
+ }
+}

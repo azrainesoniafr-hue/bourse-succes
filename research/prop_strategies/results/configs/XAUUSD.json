@@ -1,0 +1,82 @@
+{
+ "donchian": {
+  "parametres": "{'n': 20, 'sl_atr': 3.0, 'tf': '4h'}",
+  "verdict": "rejetée : espérance walk-forward négative ; Deflated Sharpe 0.000 < 0,95 sur 2604 essais",
+  "walk_forward_2013_2023": {
+   "trades": 475,
+   "esperance_r": -0.05349507248783096,
+   "profit_factor": 0.9128497938579595,
+   "max_dd_r": 45.64473058097703,
+   "deflated_sharpe": 2.5190088441941804e-39
+  },
+  "test_2023_2026": {
+   "trades": 124,
+   "esperance_r": 0.12080374649096977,
+   "profit_factor": 1.333555678687214,
+   "p_value": 0.1477714312873548
+  },
+  "challenge_ftmo": {}
+ },
+ "ibs": {
+  "parametres": "{'thr': 0.1, 'exit': 'ibs', 'sl_atr': 2.0, 'sides': 'long'}",
+  "verdict": "rejetée : espérance walk-forward négative ; Deflated Sharpe 0.000 < 0,95 sur 2604 essais ; perd sur le test final ; moins d'un challenge sur deux réussi",
+  "walk_forward_2013_2023": {
+   "trades": 382,
+   "esperance_r": -0.001427030486813476,
+   "profit_factor": 0.9913808899728878,
+   "max_dd_r": 8.77239565627202,
+   "deflated_sharpe": 2.5410600872770815e-40
+  },
+  "test_2023_2026": {
+   "trades": 45,
+   "esperance_r": -0.055583919671103904,
+   "profit_factor": 0.7787439069109711,
+   "p_value": 0.7456603464245984
+  },
+  "challenge_ftmo": {
+   "risque_0.5": {
+    "reussite": 0.0,
+    "jours_medians": NaN
+   },
+   "risque_0.75": {
+    "reussite": 0.0,
+    "jours_medians": NaN
+   },
+   "risque_1.0": {
+    "reussite": 0.0,
+    "jours_medians": NaN
+   }
+  }
+ },
+ "ttm_squeeze": {
+  "parametres": "{'kc': 1.0, 'sl_atr': 2.5, 'rr': None, 'tf': '1h'}",
+  "verdict": "rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais ; moins d'un challenge sur deux réussi",
+  "walk_forward_2013_2023": {
+   "trades": 609,
+   "esperance_r": 0.03926082771940743,
+   "profit_factor": 1.068007696986868,
+   "max_dd_r": 29.91827548244176,
+   "deflated_sharpe": 8.119575242181141e-39
+  },
+  "test_2023_2026": {
+   "trades": 56,
+   "esperance_r": 0.3712512791508945,
+   "profit_factor": 2.040595262531398,
+   "p_value": 0.05395286493560723
+  },
+  "challenge_ftmo": {
+   "risque_0.5": {
+    "reussite": 0.39,
+    "jours_medians": 1721.0
+   },
+   "risque_0.75": {
+    "reussite": 0.148,
+    "jours_medians": 741.0
+   },
+   "risque_1.0": {
+    "reussite": 0.156,
+    "jours_medians": 632.0
+   }
+  }
+ }
+}

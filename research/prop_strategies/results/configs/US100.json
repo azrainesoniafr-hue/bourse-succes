@@ -1,0 +1,33 @@
+{
+ "ibs": {
+  "parametres": "{'thr': 0.2, 'exit': 'ibs', 'sl_atr': 2.0, 'sides': 'long'}",
+  "verdict": "rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais",
+  "walk_forward_2013_2023": {
+   "trades": 471,
+   "esperance_r": 0.05475932973905678,
+   "profit_factor": 1.354547189863396,
+   "max_dd_r": 6.102759444001155,
+   "deflated_sharpe": 2.5486268787765407e-26
+  },
+  "test_2023_2026": {
+   "trades": 91,
+   "esperance_r": 0.18402187562813818,
+   "profit_factor": 2.164389389510596,
+   "p_value": 0.04239023545089549
+  },
+  "challenge_ftmo": {
+   "risque_0.5": {
+    "reussite": 0.568,
+    "jours_medians": 2982.0
+   },
+   "risque_0.75": {
+    "reussite": 0.796,
+    "jours_medians": 1683.5
+   },
+   "risque_1.0": {
+    "reussite": 0.91,
+    "jours_medians": 1372.0
+   }
+  }
+ }
+}

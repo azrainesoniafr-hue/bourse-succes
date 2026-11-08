@@ -1,0 +1,183 @@
+# Recherche de stratégies pour challenge FTMO 2-Step, 2026-11-08
+
+Recherche faite d'après le cahier des charges du propriétaire. Backtests seulement, rien n'est branché sur le bot.
+Code, données et résultats : `research/prop_strategies/` dans le dépôt. Chaque chiffre de ce rapport est lu dans les CSV produits par le code.
+
+## Verdict
+
+**Aucune stratégie ne passe tous les filtres fixés avant les résultats.** 58 stratégies recensées, 15 codées, testées sur 7 symboles avec 2604 réglages au total. 18 paires stratégie-symbole sur 105 passent le filtre de base. Le walk-forward en garde quelques-unes de positives, mais aucune ne survit à la correction pour le nombre d'essais (Deflated Sharpe sous 0,95, même avec les hypothèses les plus clémentes). Les deux plus solides (IBS sur le Nasdaq, NR7 sur l'USD/JPY) mettent plusieurs années à réussir un challenge entre 0,5 et 1 % de risque.
+
+## Méthode
+
+- **Données :** barres M1 HistData de janvier 2012 à octobre 2026, regroupées en M15 sur l'horloge du serveur (New York + 7 h). 1 à 3 jours ouvrés manquants par an (jours fériés), voir `data_quality.csv`. US30 exclu : 15 mois d'historique seulement.
+- **Coûts :** écart du bot, relevé heure par heure à l'écart moyen mesuré sur les barres MT5 de FTMO (jusqu'à 8 à 20 fois plus large à minuit serveur sur le forex), glissement, commission de 6 $ par lot sur forex et or, swap aux prix et taux de l'époque.
+- **Exécution :** signal sur bougie fermée, ordre au marché à l'ouverture suivante, ou ordre stop ou limite à un niveau connu avant. Stop obligatoire, stop d'abord quand stop et objectif tombent dans la même bougie. Pas d'entrée dans les bougies de 08:30 et 10:00 New York, ni de 14:00 les jours de Fed (approximation de la règle des news à ±2 min).
+- **Contrôles du moteur :** tests sur des cas calculables à la main, test de look-ahead (signaux identiques sur données coupées), horloge vérifiée sur les pics de 08:30 et 09:30 New York.
+- **Découpage :** in-sample 2012-01-02 → 2020-11-24, validation → 2023-11-12, test final → 2026-10-31, lu une seule fois à la fin. Walk-forward dans 2012-2023 : 12 mois pour choisir, 3 mois pour trader. Choix d'une zone stable (score moyen du réglage et de ses voisins), jamais du pic.
+- **Challenge :** départs tirés au hasard, ordre réel des trades hors échantillon, +10 % puis +5 %, 4 jours minimum, 5 % par jour et 10 % au total avec la pire excursion du trade ouvert, coupe-circuit à 4 % par jour et 8 % au total.
+
+## Phase 1 : recensement
+
+58 stratégies, détail dans [[Recensement-strategies-propfirm-2026-11-08]] et `strategy_census.csv`. Niveau de preuve : 21 chiffrées, 5 sur témoignage, 32 théoriques. Les taux de réussite et RR des sites marketing ne sont comptés nulle part comme preuve.
+
+## Phase 3 : réglages par défaut, in-sample 2012-2020
+
+Réglages publiés ou habituels, fixés avant le calcul. Gardée si au moins 200 trades et espérance positive après coûts.
+
+| Paire | Trades | Espérance (R) | Profit factor | Drawdown max (R) | Pire jour (R) | Sharpe | Espérance validation |
+|---|---|---|---|---|---|---|---|
+| nr7 EURUSD | 325 | +0,047 | 1,13 | 16,2 | -1,21 | 0,25 | +0,078 |
+| nr7 GBPUSD | 325 | +0,044 | 1,12 | 13,6 | -1,35 | 0,27 | -0,148 |
+| nr7 USDJPY | 337 | +0,064 | 1,18 | 10,0 | -1,18 | 0,36 | +0,152 |
+| nr7 GBPJPY | 329 | +0,036 | 1,10 | 16,7 | -1,07 | 0,23 | +0,066 |
+| williams_vb USDJPY | 1587 | +0,016 | 1,03 | 45,9 | -1,69 | 0,14 | +0,024 |
+| ema_cross_adx USDJPY | 376 | +0,102 | 1,15 | 32,5 | -2,53 | 0,31 | -0,086 |
+| ema_cross_adx GBPJPY | 374 | +0,065 | 1,09 | 46,5 | -2,89 | 0,20 | +0,003 |
+| donchian GBPUSD | 428 | +0,062 | 1,11 | 16,9 | -2,03 | 0,24 | -0,209 |
+| donchian GBPJPY | 414 | +0,139 | 1,26 | 22,6 | -2,04 | 0,44 | -0,041 |
+| donchian XAUUSD | 405 | +0,079 | 1,14 | 16,7 | -2,11 | 0,26 | +0,079 |
+| supertrend EURUSD | 1226 | +0,005 | 1,01 | 53,1 | -3,07 | 0,13 | -0,032 |
+| supertrend USDJPY | 1244 | +0,010 | 1,02 | 56,8 | -2,83 | 0,15 | +0,034 |
+| supertrend GBPJPY | 1216 | +0,005 | 1,01 | 61,3 | -2,74 | 0,16 | +0,047 |
+| ibs XAUUSD | 368 | +0,008 | 1,08 | 4,9 | -1,00 | 0,16 | -0,042 |
+| ibs US100 | 319 | +0,028 | 1,18 | 6,1 | -1,11 | 0,38 | +0,044 |
+| ibs US500 | 331 | +0,034 | 1,24 | 4,8 | -1,02 | 0,47 | +0,014 |
+| ttm_squeeze USDJPY | 1045 | +0,047 | 1,13 | 30,8 | -2,25 | 0,44 | +0,091 |
+| ttm_squeeze XAUUSD | 1106 | +0,098 | 1,27 | 42,2 | -2,83 | 0,68 | +0,019 |
+
+Les 87 autres paires sont éliminées. Toutes les familles intraday de session (Silver Bullet, Turtle Soup, cassure asiatique, ORB New York, scalping de nuit, Bollinger) perdent sur tous les symboles avec les réglages par défaut, souvent dès avant commission.
+
+## Phase 4 : walk-forward par symbole et test final
+
+Walk-forward : réglage rechoisi chaque trimestre, seuls les trimestres hors échantillon comptent (2013-2023). Réglage final choisi sur 2012-2023, puis lu une fois sur le test 2023-2026.
+
+| Paire | Réglage final | WF trades | WF espérance | WF p | Réglages différents choisis | In-sample | Validation | Test trades | Test espérance | Test p |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ibs US100 | `{'thr': 0.2, 'exit': 'ibs', 'sl_atr': 2.0, 'sides': 'long'}` | 471 | +0,055 | 0,006 | 12 sur 38 trimestres | +0,077 | +0,086 | 91 | +0,184 | 0,042 |
+| nr7 USDJPY | `{'setup': 'inside', 'sl': 'mid', 'rr': None, 'start': 1}` | 431 | +0,132 | 0,026 | 18 sur 43 trimestres | +0,219 | +0,309 | 117 | +0,123 | 0,160 |
+| donchian GBPJPY | `{'n': 100, 'sl_atr': 3.0, 'tf': '1h'}` | 565 | +0,144 | 0,065 | 6 sur 36 trimestres | +0,133 | +0,023 | 158 | -0,119 | 0,802 |
+| williams_vb USDJPY | `{'k': 0.3, 'sl': 'half', 'rr': None, 'start': 1}` | 1649 | +0,024 | 0,239 | 18 sur 35 trimestres | +0,042 | +0,031 | 702 | +0,062 | 0,110 |
+| ttm_squeeze XAUUSD | `{'kc': 1.0, 'sl_atr': 2.5, 'rr': None, 'tf': '1h'}` | 609 | +0,039 | 0,280 | 15 sur 38 trimestres | +0,200 | -0,066 | 56 | +0,371 | 0,054 |
+| nr7 EURUSD | `{'setup': 'nr7', 'sl': 'far', 'rr': None, 'start': 1}` | 399 | +0,027 | 0,306 | 20 sur 41 trimestres | +0,047 | +0,078 | 113 | -0,032 | 0,661 |
+| supertrend GBPJPY | `{'atr': 10, 'mult': 4.0, 'tf': '4h'}` | 848 | +0,000 | 0,499 | 8 sur 40 trimestres | +0,148 | -0,098 | 81 | -0,139 | 0,891 |
+| ibs XAUUSD | `{'thr': 0.1, 'exit': 'ibs', 'sl_atr': 2.0, 'sides': 'long'}` | 382 | -0,001 | 0,525 | 11 sur 31 trimestres | +0,025 | -0,029 | 45 | -0,056 | 0,746 |
+| nr7 GBPJPY | `{'setup': 'inside', 'sl': 'far', 'rr': None, 'start': 1}` | 393 | -0,006 | 0,552 | 16 sur 39 trimestres | +0,066 | +0,121 | 109 | -0,063 | 0,800 |
+| ibs US500 | `{'thr': 0.1, 'exit': 'next', 'sl_atr': 3.0, 'sides': 'long'}` | 419 | -0,005 | 0,579 | 11 sur 37 trimestres | +0,046 | -0,001 | 57 | +0,027 | 0,266 |
+| supertrend EURUSD | `{'atr': 10, 'mult': 3.0, 'tf': '1h'}` | 770 | -0,020 | 0,677 | 8 sur 27 trimestres | +0,005 | -0,032 | 422 | -0,078 | 0,894 |
+| nr7 GBPUSD | `{'setup': 'inside', 'sl': 'far', 'rr': 2.0, 'start': 9}` | 404 | -0,024 | 0,663 | 22 sur 40 trimestres | +0,065 | -0,068 | 104 | -0,038 | 0,691 |
+| ema_cross_adx GBPJPY | `{'fast': 10, 'slow': 100, 'adx': 0, 'sl_atr': 2.0, 'rr': None}` | 593 | -0,068 | 0,798 | 18 sur 43 trimestres | +0,235 | +0,000 | 340 | -0,217 | 0,970 |
+| donchian XAUUSD | `{'n': 20, 'sl_atr': 3.0, 'tf': '4h'}` | 475 | -0,053 | 0,733 | 8 sur 30 trimestres | +0,062 | +0,086 | 124 | +0,121 | 0,148 |
+| ema_cross_adx USDJPY | `{'fast': 10, 'slow': 50, 'adx': 0, 'sl_atr': 2.0, 'rr': None}` | 708 | -0,065 | 0,812 | 20 sur 42 trimestres | +0,015 | +0,055 | 408 | +0,121 | 0,142 |
+| donchian GBPUSD | `{'n': 20, 'sl_atr': 3.0, 'tf': '4h'}` | 521 | -0,069 | 0,829 | 7 sur 29 trimestres | +0,052 | -0,133 | 142 | -0,084 | 0,838 |
+| supertrend USDJPY | `{'atr': 14, 'mult': 4.0, 'tf': '1h'}` | 898 | -0,040 | 0,832 | 9 sur 37 trimestres | -0,024 | +0,097 | 264 | +0,101 | 0,107 |
+| ttm_squeeze USDJPY | `{'kc': 1.5, 'sl_atr': 1.5, 'rr': None, 'tf': '1h'}` | 868 | -0,072 | 0,931 | 17 sur 41 trimestres | +0,055 | +0,143 | 357 | +0,194 | 0,050 |
+
+**Multiplicité :** Deflated Sharpe à 0,000 pour toutes les paires avec N = 2604 et la dispersion réelle des Sharpe des essais (0,0704 par jour). Hypothèse la plus clémente (dispersion due au seul bruit d'estimation, 1/√T) : IBS Nasdaq 0,92 avec 18 essais, 0,71 avec 105, 0,27 avec 2 604 ; NR7 USD/JPY 0,64, 0,34 et 0,07. Toujours sous 0,95.
+
+**Stabilité :** le walk-forward change de réglage presque chaque trimestre (colonne « réglages différents »), signe que l'optimum suit le bruit. Cartes de chaleur : `results/heatmaps/`.
+
+### Robustesse des six meilleures
+
+Espérance en R du réglage final.
+
+| Paire | Contrôle | 2012-2023 | Test 2023-2026 |
+|---|---|---|---|
+| ibs US100 | base | +0,079 | +0,184 |
+| ibs US100 | spread x1.5, slippage x2 | +0,067 | +0,181 |
+| ibs US100 | entry 1 bar late | +0,071 | +0,180 |
+| ibs US100 | 5 voisins (moyenne) | +0,052 | +0,128 |
+| ibs US100 | same setting on US500 | +0,042 | +0,135 |
+| nr7 USDJPY | base | +0,241 | +0,123 |
+| nr7 USDJPY | spread x1.5, slippage x2 | +0,215 | +0,109 |
+| nr7 USDJPY | entry 1 bar late | +0,219 | +0,096 |
+| nr7 USDJPY | 4 voisins (moyenne) | +0,124 | +0,125 |
+| nr7 USDJPY | same setting on GBPJPY | +0,123 | -0,053 |
+| donchian GBPJPY | base | +0,105 | -0,119 |
+| donchian GBPJPY | spread x1.5, slippage x2 | +0,071 | -0,140 |
+| donchian GBPJPY | entry 1 bar late | +0,085 | -0,137 |
+| donchian GBPJPY | 3 voisins (moyenne) | +0,097 | -0,126 |
+| donchian GBPJPY | same setting on USDJPY | +0,027 | -0,151 |
+| williams_vb USDJPY | base | +0,040 | +0,062 |
+| williams_vb USDJPY | spread x1.5, slippage x2 | +0,022 | +0,046 |
+| williams_vb USDJPY | entry 1 bar late | +0,019 | +0,053 |
+| williams_vb USDJPY | 4 voisins (moyenne) | +0,022 | +0,040 |
+| williams_vb USDJPY | same setting on GBPJPY | -0,046 | +0,047 |
+| ttm_squeeze XAUUSD | base | +0,153 | +0,371 |
+| ttm_squeeze XAUUSD | spread x1.5, slippage x2 | +0,113 | +0,351 |
+| ttm_squeeze XAUUSD | entry 1 bar late | +0,124 | +0,384 |
+| ttm_squeeze XAUUSD | 4 voisins (moyenne) | +0,152 | +0,232 |
+| nr7 EURUSD | base | +0,055 | -0,032 |
+| nr7 EURUSD | spread x1.5, slippage x2 | +0,044 | -0,043 |
+| nr7 EURUSD | entry 1 bar late | +0,001 | -0,053 |
+| nr7 EURUSD | 4 voisins (moyenne) | +0,050 | -0,047 |
+| nr7 EURUSD | same setting on GBPUSD | -0,003 | +0,079 |
+
+IBS Nasdaq tient sur tous les contrôles, et apporte plus que la hausse de fond : acheter chaque jour avec les mêmes sorties donne +0,015 R sur 2013-2023 et +0,039 R sur le test, contre +0,087 R et +0,184 R pour IBS. NR7 USD/JPY tient aux coûts et au retard, pas sur le GBP/JPY pendant le test, et ses gains se concentrent sur 2021-2023 (baisse du yen).
+
+## Phase 5 : challenges FTMO et Monte Carlo
+
+Hors échantillon = trimestres du walk-forward puis test final. 500 départs au hasard par risque.
+
+| Paire | Risque | Phase 1 réussie | Deux phases réussies | Jours médians (réussites) | Arrêt coupe-circuit 8 % | Perte journalière dépassée | Perte max dépassée | Non conclu |
+|---|---|---|---|---|---|---|---|---|
+| ibs US100 | 0.5 % | 80 % | 57 % | 2982 | 0 % | 0 % | 0 % | 43 % |
+| ibs US100 | 0.75 % | 93 % | 80 % | 1683 | 0 % | 0 % | 0 % | 20 % |
+| ibs US100 | 1.0 % | 93 % | 91 % | 1372 | 0 % | 0 % | 0 % | 9 % |
+| nr7 USDJPY | 0.5 % | 77 % | 71 % | 1680 | 0 % | 0 % | 0 % | 29 % |
+| nr7 USDJPY | 0.75 % | 88 % | 67 % | 1278 | 10 % | 0 % | 0 % | 23 % |
+| nr7 USDJPY | 1.0 % | 83 % | 63 % | 656 | 19 % | 0 % | 0 % | 18 % |
+| donchian GBPJPY | 0.5 % | 54 % | 42 % | 941 | 52 % | 0 % | 0 % | 6 % |
+| donchian GBPJPY | 0.75 % | 42 % | 22 % | 413 | 77 % | 0 % | 0 % | 1 % |
+| donchian GBPJPY | 1.0 % | 39 % | 13 % | 167 | 87 % | 0 % | 0 % | 0 % |
+| williams_vb USDJPY | 0.5 % | 77 % | 29 % | 579 | 59 % | 0 % | 2 % | 10 % |
+| williams_vb USDJPY | 0.75 % | 59 % | 38 % | 348 | 47 % | 0 % | 9 % | 7 % |
+| williams_vb USDJPY | 1.0 % | 46 % | 27 % | 203 | 62 % | 8 % | 4 % | 0 % |
+| ttm_squeeze XAUUSD | 0.5 % | 52 % | 39 % | 1721 | 36 % | 0 % | 0 % | 25 % |
+| ttm_squeeze XAUUSD | 0.75 % | 48 % | 15 % | 741 | 68 % | 0 % | 0 % | 18 % |
+| ttm_squeeze XAUUSD | 1.0 % | 66 % | 16 % | 632 | 71 % | 0 % | 0 % | 13 % |
+
+**Monte Carlo** (2 000 mélanges de l'ordre des trades, sur tout l'historique hors échantillon) :
+
+| Paire | Drawdown médian (R) | Drawdown 95e percentile (R) | P(drawdown ≥ 10 %) à 0,5 % | à 1 % |
+|---|---|---|---|---|
+| ibs US100 | 5,9 | 9,1 | 0 % | 3 % |
+| nr7 USDJPY | 17,5 | 27,5 | 30 % | 100 % |
+| donchian GBPJPY | 40,7 | 63,9 | 100 % | 100 % |
+| williams_vb USDJPY | 46,0 | 72,0 | 100 % | 100 % |
+| ttm_squeeze XAUUSD | 31,3 | 49,2 | 97 % | 100 % |
+
+**Portefeuille** (ibs US100 + nr7 USDJPY + donchian GBPJPY + ttm_squeeze XAUUSD, corrélations journalières entre -0,02 et 0,01) :
+
+| Risque par trade | Deux phases réussies | Jours médians | Arrêt coupe-circuit | Non conclu |
+|---|---|---|---|---|
+| 0.25 % | 71 % | 942 | 6 % | 23 % |
+| 0.5 % | 54 % | 413 | 39 % | 7 % |
+| 0.75 % | 52 % | 232 | 46 % | 1 % |
+
+## Classement final, top 5 (walk-forward), aucune retenue
+
+| Rang | Paire et réglage | Trades hors échantillon | Espérance | Profit factor | Drawdown max (R) | Pire jour (R) | Challenge à 0,5 / 0,75 / 1 % | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| 1 | ibs US100 `{'thr': 0.2, 'exit': 'ibs', 'sl_atr': 2.0, 'sides': 'long'}` | 562 | +0,076 | 1,49 | 6,1 | -1,41 | 57 % / 80 % / 91 % | rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais |
+| 2 | nr7 USDJPY `{'setup': 'inside', 'sl': 'mid', 'rr': None, 'start': 1}` | 548 | +0,130 | 1,29 | 14,9 | -1,29 | 71 % / 67 % / 63 % | rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais |
+| 3 | donchian GBPJPY `{'n': 100, 'sl_atr': 3.0, 'tf': '1h'}` | 723 | +0,086 | 1,14 | 43,0 | -2,75 | 42 % / 22 % / 13 % | rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais ; perd sur le test final ; moins d'un challenge sur deux réussi |
+| 4 | williams_vb USDJPY `{'k': 0.3, 'sl': 'half', 'rr': None, 'start': 1}` | 2351 | +0,036 | 1,08 | 34,5 | -1,72 | 29 % / 38 % / 27 % | rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais ; moins d'un challenge sur deux réussi |
+| 5 | ttm_squeeze XAUUSD `{'kc': 1.0, 'sl_atr': 2.5, 'rr': None, 'tf': '1h'}` | 665 | +0,067 | 1,12 | 29,9 | -2,88 | 39 % / 15 % / 16 % | rejetée : Deflated Sharpe 0.000 < 0,95 sur 2604 essais ; moins d'un challenge sur deux réussi |
+
+## Fichiers
+
+- Code : `census.py`, `data_prep.py`, `engine.py`, `rules.py`, `run_backtests.py`, `analysis.py`, `phase3.py` à `phase6.py`, `robust.py`, `report.py`.
+- Paramètres par symbole : `results/configs/<SYMBOLE>.json` (réglage final et verdict de chaque paire gardée en phase 3).
+- CSV : `strategy_census.csv`, `data_quality.csv`, `phase3_baseline.csv`, `phase4_walkforward.csv`, `phase4_robustness.csv`, `phase5_challenges.csv`, `phase5_montecarlo.csv`, `phase5_correlation.csv`, `phase5_portfolio.csv`.
+- Graphiques : `results/charts/equity_oos.png`, `results/charts/montecarlo_drawdown.png`, `results/heatmaps/*.png`.
+- Données M15 et listes de trades : `data/`, hors git (reconstruites par `data_prep.py` puis `run_backtests.py`).
+
+## Limites et risques
+
+- **Données :** cotations HistData (bid), pas celles de FTMO. Pas de volume, donc VWAP, volume profile et order flow n'ont pas pu être testés. Écarts mesurés sur 13 mois seulement, appliqués à 2012-2026.
+- **Exécution :** barres M15 ; l'ordre des prix dans une bougie est inconnu (stop pris en premier, prudent). Pas de distance de stop minimale : moins de 0,5 % des trades perdent plus de 2 R, quelques-uns jusqu'à 17 R sur des stops très serrés.
+- **News :** approximation par heures fixes, sans calendrier historique ; les sorties dans la fenêtre de ±2 min ne sont pas filtrées.
+- **Surapprentissage résiduel :** les stratégies et les grilles ont été choisies par moi, qui connais l'histoire des marchés ; la grille reste un essai par réglage, et la correction de multiplicité suffit à tout rejeter.
+- **Changement de régime :** les gains de NR7 USD/JPY viennent surtout de la baisse du yen en 2021-2023 ; IBS Nasdaq n'achète que des baisses dans un indice en hausse depuis 2013.
+- **Challenge :** trades d'une même stratégie pris l'un après l'autre ; dans le portefeuille, les positions simultanées ne sont pas cumulées pour la perte journalière. Le plan d'agrandissement et les frais ne sont pas modélisés ici (voir [[Economie-FTMO-2026-11-08]]).
+- **Avant tout compte réel :** démo ou paper, puis forward test d'au moins 30 trades avec p < 0,05 et Deflated Sharpe ≥ 0,95.
