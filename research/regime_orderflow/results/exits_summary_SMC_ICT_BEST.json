@@ -1,0 +1,108 @@
+{
+ "pairs": 8,
+ "pairs_better_oos": 4,
+ "pairs_worse_oos": 4,
+ "sign_test_p": 0.63671875,
+ "median_gain_r_per_trade": 0.02671010753893118,
+ "oos_net_base": -1643.9752674236606,
+ "oos_net_chosen": -123.20313235963528,
+ "pairs_positive_oos_base": 0,
+ "pairs_positive_oos_chosen": 3,
+ "chosen_counts": {
+  "stop": {
+   "0.75": 2,
+   "1.5": 2,
+   "2.0": 2,
+   "0.5": 2
+  },
+  "target": {
+   "nan": 7,
+   "3.0": 1
+  },
+  "mgmt": {
+   "1": 4,
+   "0": 3,
+   "2": 1
+  },
+  "time": {
+   "0": 8
+  }
+ },
+ "one_axis_median_change": {
+  "stop x0.5": {
+   "is": -0.18140679048243033,
+   "oos": -0.14063530574665048,
+   "share_oos_better": 0.0
+  },
+  "stop x0.75": {
+   "is": -0.07105377117824603,
+   "oos": -0.07058533749887047,
+   "share_oos_better": 0.125
+  },
+  "stop x1.5": {
+   "is": 0.08160572740082549,
+   "oos": 0.061302331716649124,
+   "share_oos_better": 0.875
+  },
+  "stop x2": {
+   "is": 0.09506991668700189,
+   "oos": 0.12311901203740654,
+   "share_oos_better": 0.875
+  },
+  "target 1R": {
+   "is": 0.002237898707943317,
+   "oos": 0.01968913094252498,
+   "share_oos_better": 0.625
+  },
+  "target 1.5R": {
+   "is": 0.014529325481378808,
+   "oos": 0.021998757363716884,
+   "share_oos_better": 0.875
+  },
+  "target 2R": {
+   "is": 0.005077559445414895,
+   "oos": 0.022920934916876516,
+   "share_oos_better": 0.625
+  },
+  "target 3R": {
+   "is": -0.01779398115496296,
+   "oos": -0.0211006797781019,
+   "share_oos_better": 0.25
+  },
+  "no target": {
+   "is": -0.1957544650446295,
+   "oos": -0.40515886010162644,
+   "share_oos_better": 0.375
+  },
+  "break-even 1R": {
+   "is": 0.001243756903017583,
+   "oos": 0.0030322482453728344,
+   "share_oos_better": 0.5
+  },
+  "trailing 1R": {
+   "is": 0.010443779556903579,
+   "oos": 0.01901204194203439,
+   "share_oos_better": 0.75
+  },
+  "time 16 bars": {
+   "is": 0.016502083456986394,
+   "oos": 0.018579293338935224,
+   "share_oos_better": 0.75
+  },
+  "time 96 bars": {
+   "is": 0.000461870828889821,
+   "oos": 0.0019671583654793656,
+   "share_oos_better": 0.5
+  }
+ },
+ "exit_optimisation_helps": false,
+ "hold_to_stop_chosen": 7,
+ "without_hold_to_stop": {
+  "pairs": 1,
+  "better": 0,
+  "worse": 1,
+  "median_gain": -0.0686995875970562,
+  "sign_test_p": 1.0,
+  "pairs_positive_oos_chosen": 0
+ }
+}

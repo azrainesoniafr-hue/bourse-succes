@@ -22,15 +22,18 @@ def p3(x):
 
 def section_a():
     s = T.load_json("regime_summary.json")
+    rp = pd.read_csv(RES / "regime_pairs.csv")
+    n = {f: (rp.loc[rp["family"] == f, "strategy"].nunique(), rp.loc[rp["family"] == f, "symbol"].nunique()) for f in ("bot", "research")}
     rows = []
-    for fam, lab in (("bot", "27 stratégies du bot, 8 symboles"), ("research", "15 stratégies de l'étude du 08-11, 7 symboles"), ("all", "toutes")):
+    for fam, lab in (("bot", f"{n['bot'][0]} stratégies du bot, {n['bot'][1]} symboles"),
+                     ("research", f"{n['research'][0]} stratégies de l'étude du 08-11, {n['research'][1]} symboles"), ("all", "toutes")):
         x = s[fam]
         rows.append({"groupe": lab, "paires où le filtre change": x["pairs_changed_by_filter"],
                      "mieux / moins bien après": f"{x['pairs_better_oos']} / {x['pairs_worse_oos']}",
                      "gain médian par trade (R)": x["median_gain_r_per_trade"],
                      "p signe": p3(x["sign_test_p"]), "p mélange": p3(x["shuffle_null_p"]),
                      "espérance après, sans / avec filtre": f"{p3(x['oos_exp_unfiltered_pooled'])} / {p3(x['oos_exp_filtered_pooled'])}",
-                     "écart IS > hasard (p<0,05)": f"{x['gap_p_below_005']} sur {x['pairs_tested_gap']} (hasard : {x['expected_by_chance']})",
+                     "écart IS > hasard (p<0,05)": f"{x['gap_p_below_005']} sur {x['pairs_tested_gap']} (hasard : {T.fr(x['expected_by_chance'], 1)[1:]})",
                      "verdict": "aide" if x["regimes_help"] else "n'aide pas"})
     out = ["## A. Les stratégies selon le régime de marché", "",
            "Régime d'un jour : haussier si la clôture de la veille est au-dessus de la moyenne 200 jours et la 50 au-dessus de la 200, "
@@ -45,9 +48,13 @@ def section_a():
             f"total après {T.fr(x['oos_net_of_pairs_not_traded'], 0)} R. Les écarter aide, mais c'est « ne pas trader ce qui perd », "
             "pas un effet de régime.", ""]
     pr = T.pooled_by_regime(T.SMC + T.VWAP)
+    for c in pr.columns:
+        if c.startswith("n "):
+            pr[c] = pr[c].map(lambda v: "–" if pd.isna(v) else T.fr(int(v)))
     cols = ["strategy"] + [c for c in pr.columns if c != "strategy"]
     out += ["### Tes exemples : la famille SMC / ICT et VWAP", "",
-            "Espérance par trade en R, tous symboles réunis, coûts du validateur. n = nombre de trades.", "",
+            "Espérance par trade en R, tous symboles réunis, coûts du validateur. n = nombre de trades. SMC_ICT_BEST en détail "
+            "(historique de son réglage de décembre 2025, semestres, sens, sorties) : [SMC_ICT.md](SMC_ICT.md).", "",
             T.md(pr[cols].rename(columns={"strategy": "stratégie"})), ""]
     d = pd.read_csv(RES / "regime_pairs.csv")
     sub = d[d["strategy"].isin(T.SMC + T.VWAP)][["strategy", "symbol", "is_trades", "is_bull_exp", "is_bear_exp", "is_transition_exp",
@@ -82,7 +89,9 @@ def section_b():
            "jusqu'au stop, souvent des mois, et gagne surtout la dérive du marché (hausse des indices et de l'or en 2023-2026). "
            f"Sans elles : {s['without_hold_to_stop']['better']} mieux, {s['without_hold_to_stop']['worse']} moins bien, gain médian "
            f"{T.fr(s['without_hold_to_stop']['median_gain'])} R, p signe {p3(s['without_hold_to_stop']['sign_test_p'])}, paires positives "
-           f"après {s['without_hold_to_stop']['pairs_positive_oos_chosen']} (calcul ajouté après l'essai, description seulement).", "",
+           f"après {s['without_hold_to_stop']['pairs_positive_oos_chosen']} (calcul ajouté après l'essai, description seulement). "
+           "Une partie du gain des stops plus larges est mécanique : spread et commission sont fixes en prix, donc pèsent deux "
+           "fois moins en R avec un stop deux fois plus large. Cela réduit la perte, sans créer d'avantage.", "",
            "### Effet d'un seul changement par rapport aux sorties d'origine", "",
            "Médiane sur toutes les paires de la différence d'espérance par trade (R), avant et après, et part des paires améliorées après.", ""]
     rows = [{"changement": k, "avant": v["is"], "après": v["oos"], "paires améliorées après": pct(v["share_oos_better"])}
@@ -166,6 +175,7 @@ def main():
     s = T.load_json("regime_summary.json")["all"]
     e = T.load_json("exits_summary.json")
     te = pd.read_csv(RES / "of_test.csv")
+    n_bot = pd.read_csv(RES / "regime_pairs.csv").query("family == 'bot'")["strategy"].nunique()
     lines = ["# Régimes de marché, sorties et order flow (étude du 2026-11-09)", "",
              "Recherche seulement : aucun fichier de stratégie du bot modifié, rien de branché, aucun ordre. Règles, découpages et "
              "grilles écrits avant les résultats (`PLAN.md`, commit edba8a1) ; les corrections faites en route y sont datées.", "",
@@ -173,7 +183,10 @@ def main():
              f"- **Régimes** : garder seulement les régimes (haussier, baissier, transition) où une stratégie gagnait avant "
              f"{'améliore' if s['regimes_help'] else 'n’améliore pas'} ses trades après : gain médian {T.fr(s['median_gain_r_per_trade'])} R par trade, "
              f"p = {p3(s['shuffle_null_p'])} contre des régimes tirés au hasard. Les écarts entre régimes vus avant sont du niveau du hasard "
-             f"({s['gap_p_below_005']} paires sur {s['pairs_tested_gap']} sous p 0,05, {s['expected_by_chance']} attendues).",
+             f"({s['gap_p_below_005']} paires sur {s['pairs_tested_gap']} sous p 0,05, {T.fr(s['expected_by_chance'], 1)[1:]} attendues).",
+             "- **SMC ICT** (demandé ensuite) : SMC_ICT_BEST perd environ 0,2 R par trade dans chacun des 14 semestres de 2020 à "
+             "2026, sur les 8 symboles, en marché baissier comme haussier. Son « +115 % » de décembre 2025 venait de réglages faits "
+             "et jugés sur les mêmes 5 mois. Détail : [SMC_ICT.md](SMC_ICT.md).",
              f"- **Sorties** : {'optimiser stop, cible et gestion aide' if e['exit_optimisation_helps'] else 'optimiser stop, cible et gestion n’aide pas'} "
              f"hors échantillon selon la règle écrite avant ({e['pairs_better_oos']} paires mieux, {e['pairs_worse_oos']} moins bien, "
              f"gain médian {T.fr(e['median_gain_r_per_trade'])} R par trade) ; paires positives après : {e['pairs_positive_oos_base']} → "
@@ -181,7 +194,13 @@ def main():
              f"- **Order flow** : {int((te['verdict'] == 'accepted').sum())} réglage retenu sur 1 589. Les indicateurs prédisent "
              "environ 1 % du mouvement suivant ; même sans spread ni glissement, la plupart des réglages perdent.",
              "- **Correction du moteur de recherche** (commit b879ebe) : la perte maximale d'un trade stoppé comptait l'extrême de la "
-             "barre au-delà du stop. Taux de réussite des challenges de l'étude du 08-11 inchangés.", ""]
+             "barre au-delà du stop. Étude du 08-11 : taux des deux phases réussies inchangés ; seule williams_vb USDJPY bouge "
+             "(phase 1 à 1 % de risque : 46 % → 52 %, perte max dépassée → 0 %).",
+             f"- **Étendue** : l'extraction des trades du bot a été arrêtée à la demande du propriétaire une fois SMC ICT choisie : "
+             f"{n_bot} stratégies du bot sur 28 ont des trades ici. Manquent TRADING_SASHA (3 symboles sur 8), TREND_BREAKOUT_D1, JUAN_SWING_FIB, "
+             "PAUL_COT_FUNDAMENTAL, LONDON_BREAKOUT_XAU et les 5 lentes (BB_SQUEEZE_SCALPING, CHOON_SCALP, PEPIJN_PYRAMID, "
+             "STATISTICAL_ARBITRAGE, TRIPLE_RSI_MEAN_REVERSION). MACRO_NEWS_SNIPER ne fait aucun trade dans ce simulateur ; "
+             "SMC_ICT_LIQUIDITY n'est pas ré-extraite (même code que SMC_ICT_BEST).", ""]
     lines += section_a() + section_b() + section_c()
     lines += ["## Limites", "",
               "- Données HistData (bid, une seule source) ; spreads FTMO mesurés sur 2025-2026 appliqués à toutes les années.",

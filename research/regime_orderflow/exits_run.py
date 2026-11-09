@@ -1,5 +1,5 @@
 """Part B: the 270 exit settings on the entries of every bot strategy x symbol, chosen in sample, read out of sample.
-    python exits_run.py   -> results/exits_grid.csv (every setting), exits_pairs.csv, exits_summary.json
+    python exits_run.py [NAME...]   -> results/exits_grid.csv (every setting), exits_pairs.csv, exits_summary.json
 """
 import json
 
@@ -33,10 +33,13 @@ def stats_of(tr):
     return len(r), float(r.sum()), float(r.mean()) if len(r) else np.nan, max_drawdown(r) if len(r) else 0.0
 
 
-def main():
+def main(only=()):
     rows, grid_rows = [], []
     markets = {}
+    tag = "_" + "_".join(only) if only else ""
     for name, sym in common.bot_pairs():
+        if only and name not in only:
+            continue
         tr = common.load_bot(name, sym)
         if tr is None or len(tr) < MIN_IS_TRADES:
             continue
@@ -80,8 +83,8 @@ def main():
         rows.append(row)
         print(f"{name} {rs}: base IS {bi[2]:+.3f} OOS {bo[2]:+.3f} | chosen {exits.GRID[best]} IS {ci[2]:+.3f} OOS {co[2]:+.3f}", flush=True)
     df = pd.DataFrame(rows)
-    df.to_csv(RES / "exits_pairs.csv", index=False)
-    pd.DataFrame(grid_rows).to_csv(RES / "exits_grid.csv", index=False)
+    df.to_csv(RES / f"exits_pairs{tag}.csv", index=False)
+    pd.DataFrame(grid_rows).to_csv(RES / f"exits_grid{tag}.csv", index=False)
     d = df[(df["base_is_n"] >= MIN_IS_TRADES) & (df["base_oos_n"] > 0) & (df["best_oos_n"] > 0)]
     gain = d["best_oos_exp"] - d["base_oos_exp"]
     wins, losses = int((gain > 0).sum()), int((gain < 0).sum())
@@ -107,10 +110,11 @@ def main():
         "pairs": int(len(g2)), "better": w2, "worse": l2, "median_gain": float(g2.median()) if len(g2) else None,
         "sign_test_p": float(stats.binomtest(w2, w2 + l2, 0.5, alternative="greater").pvalue) if w2 + l2 else None,
         "pairs_positive_oos_chosen": int((d.loc[~hold, "best_oos_exp"] > 0).sum())}
-    json.dump(summary, open(RES / "exits_summary.json", "w"), indent=1, default=str)
+    json.dump(summary, open(RES / f"exits_summary{tag}.json", "w"), indent=1, default=str)
     print(json.dumps(summary, indent=1, default=str))
 
 
 if __name__ == "__main__":
+    import sys
     RES.mkdir(exist_ok=True)
-    main()
+    main(tuple(sys.argv[1:]))   # optional strategy names: results written with their names as suffix

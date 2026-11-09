@@ -91,12 +91,12 @@ and its out-of-sample evidence is discounted.
 
 ## Status
 
-- [ ] Bot trades extracted (`extract_bot.py`, `run_bot.sh`)
+- [x] Bot trades extracted (`extract_bot.py`, `run_bot.sh`): stopped at 17 strategies with trades, see corrections
 - [x] Tick features (`ticks.py`) and data checks
-- [ ] A regimes
-- [ ] B exits
+- [x] A regimes
+- [x] B exits
 - [x] C order flow: families, walk-forward, test, robustness, FTMO (test read once on 2026-11-09, 0 of 42 pairs accepted)
-- [ ] Report, vault, commit
+- [x] Report, vault, commit (`results/REPORT.md`, `results/SMC_ICT.md`)
 
 ## Corrections during the work (dated, before the final runs)
 
@@ -118,3 +118,13 @@ and its out-of-sample evidence is discounted.
   comparison without the pairs whose chosen setting has no target and no time exit. Such a setting holds
   until the stop, often for months, so out of sample it mostly earns the market's drift (a trial run showed
   +11 R per trade on 46 trades for one pair).
+- 2026-11-09, extraction bug: `backend/FTMO_SMC_ICT_BEST.py` is an empty file in git and docker-compose mounts the
+  root copy over it. `run_bot.sh` did not, so SMC_ICT_BEST and SMC_ICT_LIQUIDITY gave 0 trades with an import warning.
+  Fixed (`run_bot.sh` mounts it read-only as compose does), SMC_ICT_BEST re-extracted; its trade counts now equal the
+  bot's nightly validation of 2026-11-09 symbol by symbol. MACRO_NEWS_SNIPER gives 0 trades in this simulator.
+- 2026-11-09, scope: the owner asked to focus on SMC ICT ("juste SMC ICT, c'était la meilleure"). Extraction stopped
+  with 17 bot strategies with trades; missing: TRADING_SASHA on 5 symbols, TREND_BREAKOUT_D1, JUAN_SWING_FIB,
+  PAUL_COT_FUNDAMENTAL, LONDON_BREAKOUT_XAU and the 5 slow ones. A and B are reported on what was extracted.
+- 2026-11-09, added after results (descriptive): `smc_focus.py` reads SMC_ICT_BEST alone: its December 2025 tuning runs
+  in `backtest-data/`, half-years, regime by side, symbols, the exit grid on its entries only (`exits_run.py SMC_ICT_BEST`),
+  and a bootstrap by month of bear minus other regimes.
