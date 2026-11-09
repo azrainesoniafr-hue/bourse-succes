@@ -1,0 +1,21 @@
+pair,check,period,trades,exp
+OF4 EURUSD,"spread x1.5, slippage x2",2020-2024,584.0,-0.04710564319497
+OF4 EURUSD,"spread x1.5, slippage x2",TEST,198.0,-0.10613527933938018
+OF4 EURUSD,entry 1 bar late,2020-2024,580.0,-0.09392105707315747
+OF4 EURUSD,entry 1 bar late,TEST,205.0,-0.1001248928022226
+OF4 EURUSD,no spread or slippage (commission kept),2020-2024,581.0,0.04527479657134452
+OF4 EURUSD,no spread or slippage (commission kept),TEST,196.0,-0.04205045963008566
+OF4 EURUSD,"5 neighbours, share positive",2020-2024,,0.0
+OF4 EURUSD,"5 neighbours, share positive",TEST,,0.0
+OF4 EURUSD,same setting on GBPUSD,2020-2024,540.0,-0.08736550727694815
+OF4 EURUSD,same setting on GBPUSD,TEST,152.0,-0.12466135536964564
+OF4 USDJPY,"spread x1.5, slippage x2",2020-2024,606.0,-0.1338627241016911
+OF4 USDJPY,"spread x1.5, slippage x2",TEST,212.0,-0.04262395449453689
+OF4 USDJPY,entry 1 bar late,2020-2024,617.0,-0.16393827050260917
+OF4 USDJPY,entry 1 bar late,TEST,212.0,-0.07517595705207943
+OF4 USDJPY,no spread or slippage (commission kept),2020-2024,606.0,-0.05805953244691009
+OF4 USDJPY,no spread or slippage (commission kept),TEST,212.0,0.011087342861656682
+OF4 USDJPY,"5 neighbours, share positive",2020-2024,,0.0
+OF4 USDJPY,"5 neighbours, share positive",TEST,,0.0
+OF4 USDJPY,same setting on GBPJPY,2020-2024,695.0,-0.15884794892564696
+OF4 USDJPY,same setting on GBPJPY,TEST,200.0,-0.20136462433557273

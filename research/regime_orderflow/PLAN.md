@@ -92,8 +92,29 @@ and its out-of-sample evidence is discounted.
 ## Status
 
 - [ ] Bot trades extracted (`extract_bot.py`, `run_bot.sh`)
-- [ ] Tick features (`ticks.py`) and data checks
+- [x] Tick features (`ticks.py`) and data checks
 - [ ] A regimes
 - [ ] B exits
-- [ ] C order flow: families, walk-forward, test, robustness, FTMO
+- [x] C order flow: families, walk-forward, test, robustness, FTMO (test read once on 2026-11-09, 0 of 42 pairs accepted)
 - [ ] Report, vault, commit
+
+## Corrections during the work (dated, before the final runs)
+
+- 2026-11-09, data: EURJPY and XAGUSD M1 exist from 2012 (the 2026-11-07 download), so their regimes and
+  bars start in 2012 like the others, not 2020.
+- 2026-11-09, A, measurement bug found on a trial run with the first 24 bot pairs: the per-pair "gain per
+  trade" was coded as the change of total R divided by the unfiltered trade count. When a strategy loses,
+  dropping any trades at random raises that number, so it measured "trade less", not regime skill. Fixed to
+  what the rule says: out-of-sample expectancy of the kept trades minus that of all trades, over pairs with
+  at least one kept regime. Pairs with no kept regime are reported apart (their out-of-sample total R).
+- 2026-11-09, C, broker check: the "MT5" tick CSV in backtest-data is HistData converted (same stamps and
+  prices), so the direction of the flow cannot be compared with the broker's. Done instead: HistData quote
+  count per M15 bar against the FTMO terminal's tick_volume (MT5 M15 bars 2025-10 to 2026-02).
+- 2026-11-09, A, added (not pre-registered, reported as a second opinion only): the same filter rule run
+  300 times with the regime labels shuffled by calendar month; p = share of shuffles whose median gain per
+  trade reaches the observed one. The sign test treats pairs as independent, which they are not (one strategy
+  on 8 symbols, the same years); the shuffle keeps that dependence.
+- 2026-11-09, B, added (description only, the pre-registered verdict stays the main result): the same
+  comparison without the pairs whose chosen setting has no target and no time exit. Such a setting holds
+  until the stop, often for months, so out of sample it mostly earns the market's drift (a trial run showed
+  +11 R per trade on 46 trades for one pair).

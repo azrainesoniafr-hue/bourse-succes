@@ -1,0 +1,385 @@
+{
+ "n_trials": 1589,
+ "sr_std_daily": 0.17416560305320938,
+ "final": {
+  "OF1 EURUSD": {
+   "combo": 23,
+   "params": {
+    "flow": "ofi",
+    "N": 24,
+    "theta": 0.1,
+    "inside": false,
+    "rr": 2.0
+   }
+  },
+  "OF1 GBPUSD": {
+   "combo": 9,
+   "params": {
+    "flow": "ofi",
+    "N": 8,
+    "theta": 0.1,
+    "inside": true,
+    "rr": 2.0
+   }
+  },
+  "OF1 USDJPY": {
+   "combo": 69,
+   "params": {
+    "flow": "tick",
+    "N": 96,
+    "theta": 0.1,
+    "inside": true,
+    "rr": 2.0
+   }
+  },
+  "OF1 GBPJPY": {
+   "combo": 11,
+   "params": {
+    "flow": "ofi",
+    "N": 8,
+    "theta": 0.1,
+    "inside": false,
+    "rr": 2.0
+   }
+  },
+  "OF1 XAUUSD": {
+   "combo": 57,
+   "params": {
+    "flow": "tick",
+    "N": 24,
+    "theta": 0.1,
+    "inside": true,
+    "rr": 2.0
+   }
+  },
+  "OF1 US100": {
+   "combo": 28,
+   "params": {
+    "flow": "ofi",
+    "N": 96,
+    "theta": 0.05,
+    "inside": true,
+    "rr": 1.0
+   }
+  },
+  "OF1 US500": {
+   "combo": 29,
+   "params": {
+    "flow": "ofi",
+    "N": 96,
+    "theta": 0.05,
+    "inside": true,
+    "rr": 2.0
+   }
+  },
+  "OF2 EURUSD": {
+   "combo": 17,
+   "params": {
+    "flow": "ofi",
+    "q": 2.5,
+    "e": 0.2,
+    "N": 96,
+    "rr": 2.0
+   }
+  },
+  "OF2 GBPUSD": {
+   "combo": 41,
+   "params": {
+    "flow": "tick",
+    "q": 2.5,
+    "e": 0.2,
+    "N": 96,
+    "rr": 2.0
+   }
+  },
+  "OF2 USDJPY": {
+   "combo": 17,
+   "params": {
+    "flow": "ofi",
+    "q": 2.5,
+    "e": 0.2,
+    "N": 96,
+    "rr": 2.0
+   }
+  },
+  "OF2 GBPJPY": {
+   "combo": 15,
+   "params": {
+    "flow": "ofi",
+    "q": 2.5,
+    "e": 0.2,
+    "N": 24,
+    "rr": 2.0
+   }
+  },
+  "OF2 XAUUSD": {
+   "combo": 15,
+   "params": {
+    "flow": "ofi",
+    "q": 2.5,
+    "e": 0.2,
+    "N": 24,
+    "rr": 2.0
+   }
+  },
+  "OF2 US100": {
+   "combo": 5,
+   "params": {
+    "flow": "ofi",
+    "q": 1.5,
+    "e": 0.2,
+    "N": 96,
+    "rr": 2.0
+   }
+  },
+  "OF2 US500": {
+   "combo": 17,
+   "params": {
+    "flow": "ofi",
+    "q": 2.5,
+    "e": 0.2,
+    "N": 96,
+    "rr": 2.0
+   }
+  },
+  "OF3 EURUSD": {
+   "combo": 41,
+   "params": {
+    "flow": "tick",
+    "q": 2.5,
+    "theta": 0.05,
+    "N": 96,
+    "rr": 3.0
+   }
+  },
+  "OF3 GBPUSD": {
+   "combo": 41,
+   "params": {
+    "flow": "tick",
+    "q": 2.5,
+    "theta": 0.05,
+    "N": 96,
+    "rr": 3.0
+   }
+  },
+  "OF3 USDJPY": {
+   "combo": 41,
+   "params": {
+    "flow": "tick",
+    "q": 2.5,
+    "theta": 0.05,
+    "N": 96,
+    "rr": 3.0
+   }
+  },
+  "OF3 GBPJPY": {
+   "combo": 40,
+   "params": {
+    "flow": "tick",
+    "q": 2.5,
+    "theta": 0.05,
+    "N": 96,
+    "rr": 1.5
+   }
+  },
+  "OF3 XAUUSD": {
+   "combo": 41,
+   "params": {
+    "flow": "tick",
+    "q": 2.5,
+    "theta": 0.05,
+    "N": 96,
+    "rr": 3.0
+   }
+  },
+  "OF3 US100": {
+   "combo": 27,
+   "params": {
+    "flow": "tick",
+    "q": 1.5,
+    "theta": 0.05,
+    "N": 24,
+    "rr": 3.0
+   }
+  },
+  "OF3 US500": {
+   "combo": 15,
+   "params": {
+    "flow": "ofi",
+    "q": 2.5,
+    "theta": 0.05,
+    "N": 24,
+    "rr": 3.0
+   }
+  },
+  "OF4 EURUSD": {
+   "combo": 14,
+   "params": {
+    "flow": "ofi",
+    "m": 4,
+    "k": 1.0,
+    "rr": 2.0,
+    "cvd": true
+   }
+  },
+  "OF4 GBPUSD": {
+   "combo": 10,
+   "params": {
+    "flow": "ofi",
+    "m": 4,
+    "k": 0.5,
+    "rr": 2.0,
+    "cvd": true
+   }
+  },
+  "OF4 USDJPY": {
+   "combo": 6,
+   "params": {
+    "flow": "ofi",
+    "m": 2,
+    "k": 1.0,
+    "rr": 2.0,
+    "cvd": true
+   }
+  },
+  "OF4 GBPJPY": {
+   "combo": 28,
+   "params": {
+    "flow": "tick",
+    "m": 4,
+    "k": 1.0,
+    "rr": 1.0,
+    "cvd": true
+   }
+  },
+  "OF4 XAUUSD": {
+   "combo": 6,
+   "params": {
+    "flow": "ofi",
+    "m": 2,
+    "k": 1.0,
+    "rr": 2.0,
+    "cvd": true
+   }
+  },
+  "OF4 US100": {
+   "combo": 26,
+   "params": {
+    "flow": "tick",
+    "m": 4,
+    "k": 0.5,
+    "rr": 2.0,
+    "cvd": true
+   }
+  },
+  "OF4 US500": {
+   "combo": 30,
+   "params": {
+    "flow": "tick",
+    "m": 4,
+    "k": 1.0,
+    "rr": 2.0,
+    "cvd": true
+   }
+  },
+  "OF5 EURUSD": {
+   "combo": 11,
+   "params": {
+    "flow": "ofi",
+    "W": 32,
+    "rr": 2.0,
+    "stop_atr": 2.0
+   }
+  },
+  "OF5 GBPUSD": {
+   "combo": 11,
+   "params": {
+    "flow": "ofi",
+    "W": 32,
+    "rr": 2.0,
+    "stop_atr": 2.0
+   }
+  },
+  "OF5 USDJPY": {
+   "combo": 23,
+   "params": {
+    "flow": "tick",
+    "W": 32,
+    "rr": 2.0,
+    "stop_atr": 2.0
+   }
+  },
+  "OF5 GBPJPY": {
+   "combo": 23,
+   "params": {
+    "flow": "tick",
+    "W": 32,
+    "rr": 2.0,
+    "stop_atr": 2.0
+   }
+  },
+  "OF5 XAUUSD": {
+   "combo": 11,
+   "params": {
+    "flow": "ofi",
+    "W": 32,
+    "rr": 2.0,
+    "stop_atr": 2.0
+   }
+  },
+  "OF5 US100": {
+   "combo": 19,
+   "params": {
+    "flow": "tick",
+    "W": 16,
+    "rr": 2.0,
+    "stop_atr": 2.0
+   }
+  },
+  "OF5 US500": {
+   "combo": 11,
+   "params": {
+    "flow": "ofi",
+    "W": 32,
+    "rr": 2.0,
+    "stop_atr": 2.0
+   }
+  },
+  "OF6 EURUSD": {
+   "combo": 0,
+   "params": {
+    "threshold": 0.55
+   }
+  },
+  "OF6 GBPUSD": {
+   "combo": 0,
+   "params": {
+    "threshold": 0.55
+   }
+  },
+  "OF6 USDJPY": {
+   "combo": 0,
+   "params": {
+    "threshold": 0.55
+   }
+  },
+  "OF6 GBPJPY": {
+   "combo": -1,
+   "params": null
+  },
+  "OF6 XAUUSD": {
+   "combo": -1,
+   "params": null
+  },
+  "OF6 US100": {
+   "combo": 0,
+   "params": {
+    "threshold": 0.55
+   }
+  },
+  "OF6 US500": {
+   "combo": -1,
+   "params": null
+  }
+ }
+}
