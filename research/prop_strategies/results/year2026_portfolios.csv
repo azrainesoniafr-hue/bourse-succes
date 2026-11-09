@@ -1,0 +1,23 @@
+choice,symbols,risk_pct,trades,status,total_pct,mean_month_pct,worst_month_pct,best_month_pct,months_up,months_over_20,pairs
+chosen on 2026 (hindsight),1,1.0,199,ok,43.122766926415316,4.3122766926415315,-7.953822603152431,15.397256964024427,8,0,williams_vb GBPJPY
+chosen on 2026 (hindsight),1,0.5,199,ok,21.561383463207658,2.1561383463207657,-3.9769113015762154,7.6986284820122135,8,0,williams_vb GBPJPY
+chosen on 2026 (hindsight),2,1.0,362,kill_global,-8.303706105040872,-0.8303706105040872,-8.303706105040872,0.0,0,0,williams_vb GBPJPY + asian_breakout XAUUSD
+chosen on 2026 (hindsight),2,0.5,362,ok,42.87652349662254,4.287652349662254,-4.46286120685647,10.333034234386018,8,0,williams_vb GBPJPY + asian_breakout XAUUSD
+chosen on 2026 (hindsight),3,1.0,554,kill_global,-8.275091498587972,-0.8275091498587972,-8.275091498587972,0.0,0,0,williams_vb GBPJPY + asian_breakout XAUUSD + williams_vb US100
+chosen on 2026 (hindsight),3,0.5,554,kill_global,-8.334272167263395,-0.8334272167263395,-8.334272167263395,0.0,0,0,williams_vb GBPJPY + asian_breakout XAUUSD + williams_vb US100
+chosen on 2026 (hindsight),5,1.0,739,kill_global,-8.945284947036752,-0.8945284947036752,-8.945284947036752,0.0,0,0,williams_vb GBPJPY + asian_breakout XAUUSD + williams_vb US100 + ema_cross_adx EURUSD + williams_vb US500
+chosen on 2026 (hindsight),5,0.5,739,ok,89.68927549768901,8.968927549768901,-4.678679199041095,19.695123290213886,8,0,williams_vb GBPJPY + asian_breakout XAUUSD + williams_vb US100 + ema_cross_adx EURUSD + williams_vb US500
+chosen on 2026 (hindsight),7,1.0,822,kill_global,-8.276979832228209,-0.8276979832228208,-8.276979832228209,0.0,0,0,williams_vb GBPJPY + asian_breakout XAUUSD + williams_vb US100 + ema_cross_adx EURUSD + williams_vb US500 + bollinger_mr USDJPY + nr7 GBPUSD
+chosen on 2026 (hindsight),7,0.5,822,ok,107.79794101543504,10.779794101543505,-4.178438734100776,21.783461277620695,8,1,williams_vb GBPJPY + asian_breakout XAUUSD + williams_vb US100 + ema_cross_adx EURUSD + williams_vb US500 + bollinger_mr USDJPY + nr7 GBPUSD
+chosen on 2025 (control),1,1.0,86,ok,0.5715923418485027,0.05715923418485027,-3.2401444012856113,3.963416310627503,5,0,bollinger_mr US100
+chosen on 2025 (control),1,0.5,86,ok,0.28579617092425136,0.028579617092425135,-1.6200722006428057,1.9817081553137514,5,0,bollinger_mr US100
+chosen on 2025 (control),2,1.0,157,kill_global,-8.702818051568343,-0.8702818051568343,-9.444764359905776,7.758911489650856,4,0,bollinger_mr US100 + ttm_squeeze USDJPY
+chosen on 2025 (control),2,0.5,157,ok,-3.9838370743081257,-0.3983837074308126,-4.722382179952888,3.879455744825428,5,0,bollinger_mr US100 + ttm_squeeze USDJPY
+chosen on 2025 (control),3,1.0,356,ok,32.11798320143028,3.2117983201430276,-4.527008917499097,16.130022578656053,6,0,bollinger_mr US100 + ttm_squeeze USDJPY + williams_vb XAUUSD
+chosen on 2025 (control),3,0.5,356,ok,16.05899160071514,1.6058991600715138,-2.2635044587495483,8.065011289328027,6,0,bollinger_mr US100 + ttm_squeeze USDJPY + williams_vb XAUUSD
+chosen on 2025 (control),5,1.0,585,ok,13.029186369796143,1.3029186369796144,-7.330202654637874,15.151464522274475,4,0,bollinger_mr US100 + ttm_squeeze USDJPY + williams_vb XAUUSD + williams_vb GBPUSD + ttm_squeeze US500
+chosen on 2025 (control),5,0.5,585,ok,6.012309791297874,0.6012309791297874,-3.665101327318937,7.5757322611372375,4,0,bollinger_mr US100 + ttm_squeeze USDJPY + williams_vb XAUUSD + williams_vb GBPUSD + ttm_squeeze US500
+chosen on 2025 (control),7,1.0,658,kill_global,-8.43528814774865,-0.8435288147748651,-12.67747157773774,23.422854070445126,3,1,bollinger_mr US100 + ttm_squeeze USDJPY + williams_vb XAUUSD + williams_vb GBPUSD + ttm_squeeze US500 + ttm_squeeze EURUSD + ema_cross_adx GBPJPY
+chosen on 2025 (control),7,0.5,658,kill_global,-8.245922798011375,-0.8245922798011375,-6.33873578886887,11.711427035222563,3,0,bollinger_mr US100 + ttm_squeeze USDJPY + williams_vb XAUUSD + williams_vb GBPUSD + ttm_squeeze US500 + ttm_squeeze EURUSD + ema_cross_adx GBPJPY
+the 18 pairs frozen by the study on 2012-2023,7,1.0,1071,kill_global,-8.203886984479217,-0.8203886984479217,-8.203886984479217,0.0,0,0,all 18
+the 18 pairs frozen by the study on 2012-2023,7,0.5,1071,kill_global,-8.151141014421356,-0.8151141014421356,-8.151141014421356,0.0,0,0,all 18
