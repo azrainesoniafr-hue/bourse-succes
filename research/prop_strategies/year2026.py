@@ -22,8 +22,9 @@ MONTHS = pd.period_range("2026-01", "2026-10", freq="M")
 TARGET = 20.0
 
 
-def account(tr, risk=1.0):
-    """Trades in time order -> % of the account won or lost by each trade (0 once stopped), and how it ended."""
+def account(tr, risk=1.0, day_kill=4.0, stop=8.0):
+    """Trades in time order -> % of the account won or lost by each trade (0 once stopped), and how it ended.
+    day_kill, stop: the kill switch (inf = FTMO's own 5 % and 10 % limits only)."""
     r = tr["r"].to_numpy() * risk
     mae = np.where(tr["why"].to_numpy() == 1, np.maximum(-tr["gross_r"].to_numpy(), 0.0), tr["mae_r"].to_numpy())
     mae = np.maximum(mae, 0.0) * risk
@@ -42,9 +43,9 @@ def account(tr, risk=1.0):
             break
         bal += r[i]
         pnl[i] = r[i]
-        if day_start - bal >= 4.0:
+        if day_start - bal >= day_kill:
             killed = True
-        if bal <= -8.0:
+        if bal <= -stop:
             status = "kill_global"
             break
     return pnl, status

@@ -1,0 +1,9 @@
+candidate,risk_pct,mean_month_pct,months_over_10pct,months_over_20pct,months_lost_account,lost_within_6_months,trades
+"overnight US100, its best window 2023-11 to 2026-10 (not validated)",1.0,1.8056548676090758,0.0,0.0,0.0,0.005,555
+"overnight US100, its best window 2023-11 to 2026-10 (not validated)",2.0,3.3399110926383524,0.1275,0.0,0.0475,0.1425,555
+"overnight US100, its best window 2023-11 to 2026-10 (not validated)",3.0,4.666476313053574,0.305,0.0325,0.14,0.215,555
+"overnight US100, its best window 2023-11 to 2026-10 (not validated)",5.0,2.2491197516489683,0.0125,0.0125,0.9425,1.0,555
+"ibs US100, 2018-02 to 2026-10",1.0,0.4554733414089981,0.0,0.0,0.0,0.0,307
+"ibs US100, 2018-02 to 2026-10",2.0,0.7792246860515238,0.0125,0.0,0.0,0.0,307
+"ibs US100, 2018-02 to 2026-10",3.0,1.1686867929873477,0.0,0.0,0.0,0.0125,307
+"ibs US100, 2018-02 to 2026-10",5.0,1.2249505466165613,0.0125,0.0025,0.2825,0.8975,307
