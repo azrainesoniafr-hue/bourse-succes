@@ -37,3 +37,27 @@ nothing here is wired to the bot, no strategy file of the bot is touched (forwar
 - [x] Phase 4 walk-forward, stability, DSR, robustness (`phase4.py`, `robust.py`): none passes the Deflated Sharpe
 - [x] Phase 5 Monte Carlo, FTMO challenge, portfolio (`phase5.py`)
 - [x] Phase 6 configs, charts, report (`phase6.py`, `report.py`, `results/REPORT.md`, vault notes of 2026-11-08)
+
+## Residual edge test (added 2026-11-09, written before running it)
+
+Question: does a pair's out-of-sample return survive a regression on plain market moves, or is it the
+market's drift/trend in disguise? Method of tradermonty's `residual-edge-analyzer` (MIT), rewritten here.
+
+- **Pairs:** the 18 walk-forward pairs of `phase4_oos.pkl`, record = walk-forward quarters + final test
+  (`phase5.oos_record`), span 2013-01-02 to 2026-10-31 as phase 5. Strategy series = daily R (`daily_r`).
+- **Baselines (daily, FTMO day, last M15 close of the day, simple returns in %, flat days = 0):**
+  M1 primary = the pair's own symbol return; M2 = M1 + time-series momentum factor
+  (sign of the symbol's past 20-day return, known at the open, times today's return);
+  M3 = M1 + US500 return (risk-on factor; for US500 itself, US100).
+- **Model:** OLS with intercept, Newey-West HAC errors, lags = floor(4 (T/100)^(2/9)).
+  Alpha = intercept in R per day; one-sided p-value for alpha > 0.
+- **Stability:** alpha re-estimated on non-overlapping calendar 2-year blocks; share of blocks with alpha > 0.
+- **Verdict:** `INSUFFICIENT_EVIDENCE` under 200 trades. `RESIDUAL_EDGE` if alpha > 0 in M1, M2 and M3,
+  Holm-adjusted M1 p (over the 18 pairs) < 0.05, raw p < 0.05 in M2 and M3, and >= 70 % of blocks positive.
+  `BASELINE_EXPLAINED` if M1 R² >= 0.10 and M1 raw p >= 0.05. Otherwise `RESIDUAL_FRAGILE`.
+- Read once, no setting changed after seeing it. Script `residual.py`, results `results/residual_edge.*`.
+- **Result (run once, 2026-11-09):** 1 of 18 pairs `RESIDUAL_EDGE`: ibs US100 (alpha +0.011 R/day, p 0.002 in
+  M1/M2/M3, Holm 0.039, 6 of 7 blocks positive, beta ~0). nr7 USDJPY p 0.016 but Holm 0.27. The other 16 are
+  `RESIDUAL_FRAGILE`, none `BASELINE_EXPLAINED` (R² <= 0.008 everywhere: daily R barely moves with the market).
+  Holm covers the 18 survivors only, not the 2 604 settings behind them: the Deflated Sharpe verdict
+  (rejected) stands. Table `results/residual_edge.md`.
