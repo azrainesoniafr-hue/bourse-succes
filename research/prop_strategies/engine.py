@@ -52,8 +52,8 @@ FOMC = FOMC_2012 + """
 class Market:
     """M15 bars of one symbol with calendar helpers. Times are server clock (New York + 7 h), naive."""
 
-    def __init__(self, name: str, start=None, end=None):
-        z = np.load(HERE / "data" / f"{name}_M15.npz")
+    def __init__(self, name: str, start=None, end=None, tf="M15"):
+        z = np.load(HERE / "data" / f"{name}_{tf}.npz")
         t = pd.DatetimeIndex(z["t"].astype("datetime64[ns]"))
         keep = np.ones(len(t), dtype=bool)
         if start is not None:

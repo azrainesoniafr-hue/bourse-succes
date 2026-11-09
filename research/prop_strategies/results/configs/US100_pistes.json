@@ -1,0 +1,58 @@
+{
+ "noise_area": {
+  "regles": "bandes sur 14 séances, contrôle toutes les 30 min de 10:00 à 15:30 New York, stop 0,5 ATR14, sortie 16:00",
+  "window": "2024-06-01 to 2026-10-31",
+  "trades": 444,
+  "expectancy_r": 0.029055475719454427,
+  "profit_factor": 1.1300920378520962,
+  "win_rate": 0.39864864864864863,
+  "max_dd_r": 11.295359801838423,
+  "worst_day_r": -2.008055434283326,
+  "p_value": 0.21109593161979726,
+  "parts_expectancy": [
+   0.0437,
+   0.015
+  ],
+  "expectancy_costs_x1.5_x2": 0.01829843560814239,
+  "dsr_noise_only": 0.0021792068803327133,
+  "verdict": "rejected"
+ },
+ "formed_orb": {
+  "regles": "1re bougie de 5 min en hausse, clôture veille > moyenne 200 jours, achat 09:35, stop 0,05 ATR14, sortie 15:55",
+  "window": "2018-01-01 to 2026-10-31",
+  "trades": 937,
+  "expectancy_r": 0.05692242773638774,
+  "profit_factor": 1.05844786332946,
+  "win_rate": 0.09071504802561366,
+  "max_dd_r": 126.11481559105226,
+  "worst_day_r": -8.590380271740655,
+  "p_value": 0.33699603062721917,
+  "parts_expectancy": [
+   0.2673,
+   -0.1797,
+   -0.104
+  ],
+  "expectancy_costs_x1.5_x2": -0.13040442104439387,
+  "dsr_noise_only": 0.00071270265524295,
+  "verdict": "rejected"
+ },
+ "overnight": {
+  "regles": "dim/mar/mer/jeu 18:00 New York si clôture > moyenne 200 jours, stop 0,5 ATR14, sortie 09:30",
+  "window": "2013-01-01 to 2026-10-31",
+  "trades": 2317,
+  "expectancy_r": 0.00799420499931854,
+  "profit_factor": 1.0275495786726185,
+  "win_rate": 0.5118687958567113,
+  "max_dd_r": 59.20143953063133,
+  "worst_day_r": -2.2244191203014125,
+  "p_value": 0.3001763538299204,
+  "parts_expectancy": [
+   -0.0283,
+   -0.0062,
+   0.1091
+  ],
+  "expectancy_costs_x1.5_x2": -0.03572048834928575,
+  "dsr_noise_only": 0.0013526738540900695,
+  "verdict": "rejected"
+ }
+}

@@ -181,3 +181,65 @@ Hors échantillon = trimestres du walk-forward puis test final. 500 départs au 
 - **Changement de régime :** les gains de NR7 USD/JPY viennent surtout de la baisse du yen en 2021-2023 ; IBS Nasdaq n'achète que des baisses dans un indice en hausse depuis 2013.
 - **Challenge :** trades d'une même stratégie pris l'un après l'autre ; dans le portefeuille, les positions simultanées ne sont pas cumulées pour la perte journalière. Le plan d'agrandissement et les frais ne sont pas modélisés ici (voir [[Economie-FTMO-2026-11-08]]).
 - **Avant tout compte réel :** démo ou paper, puis forward test d'au moins 30 trades avec p < 0,05 et Deflated Sharpe ≥ 0,95.
+
+## Extension du 2026-11-09 : trois pistes publiées, US30 et source de données
+
+Le même cahier des charges a été soumis une seconde fois le 2026-11-09. Les phases 1 à 6 ci-dessus restent valables et n'ont pas été refaites : une deuxième optimisation sur les mêmes données n'ajouterait que des essais. Cette extension couvre ce qui manquait : les trois pistes trouvées après l'étude ([[Recherche-reseaux-propfirms-2026-11-09]]) et US30. Règles, fenêtres et règle de décision écrites dans `PLAN.md` et enregistrées dans git (c8dab71) avant le premier calcul. Code : `leads.py`. Sortie complète : `results/leads.log`.
+
+**Verdict : les trois pistes sont rejetées. IBS sur le Nasdaq se retrouve à l'identique sur les barres de FTMO.**
+
+### Les trois pistes (US100, un seul réglage publié chacune, aucune grille)
+
+Règle de décision fixée d'avance, sur la fenêtre de verdict : (a) 200 trades, (b) espérance positive avec p < 0,0167 (0,05 divisé par 3 pistes), (c) espérance positive dans chaque partie de la fenêtre, (d) espérance encore positive avec spread x1,5 et glissement x2.
+
+| Piste | Fenêtre de verdict | Trades | Espérance (R) | Profit factor | Gagnants | Drawdown max (R) | Pire jour (R) | p | Parties de la fenêtre (R) | Coûts majorés (R) | Critères manqués | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| L1 noise area (Zarattini), contrôle toutes les 30 min, stop 0,5 ATR | 2024-06 → 2026-10 (après la publication) | 444 | +0,029 | 1,13 | 40 % | 11,3 | -2,01 | 0,211 | +0,044 / +0,015 | +0,018 | b | rejetée |
+| L2 ORB « formé », achat seul 09:35 → 15:55, stop 0,05 ATR | 2018-01 → 2026-10 | 937 | +0,057 | 1,06 | 9 % | 126,1 | -8,59 | 0,337 | +0,267 / -0,180 ; test 2023-2026 : -0,104 | -0,130 | b, c, d | rejetée |
+| L3 nuit, achat 18:00 → 09:30 New York au-dessus de la moyenne 200 jours, stop 0,5 ATR | 2013-01 → 2026-10 | 2 317 | +0,008 | 1,03 | 51 % | 59,2 | -2,22 | 0,300 | -0,028 / -0,006 / +0,109 | -0,036 | b, c, d | rejetée |
+
+Deflated Sharpe avec N = 2 607 : 0,002, 0,001 et 0,001 dans l'hypothèse la plus clémente (bruit d'estimation seul), 0,000 avec la dispersion réelle des essais.
+
+- **L1** est positive chaque année depuis 2022 (+0,02 à +0,08 R) mais trop faible pour être distinguée du hasard : +0,029 R sur environ 185 trades par an, soit environ 5 R par an. Achat +0,017 R, vente +0,042 R. Sans le blocage des entrées de 10:00 (règle des news, qui ne s'applique pas pendant l'évaluation) : +0,031 R. Entrée une bougie plus tard : +0,008 R. Version testée sans VWAP (pas de volume sur le CFD).
+- **L2** : 9 % de gagnants, 45 pertes de suite, et une perte de 8,6 R en un jour quand le prix saute le stop de quelques points. À 1 % de risque, cette seule journée dépasse la limite journalière de 5 %. EdgeLab disait que l'avantage s'efface depuis 2023 : c'est ce qu'on mesure (2022 à 2024 négatives).
+- **L3** est la seule où le rejet dépend du modèle de coûts, voir ci-dessous.
+
+### Le modèle de coûts pèse sur le verdict de L3 (constat, pas un nouveau verdict)
+
+Le coût de l'étude est fixe en points (2,7 points sur US100 : 1,7 de spread, 1,0 de glissement), décision prise avant tout résultat. En proportion du prix, ce coût était 4 à 8 fois plus lourd quand l'indice valait 3 000 à 7 000 points qu'aujourd'hui. Pour un stop qui suit le prix (ATR), la question « est-ce que ça marcherait aux coûts d'aujourd'hui ? » se lit avec un coût proportionnel au prix (2,7 points au prix moyen d'octobre 2025 à octobre 2026). Ce second calcul était prévu dans le pré-enregistrement comme information, jamais pour le verdict. Je n'ai pas vérifié quel spread FTMO affichait réellement sur US100 avant 2025.
+
+| Piste | Coûts de l'étude, avant la fenêtre | Coûts de l'étude, test 2023-11 → 2026-10 | Coûts d'aujourd'hui, fenêtre de verdict | p |
+|---|---|---|---|---|
+| L1 | -0,024 R (2013 → 2024-05) | +0,024 R (546 trades, p 0,22) | +0,031 R | 0,194 |
+| L2 | -0,984 R (2013 → 2017 : le coût dépasse le stop) | -0,104 R (359 trades) | +0,208 R ; test 2023-2026 : -0,153 R | 0,069 |
+| L3 | (fenêtre = tout l'historique) | **+0,109 R (555 trades, profit factor 1,40, p 0,001, drawdown 10,2 R)** | **+0,056 R (2 317 trades, profit factor 1,21, drawdown 13,8 R)** | 0,0001 |
+
+L3 aux coûts d'aujourd'hui (`results/leads_overnight_explore.json`, calculé après le verdict) : espérance positive dans les trois périodes de l'étude (+0,047, +0,005, +0,113 R), encore +0,044 R avec les coûts majorés, 12 années positives sur 15, environ +9,4 R par an. Une fois le mouvement journalier du Nasdaq retiré (régression de `residual.py`) : alpha +0,025 R par jour, p 0,003 dans les trois modèles, 6 blocs de deux ans sur 7 positifs. Aux coûts de l'étude, cet alpha est négatif (-0,006, p 0,75). Deflated Sharpe aux coûts d'aujourd'hui : 0,998 si l'on ne compte que les 3 pistes, 0,555 avec les 2 607 essais (bruit seul), 0,000 avec la dispersion réelle des essais.
+
+Ce que ça veut dire : avec un spread fixe en points, l'achat de nuit ne payait pas tant que l'indice était bas, parce que le spread mangeait le gain. Il paie depuis 2023-2024 parce que l'indice a été multiplié par huit. Trois réserves : la période favorable (2024-2026) est celle que l'auteur de la règle a regardée ; la stratégie est acheteuse d'actions la nuit en tendance haussière et ne trade presque pas en marché baissier (13 trades en 2022, -0,33 R) ; la règle fixée d'avance la rejette. **Elle n'est pas validée.** C'est la seule des trois qui mériterait un forward test sur papier, si le propriétaire le décide.
+
+Graphique : `results/charts/leads_equity.png`. Par année : `results/leads_years.csv`. Toutes les variantes : `results/leads_summary.csv`.
+
+### IBS sur les barres journalières de FTMO, et US30
+
+Réglage figé d'IBS Nasdaq (`thr 0.2, exit ibs, stop 2 ATR, achat seul`), rejoué sur les barres journalières lues dans le terminal MT5 de FTMO le 2026-11-09 (US100.cash depuis fin 2017, US30.cash depuis février 2019), avec spread, glissement et swap.
+
+| Données | Période | Trades | Espérance (R) | Profit factor | Gagnants | Drawdown max (R) | Pire jour (R) | Sharpe | p |
+|---|---|---|---|---|---|---|---|---|---|
+| FTMO, US100.cash | 2018-02 → 2026-10 | 318 | +0,124 | 1,73 | 70 % | 3,3 | -1,13 | 1,03 | 0,001 |
+| HistData (étude), US100, mêmes dates | 2018-02 → 2026-10 | 307 | +0,130 | 1,78 | 68 % | 3,4 | -1,41 | 1,05 | 0,001 |
+| FTMO, US100.cash, test seul | 2023-11 → 2026-10 | 94 | +0,145 | 1,69 | 66 % | 2,7 | -1,07 | 0,78 | 0,086 |
+| HistData (étude), US100, test seul | 2023-11 → 2026-10 | 91 | +0,184 | 2,16 | 65 % | 2,8 | -1,07 | 0,98 | 0,042 |
+| FTMO, US30.cash | 2019-03 → 2026-10 | 272 | +0,031 | 1,14 | 65 % | 10,9 | -1,18 | 0,31 | 0,189 |
+
+- **Source de données :** le résultat d'IBS Nasdaq ne dépend pas de HistData. Même espérance à 0,006 R près sur les barres du courtier. Sur le test seul, les barres FTMO donnent un peu moins (+0,145 contre +0,184 R) et p passe de 0,042 à 0,086.
+- **US30 :** positif mais non significatif, avec un swap plus lourd (-0,031 R par trade contre -0,017 R sur US100). Le symbole est maintenant couvert pour une stratégie journalière ; les 14 autres stratégies demandent du M15, dont FTMO ne garde que 15 mois.
+- **Rythme :** 318 trades en 8,75 ans, soit 36 par an, environ +4,5 R par an. À 1 % de risque, les 10 % de la phase 1 demandent plus de deux ans. Le verdict de l'étude ne change pas : rejetée par le Deflated Sharpe sur 2 604 essais, et trop lente.
+
+### Limites propres à cette extension
+
+- L1 et L3 en M15 (stop contrôlé sur les extrêmes de la bougie), L2 en M1. L1 sans VWAP. Jours de clôture anticipée gérés par le calendrier de la bourse.
+- Trou HistData de février à juillet 2023 : L1 n'a que 95 trades en 2023 au lieu d'environ 190.
+- Le coût fixe en points pèse aussi sur les paires indices et or de l'étude principale dans les premières années. Il n'a pas été recalculé pour elles : aucun verdict ne changerait, le Deflated Sharpe sur 2 604 essais reste à 0,000.
+- Phase 5 (challenges, Monte Carlo) non lancée sur les pistes : la règle la réservait à celles qui passent les quatre critères, et un taux de réussite affiché sur une stratégie rejetée induirait en erreur (des entrées au hasard réussissent déjà 40 à 50 % de certains challenges).
+- Les fenêtres de verdict de L1, L2 et L3 ont déjà été vues par les auteurs des règles : ce sont des répliques sur une autre source de données et un autre instrument (CFD), pas des données neuves.

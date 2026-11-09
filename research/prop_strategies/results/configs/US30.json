@@ -1,0 +1,13 @@
+{
+ "ibs": {
+  "parametres": "{'thr': 0.2, 'exit': 'ibs', 'sl_atr': 2.0, 'sides': 'long'} (réglage figé de US100, non réoptimisé)",
+  "donnees": "barres journalières FTMO depuis 2019-03-05",
+  "trades": 272.0,
+  "expectancy_r": 0.031329562595750475,
+  "profit_factor": 1.1418101109635028,
+  "max_dd_r": 10.943213385491887,
+  "worst_day_r": -1.1754602450530725,
+  "p_value": 0.18947198497379103,
+  "verdict": "non validée : espérance positive mais non significative, et aucune optimisation possible (historique M15 trop court)"
+ }
+}

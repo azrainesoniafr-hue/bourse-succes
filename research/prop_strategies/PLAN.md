@@ -113,3 +113,15 @@ checked on each day's low, a gap under the stop fills at the open, spread 1.7 / 
 one symbol of the spec the study could not cover (US30.cash). It is not a new approval route: the
 Deflated Sharpe verdict stands. "Replicates" = expectancy > 0 with p < 0.05 on US100.cash; US30.cash is
 read as a correlated-symbol check, sign and p reported.
+
+**Calendar amendment, 2026-11-09, before any result was read:** the structure check of `leads.py` caught one
+L1 trade of 2021-11-26 (exchange half day, no 16:00 bar) held to the Monday reopening. Fixed for all leads
+with the exchange calendar, which is known in advance: on a session that ends early the time exit is the
+open of that day's last cash-session bar (L1, L2), and L3 takes no entry when the next day has no session.
+
+**Result (run once, 2026-11-09, identical on a second run):** L1, L2 and L3 rejected by the rule above
+(L1 misses b; L2 and L3 miss b, c and d). IBS replicates on FTMO daily bars: US100.cash +0.124 R (p 0.001,
+318 trades) against +0.130 R on HistData over the same dates; US30.cash +0.031 R (p 0.19). After the verdict
+(`leads.py --explore`): at costs proportional to price L3 would be +0.056 R (p 0.0001), residual alpha
++0.025 R/day (p 0.003); at the study costs it is +0.109 R on 2023-11 to 2026-10 only. Not validated, the
+owner's call whether it goes to a paper forward test. Tables: `results/REPORT.md`, last section.
