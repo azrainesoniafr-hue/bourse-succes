@@ -26,7 +26,12 @@ RNG = np.random.default_rng(2026)
 
 def challenge(tr, starts, risk_pct):
     r = tr["r"].to_numpy() * risk_pct / 100.0
-    mae = np.maximum(tr["mae_r"].to_numpy(), 0.0) * risk_pct / 100.0
+    mae_r = tr["mae_r"].to_numpy()
+    if "why" in tr and "gross_r" in tr:
+        # stop exits: the worst loss taken is the stop fill, not the bar's extreme beyond it (engine fixed
+        # 2026-11-09; this also corrects trades saved before the fix)
+        mae_r = np.where(tr["why"].to_numpy() == 1, np.maximum(-tr["gross_r"].to_numpy(), 0.0), mae_r)
+    mae = np.maximum(mae_r, 0.0) * risk_pct / 100.0
     t = tr["entry_time"].values.astype("datetime64[ns]").astype(np.int64)
     day = ftmo_day(tr["entry_time"]).values.astype("datetime64[D]").astype(np.int64)
     out = []

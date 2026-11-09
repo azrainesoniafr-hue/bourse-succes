@@ -149,6 +149,7 @@ def _simulate(o, h, l, spread, slip, entry, entry_px, sl, tp, exit_at, exit_long
                 adverse = (h[i] + spread[i]) - e_px
                 hit_sl = h[i] + spread[i] >= p_sl
                 hit_tp = (not fresh_intrabar) and (not np.isnan(p_tp)) and l[i] + spread[i] <= p_tp
+            mae_prev = mae
             if adverse > mae:
                 mae = adverse
             if hit_sl or hit_tp:
@@ -158,6 +159,9 @@ def _simulate(o, h, l, spread, slip, entry, entry_px, sl, tp, exit_at, exit_long
                     else:
                         xp = max(o[i] + spread[i], p_sl) + half if i > e_i else p_sl + half
                     why = 1
+                    # the position is gone at the stop fill: the rest of the bar beyond it is not a loss taken
+                    loss = (e_px - xp) if pos > 0 else (xp - e_px)
+                    mae = max(mae_prev, loss)
                 else:
                     xp = (max(o[i], p_tp) if i > e_i else p_tp) - half if pos > 0 else \
                          (min(o[i] + spread[i], p_tp) if i > e_i else p_tp) + half
@@ -259,6 +263,10 @@ def self_check():
     m.h[2], m.l[2] = 1.02, 0.98
     df = run(m, sig, swap=False)
     assert df["why"].iloc[0] == 1, df
+    # a spike far through the stop: out at the stop, so the worst loss taken is 1 R, not the spike
+    m.h[2], m.l[2] = 1.0, 0.90
+    df = run(m, sig, swap=False)
+    assert df["why"].iloc[0] == 1 and abs(df["mae_r"].iloc[0] - 1.0) < 1e-12, df
     # spread: a long pays it at entry, R measured from the ask
     m.h[2], m.l[2] = 1.0, 1.0
     m.spread = np.full(8, 0.001)

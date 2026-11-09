@@ -129,9 +129,9 @@ Hors échantillon = trimestres du walk-forward puis test final. 500 départs au 
 | donchian GBPJPY | 0.5 % | 54 % | 42 % | 941 | 52 % | 0 % | 0 % | 6 % |
 | donchian GBPJPY | 0.75 % | 42 % | 22 % | 413 | 77 % | 0 % | 0 % | 1 % |
 | donchian GBPJPY | 1.0 % | 39 % | 13 % | 167 | 87 % | 0 % | 0 % | 0 % |
-| williams_vb USDJPY | 0.5 % | 77 % | 29 % | 579 | 59 % | 0 % | 2 % | 10 % |
-| williams_vb USDJPY | 0.75 % | 59 % | 38 % | 348 | 47 % | 0 % | 9 % | 7 % |
-| williams_vb USDJPY | 1.0 % | 46 % | 27 % | 203 | 62 % | 8 % | 4 % | 0 % |
+| williams_vb USDJPY | 0.5 % | 77 % | 29 % | 579 | 61 % | 0 % | 0 % | 10 % |
+| williams_vb USDJPY | 0.75 % | 59 % | 38 % | 348 | 56 % | 0 % | 0 % | 7 % |
+| williams_vb USDJPY | 1.0 % | 52 % | 27 % | 203 | 71 % | 0 % | 0 % | 3 % |
 | ttm_squeeze XAUUSD | 0.5 % | 52 % | 39 % | 1721 | 36 % | 0 % | 0 % | 25 % |
 | ttm_squeeze XAUUSD | 0.75 % | 48 % | 15 % | 741 | 68 % | 0 % | 0 % | 18 % |
 | ttm_squeeze XAUUSD | 1.0 % | 66 % | 16 % | 632 | 71 % | 0 % | 0 % | 13 % |
