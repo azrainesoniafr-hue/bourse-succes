@@ -125,3 +125,76 @@ open of that day's last cash-session bar (L1, L2), and L3 takes no entry when th
 (`leads.py --explore`): at costs proportional to price L3 would be +0.056 R (p 0.0001), residual alpha
 +0.025 R/day (p 0.003); at the study costs it is +0.109 R on 2023-11 to 2026-10 only. Not validated, the
 owner's call whether it goes to a paper forward test. Tables: `results/REPORT.md`, last section.
+
+## Extension of 2026-11-10: published scalping rules on M1 (written before running it)
+
+Owner's request of 2026-11-10, after the 10-100 % a month research: FTMO's showcased months come from
+scalping gold and US indices, so test published scalping rules on M1 with FTMO costs. Code: `scalp.py`.
+
+**What was found (web, 2026-11-10).** Almost nothing published is codable. Vendor pages and EA listings give
+no rules. Kept: two papers with exact rules on the Nasdaq (Zarattini and Aziz), the most repeated retail M1
+rule (EMA 50/100 + stochastic, on three broker and forum pages, none with a backtest; Admirals writes that
+none was done), and one gold table (DailyForex) that gives entries only.
+Found and **not testable, decided before any run:**
+- TradingView "XAUUSD 1-Minute Scalping Strategy" (open source, RSI 14 under 30 / over 70 with a 200 EMA
+  filter, stop 0.05 $, target 0.10 $): the stop is 8 times smaller than FTMO's gold spread (0.41 $), so a
+  long is stopped at its own fill; M1 bars cannot order prices inside 0.05 $ either.
+- FTMO's featured gold scalper (Choon Chiat, FTMO blog 2024-02-07): no stop, no indicator settings,
+  discretionary entries on support and resistance. FTMO's 8 latest case studies: account statistics only.
+
+**Data and costs.** HistData M1, 2012-01 to 2026-10, server clock. S1 and S2 on the cash-session file
+already used by L2 (`data/US100_M1.npz`); S3 and S4 on full-day M1 (`data/<SYMBOL>_M1F.npz`, built by
+`scalp.py --build`). Costs are the study's, unchanged: spread 0.45 $ on gold, 1.7 points on US100, 0.3 pip
+on EURUSD; slippage 0.10 $ / 1 point / 0.3 pip per round trip; commission 6 $ per lot on gold and EURUSD.
+Checked on 2026-11-10 against real ticks read from the FTMO terminal (read-only, 2026-10-20 to 11-10): gold
+4.0 M ticks, mean spread 0.41 $ (0.38 to 0.47 by hour); US100.cash 7.7 M ticks, mean 1.72 points (1.45 in
+the cash session, 1.8 to 2.1 outside); EURUSD 0.1 pip (the study's 0.3 pip is on the heavy side for it).
+Engine as before: decisions on closed bars, fills at the next bar's open, stop first when stop and target
+are inside one bar. News block on M1: no entry in a bar that opens within 2 min of 08:30 or 10:00 New York,
+or of 14:00 on FOMC days. One position at a time, no daily cap.
+
+**The four rules, one setting each, no grid (6 rule-symbol tests):**
+- **S1 VWAP trend, US100** (Zarattini and Aziz, SSRN 4631351, 2023-11-13; QQQ, 1-minute bars, sample
+  2018-01-02 to 2023-09-28, about 22 000 trades, no slippage, 0.0005 $ per share). VWAP = running mean of
+  (high + low + close) / 3 of the M1 bars since 09:30 New York. Equal weights: the CFD has no volume (the
+  paper weights by volume). From the close of the 09:30 bar: long if the close is above VWAP, short if
+  below, unchanged if equal; taken or reversed at the next bar's open; last entry at 15:58, flat at the
+  open of the last cash-session bar. The paper has no stop; a stop is mandatory here: 1 x ATR14 of the
+  daily cash-session bars from the fill, which is also the risk unit (1 R = one daily ATR). After a stop
+  the rule re-enters at the next bar if the signal stands. Verdict window: 2023-10-01 to 2026-10-31
+  (after the paper's sample).
+- **S2 opening range, 5 minutes, US100** (Zarattini and Aziz, SSRN 4416622, April 2023; QQQ, sample
+  2016-01 to 2023-02-17, no slippage). First candle = the five M1 bars 09:30 to 09:34 (all five required).
+  Close above its open: buy at the 09:35 open; below: sell; equal: no trade. Stop at the candle's low
+  (long) or high (short), target 10 x the risk from the fill, else flat at the open of the last
+  cash-session bar. One trade a day. Verdict window: 2023-03-01 to 2026-10-31. (An independent replication
+  on index CFDs, Krueger 2026-09, reports gross +0.13 R and net +0.002 R on the Nasdaq.)
+- **S3 EMA 50/100 + stochastic (5,3,3), M1: EURUSD as published, XAUUSD and US100 scaled** (Admirals
+  2025-08-06, AskTraders 2024-05-24, BabyPips forum 2022-02-23). EMA50 and EMA100 of M1 closes; %K = 3-bar
+  mean of 100 x (close - lowest low of 5) / (highest high of 5 - lowest low of 5). Long signal on a closed
+  bar: EMA50 > EMA100, at least one of the last 5 lows at or under its EMA50 ("price returns to the
+  EMAs"), %K crosses up through 20. Short: mirror with the highs and 80. Entry at the next bar's open.
+  Stop: a buffer beyond the lowest low (highest high) of the last 5 bars; target: a fixed distance from
+  the fill. EURUSD: buffer 3 pips, target 10 pips (the pages say 2-3 and 8-12). Gold and US100, where a pip
+  has no agreed meaning: the same share of the price as on EURUSD at 1.11, buffer 0.027 %, target 0.09 %
+  of the signal bar's close. Entries from 10:00 to 21:59 server (London open to 15:00 New York), flat at
+  23:00 server. Verdict window: 2013-01-01 to 2026-10-31 (no author sample exists).
+- **S4 EMA 9/21 cross + RSI 50, gold, M5** (DailyForex gold scalping table, 2024-08-28: "9 EMA + 21 EMA,
+  buy on bullish cross", "RSI 14, buy above 50, sell below 50"; the page gives no exit, so stop and target
+  are completed here and that is a choice of mine). M5 bars built from M1. EMA9 crosses above EMA21 on a
+  closed M5 bar with RSI14 > 50: buy at the next open; mirror for a sale. Stop at the lowest low (highest
+  high) of the last 10 M5 bars, target 2 x the risk (the 1:2 of FTMO's scalping guide example and of the
+  TradingView script), closed on the opposite cross, flat at 23:00 server. Entries 10:00 to 21:59 server.
+  Verdict window: 2013-01-01 to 2026-10-31.
+
+**Decision rule, per test, on its verdict window:** (a) at least 200 trades; (b) expectancy after costs > 0
+with one-sided t-test p < 0.0083 (0.05 / 6 tests); (c) expectancy > 0 in each half of the window (S1, S2)
+or in each of the study's three periods (S3, S4); (d) expectancy still > 0 with spread x1.5 and slippage
+x2. All four = **lead for a paper forward test**, nothing more. Any miss = rejected. "Validated" would also
+need the Deflated Sharpe >= 0.95 with N = 2 613 (2 607 + these 6).
+
+**Reported, never used for the verdict:** per-year table; expectancy with no cost at all (spread,
+slippage and commission at zero: is there any raw edge before costs); costs proportional to price for gold
+and US100 (`leads.proportional`); and, since the owner's question is a monthly return, each test's account
+on 2026-01 to 2026-10 under FTMO limits and the kill switch at 0.25, 0.5 and 1 % risk per trade
+(`year2026.account`). The bot's risk settings are not touched.
