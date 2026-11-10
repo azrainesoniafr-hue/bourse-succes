@@ -205,3 +205,40 @@ EURUSD -0.206 R, S3 XAUUSD -0.482 R, S3 US100 -0.420 R, S4 XAUUSD -0.223 R. With
 +0.069 (p 0.19), +0.000, +0.011, -0.007, -0.000 R; on 2026 alone all six are negative even without costs.
 On 2026 under FTMO limits every test ends stopped at -8 % at 0.25, 0.5 and 1 % risk, except S1 at 0.25 %
 (-7.2 % over ten months). Tables: `results/REPORT.md`, last section.
+
+## Second extension of 2026-11-10: audit of the backtest, FTMO leaderboard, one more test
+
+Owner, 2026-11-10: (1) one trade at a time on a pair; (2) "the backtest looks skewed, a 1:3 trade makes
+3 %, so it is not normal to make no money"; (3) read FTMO's worldwide leaderboard, find the traders and
+their strategies, test them.
+
+**(1) and (2): `audit.py`, no strategy involved, already run.** No trade opens while another of the same
+setting is open (2 615 settings, 4.98 M trades); the one result that mixed strategies on a symbol (the 18
+frozen pairs traded together on 2026) is recomputed with the rule. A second, plain replay of the same
+orders gives the same trades as the engine (50 runs, 26 996 trades). Random entries at 1:3 give 25 %
+targets and about 0 R before costs, entries that read the future give +0.75 R: winners are paid +3 R. The
+same 15 strategies on FTMO's own M15 bars and on HistData over 2025-11 to 2026-10 give -0.051 and -0.058 R.
+
+**(3): what the leaderboard gives.** ftmo.com/en/leaderboard shows the five most profitable active accounts
+of the day (the full list needs a client login) and links to public community profiles. 26 profiles read
+(the best rewarded ones the site suggests): total rewards, number of rewards, days with FTMO, a free-text
+line, and a few trades chosen by the trader (symbol, side, duration, volume, profit; no price, no time).
+No profile gives rules. Declared styles: auction-market swing, trend with supply and demand, "trading the
+liquidity", market structure, own unpublished EAs on gold, "never had a strategy", and one codable school:
+Ichimoku on gold (displayed trades: XAUUSD, 10 h and 26 h). The liquidity and structure families are
+already tested here (turtle_soup, silver_bullet, the bot's SMC_ICT); the three FTMO-interview strategies
+coded in the bot (JUAN_SWING_FIB, PEPIJN_PYRAMID, PAUL_COT_FUNDAMENTAL) are read from the nightly validation.
+
+**Test, written before any run: Ichimoku on XAUUSD, H1 and H4 (2 tests), `leaders.py`.** The trader's own
+rules are not published; this is the textbook trade of the school he names, standard settings.
+Bars built from M15, server clock. Tenkan = middle of the 9-bar range, Kijun = middle of the 26-bar range,
+cloud at bar t = the two spans computed 26 bars earlier (Senkou A = mean of Tenkan and Kijun, Senkou B =
+middle of the 52-bar range). Long signal on a closed bar: Tenkan crosses above Kijun, the close is above
+the cloud, and the close is above the close of 26 bars earlier (Chikou). Short: mirror. Entry at the next
+bar's open. Stop: lowest low (highest high) of the last 26 bars. No target; closed at the open after an
+opposite Tenkan/Kijun cross. One position at a time, the study's news block, FTMO costs and swap.
+Verdict window 2013-01-01 to 2026-10-31. Decision rule as above: (a) 200 trades (H4: 100, a 4-hour swing
+rule cannot give 200 a decade without lying about it; fixed here, before the run), (b) expectancy > 0 with
+p < 0.025 (0.05 / 2), (c) > 0 in each of the three periods, (d) > 0 with spread x1.5 and slippage x2.
+All four = lead for a paper forward test. "Validated" needs the Deflated Sharpe >= 0.95 with N = 2 615.
+Reported, never used: per year, and the 2026 account under FTMO limits at 0.5 and 1 % risk.

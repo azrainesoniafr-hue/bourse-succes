@@ -1,0 +1,5 @@
+portfolio,risk_pct,trades,status,total_pct,mean_month_pct,worst_month_pct,best_month_pct,months_up,months_over_20
+as reported (several strategies may hold one symbol),1.0,1071,kill_global,-8.203886984479217,-0.8203886984479217,-8.203886984479217,0.0,0,0
+as reported (several strategies may hold one symbol),0.5,1071,kill_global,-8.151141014421356,-0.8151141014421356,-8.151141014421356,0.0,0,0
+one trade per symbol at a time,1.0,516,daily_loss,-4.517952806006926,-0.45179528060069263,-4.517952806006926,0.0,0,0
+one trade per symbol at a time,0.5,516,kill_global,-8.456490190239547,-0.8456490190239547,-7.064530439417383,2.38688990467245,2,0
