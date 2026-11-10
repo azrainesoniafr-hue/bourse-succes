@@ -242,3 +242,8 @@ rule cannot give 200 a decade without lying about it; fixed here, before the run
 p < 0.025 (0.05 / 2), (c) > 0 in each of the three periods, (d) > 0 with spread x1.5 and slippage x2.
 All four = lead for a paper forward test. "Validated" needs the Deflated Sharpe >= 0.95 with N = 2 615.
 Reported, never used: per year, and the 2026 account under FTMO limits at 0.5 and 1 % risk.
+
+**Result (run once, 2026-11-10, identical on a second run):** both rejected, each missing b and c. H1:
+1 256 trades, +0.035 R, p 0.153, periods +0.055 / -0.093 / +0.118 R, +0.009 R with stressed costs. H4: 315
+trades, +0.110 R, p 0.071, periods +0.110 / -0.087 / +0.334 R. On 2026 alone H1 makes +0.247 R on 67
+trades: +16.5 % over ten months at 1 % risk inside the FTMO limits. Not validated.

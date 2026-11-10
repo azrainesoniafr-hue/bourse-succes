@@ -316,3 +316,94 @@ Graphique : `results/charts/scalp_equity.png`. Par année : `results/scalp_years
 - Spread vérifié sur trois semaines de ticks seulement. Commission de 6 $ par lot non vérifiée sur un relevé FTMO.
 - Coût fixe en points sur toutes les années : avec un coût proportionnel au prix, S3 et S4 restent entre -0,10 et -0,22 R, S2 passe à +0,008 R.
 - Total des essais de l'étude : 2 613. Deflated Sharpe des six tests : 0,000.
+
+## Seconde extension du 2026-11-10 : audit du backtest, classement FTMO, test Ichimoku sur l'or
+
+Trois demandes du propriétaire : (1) un seul trade à la fois par paire ; (2) « le backtest a l'air faussé, on prend 3 % sur un trade en 1:3 » ; (3) lire le classement mondial de FTMO, trouver les traders et leurs stratégies, les tester. Code : `audit.py`, `leaders.py`. Sorties : `results/audit.log`, `results/leaders_ichimoku.log`.
+
+**Verdict : le backtest n'est pas faussé et la règle « un trade par paire » était déjà appliquée. Un objectif 1:3 paie bien +3 R quand il est atteint, mais il l'est dans 5 à 26 % des trades alors qu'il en faudrait 27 à 30 %. Le classement FTMO ne publie aucune règle ; la seule méthode nommée et codable (Ichimoku sur l'or) est rejetée par la règle fixée d'avance, avec +1,65 % par mois en 2026.**
+
+### 1. Un seul trade à la fois par paire
+
+- Le moteur n'ouvre un trade que s'il n'y en a aucun en cours (`engine.py`, ligne 126).
+- Vérifié dans les fichiers de trades : 2 615 réglages, 4 983 499 trades, **0** trade ouvert pendant qu'un autre du même réglage l'était.
+- Un seul résultat mélangeait plusieurs stratégies sur un même symbole : les 18 paires figées de l'étude jouées ensemble sur 2026 (504 trades sur 1 071 ouverts alors que le symbole était déjà pris). Recalculé avec la règle :
+
+| Portefeuille des 18 paires figées, 2026 | Risque | Trades | Fin | Total |
+|---|---|---|---|---|
+| Tel que publié | 1 % | 1 071 | arrêté par le coupe-circuit | -8,2 % |
+| Tel que publié | 0,5 % | 1 071 | arrêté par le coupe-circuit | -8,2 % |
+| Un trade par symbole à la fois | 1 % | 516 | compte perdu (limite journalière) | -4,5 % |
+| Un trade par symbole à la fois | 0,5 % | 516 | arrêté par le coupe-circuit | -8,5 % |
+
+Les autres portefeuilles publiés n'ont qu'une stratégie par symbole : la règle y était respectée par construction.
+
+### 2. Le backtest est-il faussé ? Quatre contrôles
+
+| Contrôle | Résultat |
+|---|---|
+| Second calcul des mêmes ordres, écrit séparément, trade par trade | 50 couples stratégie-symbole, 26 996 trades : 0 différence (barre d'entrée, barre de sortie, sens, prix d'entrée, prix de sortie, motif) |
+| Entrées au hasard, stop 2 ATR, objectif 1:3, sans aucun coût (10 tirages, 2013-2026) | objectif atteint 24,5 à 25,8 % des fois, espérance -0,023 / +0,004 / +0,027 R (EURUSD / or / US100) : zéro, comme attendu |
+| Mêmes entrées, mais dans le sens du mouvement des 24 heures suivantes (triche volontaire) | objectif atteint 44 à 45 % des fois, +0,75 à +0,82 R par trade ; un objectif atteint paie +3,01 à +3,02 R |
+| Les 15 stratégies de l'étude sur les barres M15 de FTMO et sur HistData, 2025-11 → 2026-10, 4 symboles | HistData 7 417 trades, -0,058 R par trade ; FTMO 7 440 trades, -0,051 R ; 6 415 trades entrés sur la même barre dans le même sens : -368,5 R contre -356,5 R |
+
+Le moteur ne penche donc ni d'un côté ni de l'autre : sans avantage il rend zéro avant coûts, avec un avantage il paie, et les barres de FTMO donnent le même résultat que HistData.
+
+Avec les coûts FTMO, les entrées au hasard en 1:3 font -0,12 R (EURUSD), -0,17 R (or) et -0,18 R (US100) par trade : c'est le prix des coûts pour un stop de deux ATR en M15.
+
+### 3. « On prend 3 % sur un trade en 1:3 »
+
+Oui, quand l'objectif est atteint. Dans les réglages 1:3 de l'étude (7 symboles, 2013-2026, coûts FTMO) :
+
+| Stratégie | Trades | Objectif atteint | Stop touché | Autre sortie (heure, signal) | Gain moyen à l'objectif (R) | Perte moyenne au stop (R) | Espérance (R) | Il faudrait atteindre l'objectif |
+|---|---|---|---|---|---|---|---|---|
+| holy_grail | 29 366 | 22,5 % | 77,5 % | 0 % | +2,77 | -1,07 | -0,205 | 27,9 % des fois |
+| ttm_squeeze | 51 628 | 25,7 % | 74,3 % | 0,1 % | +2,82 | -1,06 | -0,061 | 27,3 % |
+| turtle_soup | 23 648 | 14,2 % | 58,5 % | 27,3 % | +2,62 | -1,09 | -0,155 | 29,4 % |
+| asian_breakout | 250 728 | 12,1 % | 55,5 % | 32,4 % | +2,74 | -1,04 | -0,077 | 27,6 % |
+| silver_bullet | 94 646 | 6,9 % | 48,1 % | 45,1 % | +2,58 | -1,10 | -0,190 | 29,9 % |
+| ny_orb | 103 399 | 5,9 % | 42,5 % | 51,7 % | +2,68 | -1,06 | -0,124 | 28,3 % |
+| williams_vb | 203 867 | 5,3 % | 37,4 % | 57,3 % | +2,82 | -1,03 | -0,038 | 26,8 % |
+
+Un trade gagnant en 1:3 rapporte bien environ 2,6 à 2,8 R après coûts. Il faut gagner plus d'une fois sur quatre pour en vivre, et ces règles gagnent moins souvent que cela.
+
+### 4. Le classement de FTMO et ses profils publics (lus le 2026-11-10)
+
+- **Le classement** (ftmo.com/en/leaderboard) montre les cinq comptes actifs les plus gagnants du jour : +86 371 $ sur 400 000 $ (22 %), +75 653 $ (19 %), +61 710 $ (15 %), +58 100 $ sur 200 000 $ (29 %), +47 184 $ (24 %). La période n'est pas indiquée. La liste complète demande une connexion à l'espace client.
+- **Les profils publics** donnent : récompenses cumulées, nombre de récompenses, ancienneté, une phrase libre, et quelques trades choisis par le trader (symbole, sens, durée, volume, gain ; ni prix ni heure). **Aucun ne publie de règles.**
+- **26 profils lus**, parmi les mieux récompensés que le site propose. Pour les 24 qui affichent total et nombre de récompenses :
+
+| Mesure | Minimum | Médiane | Maximum |
+|---|---|---|---|
+| Récompenses cumulées | 45 600 $ | 98 200 $ | 276 000 $ |
+| Ancienneté chez FTMO | 1,4 an | 3,9 ans | 7,2 ans |
+| Nombre de récompenses | 6 | 19 | 34 |
+| Montant par récompense | 1 750 $ | 5 780 $ | 19 710 $ |
+| Délai entre deux récompenses | 1,0 mois | 2,7 mois | 5,8 mois |
+| Récompenses par mois depuis l'inscription | 610 $ | 2 250 $ | 6 800 $ |
+
+- **Les comptes sont rejoués plusieurs fois** : sur les 11 profils qui affichent leurs certificats de challenge, la médiane est de 13 challenges réussis (de 3 à 27). Le nombre de challenges ratés n'est pas publié.
+- **Les trades affichés** sont de l'or, des indices (US30, GER40, US100), du bitcoin et un peu de forex, de 4 minutes à 10 jours. Plusieurs font 5 à 12 % du compte en un seul trade (par exemple +19 601 $ sur 200 000 $ en 1 h 21 sur l'or avec 5 lots). Ce sont des positions de plusieurs fois la taille du compte, pas un risque de 1 %.
+- **Styles déclarés** : swing « auction market », tendance avec offre et demande, « trading the liquidity », structure de marché, robots personnels sur l'or (non publiés), « je n'ai jamais eu de stratégie, 45 % de gagnants », et une école codable : Ichimoku sur l'or.
+
+### 5. Ce qui a pu être testé
+
+| Source | Ce qui est testé | Résultat |
+|---|---|---|
+| Profil FTMO « école Ichimoku », or | Règle du manuel (9, 26, 52), H1, 2013 → 2026-10 | 1 256 trades, +0,035 R, p 0,153, périodes +0,055 / -0,093 / +0,118 R : rejetée (b, c) |
+| Idem | H4 | 315 trades, +0,110 R, p 0,071, périodes +0,110 / -0,087 / +0,334 R : rejetée (b, c) |
+| Profils « liquidité » et « structure » | Déjà dans l'étude : turtle_soup, silver_bullet, SMC_ICT du bot | -0,155 R, -0,190 R, -0,2 R par trade |
+| Interviews FTMO déjà codées dans le bot (validation nocturne du 2026-11-06 au 2026-11-09) | JUAN_SWING_FIB | or : 305 trades, Sharpe -1,40 ; argent : 271 trades, Sharpe -0,33 ; 6 symboles en dépassement de délai |
+| | PEPIJN_PYRAMID | EURUSD, GBPUSD, USDJPY : Sharpe -0,89, -2,00, -0,52 |
+| | PAUL_COT_FUNDAMENTAL | 12 à 25 trades par symbole, aucune validation |
+
+Ichimoku H1 sur l'or en 2026, sous règles FTMO : 67 trades, +0,247 R (p 0,054) ; à 1 % de risque +16,5 % en dix mois, soit 1,65 % par mois, meilleur mois +10,3 % (mars), pire mois -2,7 %, compte jamais arrêté. À 0,5 % : +8,3 %. C'est le meilleur résultat 2026 d'une règle fixée d'avance dans cette étude. Il est négatif de 2018 à 2023 et non significatif sur l'ensemble : **non validé**.
+
+### Limites propres à cette extension
+
+- Les profils lus sont ceux que le site met en avant : les mieux récompensés, pas un échantillon des traders FTMO. L'ancienneté compte depuis l'inscription, pas depuis le premier compte financé, et la taille des comptes au fil du temps n'est pas publiée.
+- Les trades affichés sont choisis par les traders. On n'en tire ni taux de réussite ni règle.
+- Le test Ichimoku est la règle du manuel, pas celle du trader, que personne ne connaît.
+- Le second calcul des ordres est écrit par le même auteur que le moteur : il attrape les erreurs de code, pas une erreur de raisonnement commune. Le contrôle sur les barres de FTMO et les deux contrôles au hasard couvrent ce risque.
+- Barres FTMO disponibles sur 13 mois seulement, pour 4 symboles.
+- Total des essais de l'étude : 2 615.
