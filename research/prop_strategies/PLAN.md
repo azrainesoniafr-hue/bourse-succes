@@ -198,3 +198,10 @@ slippage and commission at zero: is there any raw edge before costs); costs prop
 and US100 (`leads.proportional`); and, since the owner's question is a monthly return, each test's account
 on 2026-01 to 2026-10 under FTMO limits and the kill switch at 0.25, 0.5 and 1 % risk per trade
 (`year2026.account`). The bot's risk settings are not touched.
+
+**Result (run once, 2026-11-10, identical on a second run):** all six tests rejected, each missing b, c and
+d. Expectancy after costs, verdict window: S1 -0.007 R (14 567 trades, 18 a day), S2 -0.009 R (894), S3
+EURUSD -0.206 R, S3 XAUUSD -0.482 R, S3 US100 -0.420 R, S4 XAUUSD -0.223 R. With no cost at all: +0.001,
++0.069 (p 0.19), +0.000, +0.011, -0.007, -0.000 R; on 2026 alone all six are negative even without costs.
+On 2026 under FTMO limits every test ends stopped at -8 % at 0.25, 0.5 and 1 % risk, except S1 at 0.25 %
+(-7.2 % over ten months). Tables: `results/REPORT.md`, last section.

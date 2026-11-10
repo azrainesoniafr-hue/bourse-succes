@@ -243,3 +243,76 @@ Réglage figé d'IBS Nasdaq (`thr 0.2, exit ibs, stop 2 ATR, achat seul`), rejou
 - Le coût fixe en points pèse aussi sur les paires indices et or de l'étude principale dans les premières années. Il n'a pas été recalculé pour elles : aucun verdict ne changerait, le Deflated Sharpe sur 2 604 essais reste à 0,000.
 - Phase 5 (challenges, Monte Carlo) non lancée sur les pistes : la règle la réservait à celles qui passent les quatre critères, et un taux de réussite affiché sur une stratégie rejetée induirait en erreur (des entrées au hasard réussissent déjà 40 à 50 % de certains challenges).
 - Les fenêtres de verdict de L1, L2 et L3 ont déjà été vues par les auteurs des règles : ce sont des répliques sur une autre source de données et un autre instrument (CFD), pas des données neuves.
+
+## Extension du 2026-11-10 : règles de scalping publiées, en M1, aux coûts FTMO
+
+Demande du propriétaire après la recherche sur les mois à 10-100 % : ces mois viennent du scalping sur l'or et les indices américains, donc tester des règles de scalping publiées. Règles, fenêtres et règle de décision écrites dans `PLAN.md` et enregistrées dans git (c542fe5) avant le premier calcul. Code : `scalp.py`. Sortie complète : `results/scalp.log`. Calcul lancé deux fois, sorties identiques.
+
+**Verdict : les six tests sont rejetés. Sans aucun coût, cinq sur six ont une espérance nulle ; le sixième a un petit avantage que les coûts annulent. Aux coûts FTMO, tous perdent, et tous finissent 2026 arrêtés à -8 % ou presque.**
+
+### Ce qui existe de publié
+
+Presque rien de codable. Les pages de vendeurs et de robots ne donnent pas de règles. Retenu : deux articles de Zarattini et Aziz sur le Nasdaq avec règles exactes, la règle M1 la plus répétée chez les courtiers (EMA 50/100 + stochastique ; Admirals écrit qu'aucun test n'a été fait), et un tableau or de DailyForex qui ne donne que les entrées.
+
+Trouvé et non testable, décidé avant tout calcul :
+- **Script TradingView « XAUUSD 1-Minute Scalping Strategy »** (RSI 14 sous 30 / au-dessus de 70, filtre EMA 200, stop 0,05 $, objectif 0,10 $) : le stop est 8 fois plus petit que le spread de FTMO sur l'or (0,41 $). Un achat est stoppé à son propre prix d'entrée.
+- **Le scalpeur or mis en avant par FTMO** (Choon Chiat, blog FTMO 2024-02-07) : pas de stop, pas de réglages d'indicateurs, entrées à l'appréciation sur supports et résistances.
+
+### Coûts FTMO mesurés
+
+Lus dans le terminal le 2026-11-10 (lecture seule), sur les ticks du 2026-10-20 au 2026-11-10 :
+
+| Symbole | Ticks | Spread moyen | Par heure | Spread de l'étude |
+|---|---|---|---|---|
+| XAUUSD | 4,0 millions | 0,41 $ | 0,38 à 0,47 $ | 0,45 $ |
+| US100.cash | 7,7 millions | 1,72 point | 1,45 en séance, 1,8 à 2,1 hors séance | 1,7 point |
+| EURUSD | 1,5 million | 0,1 pip | 0,1 pip (0,5 autour de minuit) | 0,3 pip |
+
+Les coûts de l'étude sont donc ceux de FTMO pour l'or et US100, un peu lourds pour EURUSD. Un aller-retour sur l'or coûte 0,61 $ par once : 0,45 de spread, 0,10 de glissement, 0,06 de commission (6 $ par lot, table du bot, non vérifiée sur un relevé FTMO).
+
+### Résultats sur la fenêtre de verdict
+
+Règle de décision fixée d'avance : (a) 200 trades, (b) espérance positive avec p < 0,0083 (0,05 divisé par 6 tests), (c) positive dans chaque partie de la fenêtre, (d) encore positive avec spread x1,5 et glissement x2.
+
+| Test | Fenêtre | Trades | Par jour | Espérance après coûts (R) | Sans aucun coût (R) | p sans coût | Coût par trade (R) | Pire jour (R) | Critères manqués |
+|---|---|---|---|---|---|---|---|---|---|
+| S1 VWAP, US100 (Zarattini et Aziz 2023) | 2023-10 → 2026-10 | 14 567 | 18,1 | -0,007 | +0,001 | 0,126 | 0,009 | -3,2 | b, c, d |
+| S2 ouverture 5 min, objectif 10 R, US100 (Zarattini et Aziz 2023) | 2023-03 → 2026-10 | 894 | 0,9 | -0,009 | +0,069 | 0,188 | 0,079 | -4,2 | b, c, d |
+| S3 EMA 50/100 + stochastique, EURUSD (tel que publié) | 2013 → 2026-10 | 45 514 | 12,6 | -0,206 | +0,000 | 0,479 | 0,206 | -19,6 | b, c, d |
+| S3, XAUUSD (distances mises à l'échelle) | 2013 → 2026-10 | 65 446 | 18,1 | -0,482 | +0,011 | 0,010 | 0,493 | -30,9 | b, c, d |
+| S3, US100 (distances mises à l'échelle) | 2013 → 2026-10 | 64 766 | 17,9 | -0,420 | -0,007 | 0,931 | 0,413 | -42,5 | b, c, d |
+| S4 EMA 9/21 + RSI 50, XAUUSD M5 (DailyForex, sorties complétées par moi) | 2013 → 2026-10 | 22 764 | 6,3 | -0,223 | -0,000 | 0,512 | 0,222 | -14,9 | b, c, d |
+
+Pour S1, 1 R vaut un ATR journalier (l'article n'a pas de stop) : -0,007 R par trade à 18 trades par jour donne -109 R en trois ans.
+
+### Sur 2026 seulement, et le compte sous règles FTMO
+
+| Test | Trades 2026 | Espérance après coûts (R) | Sans aucun coût (R) | Compte à 0,25 % de risque | À 0,5 % | À 1 % |
+|---|---|---|---|---|---|---|
+| S1 VWAP, US100 | 3 829 | -0,007 | -0,001 | -7,2 % en 10 mois | arrêté à -8 % | arrêté à -8 % |
+| S2 ouverture 5 min, US100 | 213 | -0,108 | -0,063 | arrêté à -8 % | arrêté à -8 % | arrêté à -8 % |
+| S3, EURUSD | 2 229 | -0,232 | -0,014 | arrêté à -8 % dès janvier | idem | idem |
+| S3, XAUUSD | 4 867 | -0,171 | -0,003 | arrêté à -8 % dès janvier | idem | idem |
+| S3, US100 | 4 328 | -0,146 | -0,029 | arrêté à -8 % dès janvier | idem | idem |
+| S4, XAUUSD | 1 429 | -0,069 | -0,019 | arrêté à -8 % dès janvier | idem | idem |
+
+Aucun mois à +20 %. Le meilleur mois de tous les tests : +4,8 % (S2 à 1 % de risque, qui a aussi un mois à -12,3 %). En 2026, les six tests sont négatifs même sans aucun coût.
+
+### Lecture
+
+- **Avant coûts, il n'y a rien à prendre.** Les règles M1 à indicateurs (S3, S4) ont une espérance de 0,00 R sans aucun coût sur 22 000 à 65 000 trades chacune. Seul S3 sur l'or montre +0,011 R (p 0,010) sur 2013-2026, mais +0,002 R depuis fin 2023 et -0,003 R en 2026.
+- **Les coûts font le reste.** Sur l'or, 0,61 $ par aller-retour contre un stop médian de 0,08 % du prix, soit environ 3,30 $ aujourd'hui : 0,17 R par trade en 2026, 0,49 R en moyenne depuis 2013, quand l'or valait trois fois moins pour le même spread en dollars. À plus de 20 trades par jour en 2026, cela fait plus de 3 R de coûts par jour.
+- **Ce qu'il faudrait.** Un scalpeur or avec un stop de 3 $ doit gagner plus de 0,17 R par trade avant coûts pour seulement finir à zéro. Les règles publiées donnent 0,00.
+- **S2 est la seule règle avec un avantage brut** : +0,069 R sans coût sur la fenêtre, positif 11 années sur 15 depuis 2012. Les coûts (0,08 R par trade) le ramènent à -0,009 R. Une réplique indépendante sur CFD (Krueger, 2026-09) trouve la même chose : +0,13 R brut, +0,002 R net. C'est un trade par jour, pas du scalping, et même brut cela ferait environ 17 R par an.
+- **S1 ne reproduit pas l'article hors de son échantillon.** Sans coût, +0,004 à +0,007 R par trade de 2018 à 2022 (les années de l'article), +0,002 à +0,003 R de 2023 à 2025, -0,001 R en 2026. Le coût par trade est du même ordre que le meilleur de ces chiffres.
+
+Graphique : `results/charts/scalp_equity.png`. Par année : `results/scalp_years.csv`. Toutes les variantes : `results/scalp_summary.csv`. Compte 2026 : `results/scalp_2026_account.csv`.
+
+### Limites propres à cette extension
+
+- **Ce test ne dit pas qu'aucun scalpeur n'a d'avantage.** Il dit que les règles mécaniques publiées n'en ont pas. Ce que font les traders affichés par FTMO est manuel et n'est décrit nulle part de façon codable.
+- S1 sans volume (moyenne à poids égaux au lieu du VWAP). S3 sur l'or et US100 : distances en part du prix, parce qu'un « pip » n'y a pas de sens convenu. S4 : stop et objectif choisis par moi, la source ne donne que les entrées.
+- Barres M1 : quand stop et objectif sont dans la même minute, le stop est compté d'abord. Pour des stops sous 1 $ sur l'or il faudrait des ticks ; HistData en fournit depuis 2020 dans `backtest-data/`, non utilisés ici.
+- Spread vérifié sur trois semaines de ticks seulement. Commission de 6 $ par lot non vérifiée sur un relevé FTMO.
+- Coût fixe en points sur toutes les années : avec un coût proportionnel au prix, S3 et S4 restent entre -0,10 et -0,22 R, S2 passe à +0,008 R.
+- Total des essais de l'étude : 2 613. Deflated Sharpe des six tests : 0,000.
