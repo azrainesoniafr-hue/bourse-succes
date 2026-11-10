@@ -186,6 +186,9 @@ class StrategyFactory:
         "TREND_BREAKOUT_D1": {
             "timeframes": {"df_d1": "D1"},
         },
+        "ICHIMOKU_XAU_H1": {
+            "timeframes": {"df_h1": "H1"},
+        },
         "CHOON_SCALP": {
             "timeframes": {"df_h1": "H1", "df_m5": "M5", "df_h4": "H4"},
         },
@@ -266,6 +269,7 @@ class StrategyFactory:
             "TRIPLE_RSI_MEAN_REVERSION": ["M15", "D1", "H4"],
             "TREND_BREAKOUT_D1":   ["M15", "D1"],
             "LONDON_BREAKOUT_XAU": ["M15"],
+            "ICHIMOKU_XAU_H1":     ["M15", "H1"],
             "CHOON_SCALP":         ["M15", "H1", "H4", "M5"],
             # ── Added 2026-05-08: were missing from _RUNTIME_SPECS ─────────
             "JUAN_SWING_FIB":      ["M15", "H1", "D1", "H4"],
@@ -636,6 +640,12 @@ class StrategyFactory:
             "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
             "FVG": False, "OB": False, "EQH": False, "EQL": False,
             "Sweep": False, "Sessions": True, "ATR": False,
+            "Premium/Discount": False, "Judas Levels": False,
+        },
+        "ICHIMOKU_XAU_H1": {
+            "MA Fast": False, "MA Slow": False, "BOS": False, "CHoCH": False,
+            "FVG": False, "OB": False, "EQH": False, "EQL": False,
+            "Sweep": False, "Sessions": False, "ATR": False,
             "Premium/Discount": False, "Judas Levels": False,
         },
         # ── Volume ────────────────────────────────────────────────────

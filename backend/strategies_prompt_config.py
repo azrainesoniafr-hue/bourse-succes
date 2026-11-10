@@ -45,6 +45,7 @@ STRATEGY_TIMEFRAMES: Dict[str, str] = {
     "TRIPLE_RSI_MEAN_REVERSION":    "H4, D1",
     "TREND_BREAKOUT_D1":            "M15, D1",
     "LONDON_BREAKOUT_XAU":          "M15",
+    "ICHIMOKU_XAU_H1":              "M15, H1",
     "JUAN_SWING_FIB":               "M15, H1, H4, D1",
     "PAUL_COT_FUNDAMENTAL":        "H1, H4",
     # ── Multi-TF ──────────────────────────────────────────────────
@@ -846,6 +847,34 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
             "Was this the first M15 close beyond the range by 0.2 today?",
             "Was the stop on the other side of the range, or at 0.6 % of price?",
             "Did the stop move to the entry at +1.5R, and was the trade out by 21:15 server?",
+        ],
+    },
+
+    # ══════════════════════════════════════════════════════════════════════
+    # 31  ICHIMOKU_XAU_H1
+    # ══════════════════════════════════════════════════════════════════════
+    "ICHIMOKU_XAU_H1": {
+        "description": (
+            "Ichimoku Gold H1 — trend entry on closed H1 bars, settings 9 / 26 / 52. "
+            "Long: Tenkan crosses above Kijun, close above the cloud and above the close of 26 bars earlier. "
+            "Short: the mirror image. Entry at market on the M15 bar that closes with the H1 bar. "
+            "SL = lowest low (highest high) of the last 26 H1 bars. No real target (20R, never reached). "
+            "Closed when Tenkan goes back across Kijun on a closed H1 bar. Not validated: negative from 2020 to 2023."
+        ),
+        "indicators": [
+            "Tenkan (9) and Kijun (26) on H1",
+            "Cloud: Senkou A and Senkou B (52), drawn 26 bars ahead",
+        ],
+        "key_levels": [
+            "Kijun and Tenkan",
+            "Cloud top and bottom",
+            "26-bar low or high as the stop",
+        ],
+        "checklist": [
+            "Did Tenkan cross Kijun on the H1 bar that just closed?",
+            "Was the close on the right side of the cloud and of the close 26 bars earlier?",
+            "Was the stop at the 26-bar extreme?",
+            "Was the trade closed on the first H1 bar with Tenkan back across Kijun?",
         ],
     },
 

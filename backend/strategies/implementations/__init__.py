@@ -12,6 +12,7 @@ from .smc_ict_strategy import (
 from .volume_profile_strategy import VolumeProfileStrategy
 from .trend_breakout_d1_strategy import TrendBreakoutD1Strategy
 from .london_breakout_xau_strategy import LondonBreakoutXauStrategy
+from .ichimoku_xau_h1_strategy import IchimokuXauH1Strategy
 from .trading_sasha_strategy import TradingSashaStrategy
 from .tjr_strategy import TJRStrategy
 from .triple_rsi_strategy import TripleRSIMeanReversionStrategy
@@ -69,4 +70,5 @@ __all__ = [
     "TrendRSIPullbackStrategy",
     "TrendBreakoutD1Strategy",
     "LondonBreakoutXauStrategy",
+    "IchimokuXauH1Strategy",
 ]

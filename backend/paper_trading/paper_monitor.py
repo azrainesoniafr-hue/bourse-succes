@@ -1304,6 +1304,9 @@ class PaperPositionMonitor:
                 if close_reason is None and self._time_exit_due(pos):
                     close_reason = "TIME_EXIT"
 
+                if close_reason is None and pos.get("strategy") == "ICHIMOKU_XAU_H1" and await self._ichimoku_exit_due(pos):
+                    close_reason = "TK_CROSS"
+
                 if close_reason is None and self._breakeven_due(pos, bid, ask):
                     await paper_engine.move_stop(db, pos["ticket"], pos["entry_price"], account_id=acct_id)
                     logger.info(f"[PAPER] Stop moved to the entry: {sym} #{pos['ticket']}")
@@ -1355,6 +1358,14 @@ class PaperPositionMonitor:
             return False
         gain = bid - entry if pos.get("action", "BUY").upper() == "BUY" else entry - ask
         return gain >= r_multiple * abs(entry - stop)
+
+    async def _ichimoku_exit_due(self, pos: Dict) -> bool:
+        """ICHIMOKU_XAU_H1 has no real target: it leaves when Tenkan is back across Kijun on a closed H1 bar."""
+        from strategies.implementations.ichimoku_xau_h1_strategy import exit_due
+        from strategies.strategy_factory import StrategyFactory
+
+        h1 = StrategyFactory.get_mt5_timeframe_constant("H1")
+        return exit_due(await self._get_candles(pos.get("symbol", ""), h1, 60), pos.get("action", "BUY"))
 
     async def _check_triple_rsi_exit(self, pos: Dict) -> bool:
         """

@@ -147,6 +147,21 @@ STRATEGY_DETAILS = {
         },
         "category": "Breakout"
     },
+    "ICHIMOKU_XAU_H1": {
+        "description": "Ichimoku Gold H1 — Tenkan/Kijun cross on the right side of the cloud (9, 26, 52). SL at the "
+                       "26-bar extreme, out when Tenkan crosses back. Not validated. Paper only: the Backtesting "
+                       "page, the validation and the live engines do not apply its exit.",
+        "fixed_timeframe": "M15",
+        "default_timeframe": "M15",
+        "allowed_timeframes": ["M15"],
+        "supported_symbols": ["XAUUSD"],
+        "mtf_info": {
+            "main_tf": "H1",
+            "mtf_used": ["H1"],
+            "description": "Signals on closed H1 bars, entry on the M15 bar that closes with them"
+        },
+        "category": "Trend Following"
+    },
     "TRIPLE_RSI_MEAN_REVERSION": {
         "description": "Triple RSI Mean Reversion — Quantitative long-only strategy. "
                        "RSI(2)<10 + RSI(4)<30 + RSI(14)<45 + Price>SMA(200).",

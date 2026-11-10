@@ -833,6 +833,106 @@ def test_paper_applies_the_exits_a_signal_asks_for():
         assert any("TIME_EXIT" in c for c in calls)
 
 
+def test_ichimoku_gives_the_signals_of_its_research_rule(monkeypatch):
+    """Asked bar by bar, the strategy must answer like the whole-series rule tested in research/prop_strategies."""
+    import strategies.implementations.ichimoku_xau_h1_strategy as ichi
+    from strategies.base_strategy import Signal
+    from strategies.strategy_factory import StrategyFactory
+
+    loader = StrategyValidator().loader
+    m15, h1 = loader.load("XAUUSD", "M15"), loader.load("XAUUSD", "H1")
+    if m15 is None or h1 is None or m15.empty or h1.empty:
+        pytest.skip("no backtest data for XAUUSD")
+    h1 = h1[(h1.index >= "2023-11-01") & (h1.index < "2024-05-01")]
+    mid = lambda n: (h1["high"].rolling(n).max() + h1["low"].rolling(n).min()) / 2  # noqa: E731
+    tenkan, kijun, close = mid(9), mid(26), h1["close"]
+    span_a, span_b = ((tenkan + kijun) / 2).shift(26), mid(52).shift(26)
+    above = tenkan > kijun
+    turned = above.ne(above.shift(1)) & kijun.shift(1).notna()
+    buy = turned & above & (close > np.maximum(span_a, span_b)) & (close > close.shift(26))
+    sell = turned & ~above & (close < np.minimum(span_a, span_b)) & (close < close.shift(26))
+    low26, high26 = h1["low"].rolling(26).min(), h1["high"].rolling(26).max()
+
+    monkeypatch.setattr(ichi, "MAX_DAILY", 99)
+    StrategyFactory.reset_strategy_daily_state()
+    strategy = StrategyFactory.create("ICHIMOKU_XAU_H1", "XAUUSD", 15)
+    expected, got = {}, {}
+    for pos in range(ichi.MIN_BARS, len(h1) + 1):
+        stamp = h1.index[pos - 1] + pd.Timedelta(minutes=45)  # the M15 bar that closes with this H1 bar
+        if stamp not in m15.index:
+            continue
+        i = m15.index.get_loc(stamp)
+        entry = float(m15["close"].iloc[i])
+        if buy.iloc[pos - 1] and entry > low26.iloc[pos - 1]:
+            expected[stamp] = ("BUY", float(low26.iloc[pos - 1]))
+        elif sell.iloc[pos - 1] and entry < high26.iloc[pos - 1]:
+            expected[stamp] = ("SELL", float(high26.iloc[pos - 1]))
+        signal = strategy.analyze(df=m15.iloc[i - 4:i + 1], df_h1=h1.iloc[:pos], symbol="XAUUSD", index=-1, indicators={})
+        if signal.signal != Signal.HOLD:
+            got[stamp] = (signal.signal.value, signal.stop_loss)
+            assert signal.take_profit == pytest.approx(entry + ichi.RR * (entry - signal.stop_loss))
+        if i > 0:  # between two H1 closes the strategy says nothing, whatever the bars show
+            early = strategy.analyze(df=m15.iloc[i - 5:i], df_h1=h1.iloc[:pos], symbol="XAUUSD", index=-1, indicators={})
+            assert early.signal == Signal.HOLD
+    StrategyFactory.reset_strategy_daily_state()
+    assert len(expected) >= 20 and {"BUY", "SELL"} == {side for side, _ in expected.values()}
+    assert got.keys() == expected.keys()
+    for stamp, (side, stop) in expected.items():
+        assert got[stamp][0] == side and got[stamp][1] == pytest.approx(stop), stamp
+
+
+def test_paper_closes_ichimoku_when_tenkan_goes_back_across_kijun():
+    from paper_trading import paper_monitor as pm
+    from paper_trading.paper_engine import paper_engine
+    from strategies.implementations.ichimoku_xau_h1_strategy import exit_due
+
+    def bars(last):  # 30 flat H1 bars at 100, then 9 at `last`: Tenkan sits on them, Kijun halfway
+        price = [100.0] * 30 + [last] * 9
+        return pd.DataFrame({"high": [p + 1 for p in price], "low": [p - 1 for p in price], "close": price},
+                            index=pd.date_range("2026-03-02", periods=39, freq="h", tz="UTC"))
+
+    assert exit_due(bars(90.0), "BUY") and not exit_due(bars(110.0), "BUY")
+    assert exit_due(bars(110.0), "SELL") and not exit_due(bars(90.0), "SELL")
+    assert not exit_due(None, "BUY") and not exit_due(bars(90.0).iloc[-10:], "BUY")  # no bars: the stop stays in charge
+
+    monitor = next(v for v in vars(pm).values() if isinstance(v, type) and hasattr(v, "_check_sl_tp"))
+    pos = {"ticket": 9, "account_id": "A", "symbol": "XAUUSD", "action": "BUY", "strategy": "ICHIMOKU_XAU_H1",
+           "entry_price": 100.0, "stop_loss": 80.0, "take_profit": 500.0, "signal_metadata": {}}
+    calls, frames = [], {}
+
+    async def record(*args, **kwargs):
+        calls.append(args)
+
+    async def positions(db):
+        return [pos]
+
+    async def tick(symbol):
+        return {"bid": 100.0, "ask": 100.0}
+
+    async def gaps(db, open_positions):
+        return None
+
+    async def candles(symbol, timeframe, count=300):
+        return frames["h1"]
+
+    self = monitor.__new__(monitor)
+    self._db = object()
+    self._get_tick, self._check_weekend_gaps, self._close_and_notify, self._get_candles = tick, gaps, record, candles
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(paper_engine, "get_all_open_positions", positions)
+        mp.setattr(paper_engine, "update_unrealized_pnl", record)
+        frames["h1"] = bars(110.0)
+        run(self._check_all_positions())
+        assert not any("TK_CROSS" in c for c in calls)
+        frames["h1"] = bars(90.0)
+        run(self._check_all_positions())
+        assert any("TK_CROSS" in c for c in calls)
+        calls.clear()
+        pos["strategy"] = "RSI"  # the exit belongs to this strategy only
+        run(self._check_all_positions())
+        assert not any("TK_CROSS" in c for c in calls)
+
+
 def test_paper_api_refuses_an_empty_account_id():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -1535,7 +1635,7 @@ def test_every_strategy_is_frozen_on_its_current_code():
 
     frozen = load_manifest()
     names = StrategyFactory.list_strategies()
-    assert len(names) == 30 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
+    assert len(names) == 31 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
 
 
 def test_forward_report_ignores_trades_opened_before_the_freeze():
