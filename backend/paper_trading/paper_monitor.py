@@ -753,6 +753,17 @@ class PaperPositionMonitor:
                             timeframes=sig_timeframes,
                         )
                         continue
+                    # The live rule, applied to each account on its own (owner, 2026-11-11): at most
+                    # 3 positions open, 2 JPY pairs, 1 GBP pair, no symbol correlated above 0.70.
+                    rule = self._position_rule(symbol, sig_value, open_pos)
+                    if not rule["allowed"]:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price,
+                            False, f"Rejected by the position rule: {rule['reason']}", reasons,
+                            timeframes=sig_timeframes,
+                        )
+                        continue
 
                     self._processed_signals.add(sig_key)
                     if len(self._processed_signals) > 500:
@@ -1316,6 +1327,25 @@ class PaperPositionMonitor:
                     await self._close_and_notify(
                         session, db, pos, exit_price, close_reason, bid, ask
                     )
+
+    # Owner, 2026-11-11: 3 positions per paper account. Not settings.max_positions: backend/.env sets it to 5,
+    # and live caps it at risk_manager.MAX_SIMULTANEOUS = 2.
+    PAPER_MAX_POSITIONS = 3
+
+    @classmethod
+    def _position_rule(cls, symbol: str, action: str, open_positions: List[Dict]) -> Dict:
+        """Same check as live (risk_manager._check_correlation) on one paper account's open positions."""
+        from correlation_manager import correlation_manager
+
+        return correlation_manager.can_open_position_advanced(
+            new_symbol=symbol,
+            new_direction=action,
+            open_positions=[{"symbol": p.get("symbol", ""), "direction": p.get("action", "BUY"),
+                             "profit": p.get("unrealized_pnl", 0.0)} for p in open_positions],
+            max_total=cls.PAPER_MAX_POSITIONS,
+            max_jpy=2,
+            max_gbp=1,
+        )
 
     def _check_sl_tp(self, pos: Dict, bid: float, ask: float) -> Optional[str]:
         """

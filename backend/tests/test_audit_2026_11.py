@@ -933,6 +933,21 @@ def test_paper_closes_ichimoku_when_tenkan_goes_back_across_kijun():
         assert not any("TK_CROSS" in c for c in calls)
 
 
+def test_paper_applies_the_live_position_rule_to_each_account():
+    from paper_trading import paper_monitor as pm
+
+    monitor = next(v for v in vars(pm).values() if isinstance(v, type) and hasattr(v, "_position_rule"))
+    held = lambda *syms: [{"symbol": s, "action": "BUY", "unrealized_pnl": 0.0} for s in syms]  # noqa: E731
+    ok = lambda sym, *open_: monitor._position_rule(sym, "BUY", held(*open_))["allowed"]  # noqa: E731
+    assert ok("XAUUSD") and ok("USDJPY", "XAUUSD", "US100.cash")
+    assert not ok("AUDUSD", "XAUUSD", "US100.cash", "USOIL.cash")       # three already open
+    assert not ok("GBPUSD", "EURUSD") and not ok("US500.cash", "US100.cash") and not ok("UKOIL.cash", "USOIL.cash")
+    assert not ok("XAGUSD", "XAUUSD") and not ok("NZDUSD", "AUDUSD") and not ok("US30.cash", "US500.cash")
+    assert not ok("GBPJPY", "GBPUSD")                                    # one GBP pair at most
+    assert not ok("AUDJPY", "USDJPY")                                    # table: 0.82
+    assert ok("BTCUSD", "XAUUSD", "EURUSD") and monitor.PAPER_MAX_POSITIONS == 3
+
+
 def test_paper_api_refuses_an_empty_account_id():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
