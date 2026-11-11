@@ -305,3 +305,8 @@ by a limit e x the stop distance better, e in {0.1, 0.25, 0.5}, valid 4 bars, sa
 no fill = no trade. The replay keeps the trade list fixed (it does not re-run one position at a time).
 In each family the best variant before 2023-11-12 is read once after; a pattern counts as confirmed only
 if that variant also beats the original after 2023-11-12. Nothing in the bot is changed from this.
+
+**Amendment, 2026-11-11, before any result was read:** `portfolio.py --check` showed that a 5-day cap cuts
+swing trades whose original stop or target came later (donchian on gold), so the replay of the original
+levels did not give the original trades back. The cap after a stop or target exit is now 5 days or the
+original exit, whichever is later.
