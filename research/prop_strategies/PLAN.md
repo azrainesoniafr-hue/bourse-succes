@@ -331,3 +331,25 @@ is negative before and after. Patterns: targets too close on the bot strategies 
 original after 2023 for 13 of the 20 that chose it, none becomes validated); the stop what-ifs are mostly a
 position-size effect (a doubled stop beats "same trades, half the position" for 5 of 44 strategies in both
 windows); limit entries are confirmed per trade for 7 of 27. Tables: `results/REPORT.md`, last section.
+
+## Second universe of 2026-11-11: the owner's 18 FTMO symbols (written before running it)
+
+Owner, 2026-11-11: apply the rule per paper account (done, commit 58e7ec6) and test on EURUSD, GBPUSD, USDJPY,
+EURJPY, GBPJPY, XAUUSD, XAGUSD, US100.cash, US500.cash, USOIL.cash, UKOIL.cash, US30.cash, BTCUSD, AUDUSD,
+USDCAD, USDCHF, NZDUSD, AUDJPY. HistData covers 9 of them; the FTMO terminal serves all 18 on M15 for about
+4 years (99 000 bars, its limit), read-only. So this second test runs on FTMO's own M15 bars for all 18.
+- **Bars and costs:** FTMO M15, 2022-11-18 (BTCUSD from 2023-12-06) to 2026-11-06 (the day before the forward
+  test). Spread per server hour = the larger of the bot's base spread and the mean spread of FTMO's bars at
+  that hour; slippage and commission from the bot's table, as before.
+- **Strategies:** the 15 study rules and Ichimoku H1/H4 on the 18 symbols; noise area and overnight on US100,
+  US500, US30; the bot's strategies through its own validator fed with the same FTMO bars (its HistData-hole
+  exclusion switched off, since these bars have no hole): every strategy of the first universe except the
+  5 slow ones and MACRO_NEWS_SNIPER; LONDON_BREAKOUT_XAU on gold only. The M1 rules are out: the terminal keeps
+  about 70 days of M1.
+- **Windows:** symbols chosen on 2022-11-18 to 2024-11-17, results read on 2024-11-18 to 2026-11-06.
+- **Same rules as the first universe**, unchanged: >= 50 trades, expectancy > 0, t >= 1 to keep a symbol;
+  3 positions per account, one per symbol, 2 JPY, 1 GBP, no table correlation above 0.70; verdict (a) 100
+  trades, (b) p < 0.05 / N, (c) both halves > 0, (d) costs raised; patterns scored in each variant's own risk.
+  Two years to choose and two to check is short: fewer strategies will reach 50 trades, and chance passes
+  of t >= 1 are expected among about 600 pairs. Live caps at 2 positions (risk_manager.MAX_SIMULTANEOUS);
+  the 3 here are the owner's figure.
