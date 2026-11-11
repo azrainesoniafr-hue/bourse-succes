@@ -202,6 +202,24 @@ def _position(sl, volume=0.5, price=1.1000):
                            sl=sl, tp=0.0, profit=0.0, swap=0.0, time=0, magic=0, comment="")
 
 
+def test_live_holds_three_positions_at_most(risk):
+    """Owner's decision of 2026-11-11: 3 at once (was 2), whatever MAX_POSITIONS says in backend/.env."""
+    def held(*symbols):
+        out = []
+        for k, symbol in enumerate(symbols):
+            p = _position(sl=1.0980)
+            p.symbol, p.ticket = symbol, k + 1
+            out.append(p)
+        return out
+
+    assert rm.MAX_SIMULTANEOUS == 3
+    two = risk(positions=held("XAUUSD", "US100.cash"))
+    assert two.max_positions == 3
+    assert run(two.check_new_position("USDJPY", "BUY"))["allowed"] is True
+    refused = run(risk(positions=held("XAUUSD", "US100.cash", "USDJPY")).check_new_position("AUDUSD", "BUY"))
+    assert refused["allowed"] is False and "Maximum positions reached (3/3)" in refused["reason"]
+
+
 def test_size_refused_when_all_stops_together_would_cross_the_limit(risk):
     # Lost 350 today, under the kill switch of 400: 150 left before the limit. The open stop can lose
     # 100 more and a new 100 pip stop at 1 % adds 100: 200 against 150.

@@ -1329,7 +1329,7 @@ class PaperPositionMonitor:
                     )
 
     # Owner, 2026-11-11: 3 positions per paper account. Not settings.max_positions: backend/.env sets it to 5,
-    # and live caps it at risk_manager.MAX_SIMULTANEOUS = 2.
+    # and live caps it at risk_manager.MAX_SIMULTANEOUS (3 since the same day).
     PAPER_MAX_POSITIONS = 3
 
     @classmethod

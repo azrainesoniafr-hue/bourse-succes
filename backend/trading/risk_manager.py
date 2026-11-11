@@ -108,7 +108,7 @@ FALLBACK_SYMBOL_SPECS = {
 # ── Anti-spam: trade frequency limits ────────────────────────────────
 MAX_TRADES_PER_HOUR = 3
 MAX_TRADES_PER_DAY  = 8
-MAX_SIMULTANEOUS    = 2   # Max open positions at once
+MAX_SIMULTANEOUS    = 3   # Max open positions at once (owner's decision of 2026-11-11, was 2; same as d1_signal_engine)
 
 # A balance this far from the configured capital means FTMO_INITIAL_CAPITAL is wrong for this account.
 CAPITAL_MISMATCH_FRACTION = 0.5
