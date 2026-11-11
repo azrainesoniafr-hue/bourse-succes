@@ -22,6 +22,31 @@ from correlation_manager import correlation_manager as CORR   # the bot's own ta
 SYMS = ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US100", "US500"]
 SPLIT, END = pd.Timestamp("2023-11-12"), pd.Timestamp("2026-10-31")
 BOT_DIR = HERE.parent / "regime_orderflow" / "data" / "bot_trades"
+# first universe: HistData 2012-2026; --ftmo: the owner's 18 symbols on FTMO's M15 bars (PLAN.md, second universe)
+TF15, OUTDIR, SUFFIX, TRIALS_BEFORE, INDEX_SYMS, FTMO = "M15", "portfolio", "", 2615, ("US100", "US500"), False
+CASH = {"US100", "US500", "US30", "USOIL", "UKOIL"}
+
+
+def use_ftmo():
+    global SYMS, SPLIT, END, BOT_DIR, TF15, OUTDIR, SUFFIX, TRIALS_BEFORE, INDEX_SYMS, FTMO
+    SYMS = ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US100", "US500", "USOIL", "UKOIL",
+            "US30", "BTCUSD", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "AUDJPY"]
+    SPLIT, END = pd.Timestamp("2024-11-18"), pd.Timestamp("2026-11-07")
+    BOT_DIR = HERE.parent / "regime_orderflow" / "data" / "bot_trades_ftmo"
+    TF15, OUTDIR, SUFFIX, TRIALS_BEFORE, INDEX_SYMS, FTMO = "M15MT5", "portfolio_ftmo", "_ftmo", 2938, ("US100", "US500", "US30"), True
+
+
+def ftmo_spreads():
+    """Spread per server hour of the new symbols: the larger of the bot's base spread and FTMO's bars (PLAN.md)."""
+    from engine import ENGINE_SYMBOL, SYMBOL_EXECUTION
+    path = HERE / "data" / "spread_by_hour.json"
+    prof, measured = json.load(open(path)), json.load(open(HERE / "data" / "spread_ftmo_m15.json"))
+    for name, hours in measured.items():
+        if name not in prof:
+            spec = SYMBOL_EXECUTION[ENGINE_SYMBOL[name]]
+            prof[name] = [max(spec["spread_pips"] * spec["pip_size"], h) for h in hours]
+    json.dump(prof, open(path, "w"), indent=1)
+    print("spread profiles:", sorted(prof))
 BOT_SKIP = {"SMC_ICT", "SMC_ICT_LIQUIDITY", "SMC_ICT_BOOST", "ICHIMOKU_XAU_H1"}
 MIN_TRADES, MIN_T = 50, 1.0
 RISK = 1.0
@@ -215,15 +240,15 @@ def jobs_for(sym: str):
     out = [(n, "M15", (lambda f, p: lambda m: f(m, p))(f, DEFAULTS[n])) for n, (f, _) in STRATEGIES.items()]
     out += [("ichimoku_1h", "M15", lambda m: ichimoku(m, "1h")), ("ichimoku_4h", "M15", lambda m: ichimoku(m, "4h")),
             ("ema_stoch", "M1F", RULES["ema_stoch"]), ("ema_rsi", "M1F", RULES["ema_rsi"])]
-    if sym in ("US100", "US500"):
+    if sym in INDEX_SYMS:
         out += [("noise_area", "M15", noise_area), ("overnight", "M15", overnight), ("formed_orb", "M1", formed_orb),
                 ("vwap_trend", "M1", RULES["vwap_trend"]), ("orb5", "M1", RULES["orb5"])]
-    return out
+    return [j for j in out if j[1] == "M15"] if FTMO else out    # FTMO keeps about 70 days of M1
 
 
 def build_trades(only_bot=False):
     """Every strategy x symbol, with paths. Saved per pair under data/portfolio/. only_bot: the bot files only."""
-    out = HERE / "data" / "portfolio"
+    out = HERE / "data" / OUTDIR
     out.mkdir(exist_ok=True)
     lost_bot = {}
     for sym in SYMS:
@@ -232,7 +257,7 @@ def build_trades(only_bot=False):
             mine = [j for j in jobs if j[1] == tf and not only_bot]
             if not mine and not (tf == "M15" and only_bot):
                 continue
-            m = Market(sym, tf=tf)
+            m = Market(sym, tf=TF15 if tf == "M15" else tf)
             for name, _, fn in mine:
                 sig = fn(m)
                 if "block" not in sig:
@@ -241,7 +266,7 @@ def build_trades(only_bot=False):
                 t.to_pickle(out / f"{name}__{sym}.pkl")
                 print(f"{sym} {tf} {name}: {len(t)} trades", flush=True)
             if tf == "M15":
-                bsym = "US100.cash" if sym == "US100" else sym
+                bsym = f"{sym}.cash" if sym in CASH else sym
                 for f in sorted(glob.glob(str(BOT_DIR / f"*__{bsym}.json"))):
                     name = f.split("\\")[-1].split("/")[-1].split("__")[0]
                     if name in BOT_SKIP:
@@ -251,7 +276,7 @@ def build_trades(only_bot=False):
                     add_paths(m, t).to_pickle(out / f"{name}__{sym}.pkl")
                     print(f"{sym} bot {name}: {len(t)} trades, {lost} not placed on the bars", flush=True)
             del m
-    path = HERE / "results" / "portfolio_bot_unplaced.json"
+    path = HERE / "results" / f"portfolio_bot_unplaced{SUFFIX}.json"
     save_json({**(json.load(open(path)) if path.exists() else {}), **lost_bot}, path)
 
 
@@ -327,7 +352,7 @@ def tstat(r):
 
 
 def load_all():
-    parts = [pd.read_pickle(f) for f in sorted((HERE / "data" / "portfolio").glob("*.pkl"))]
+    parts = [pd.read_pickle(f) for f in sorted((HERE / "data" / OUTDIR).glob("*.pkl"))]
     return pd.concat([p for p in parts if len(p)], ignore_index=True)
 
 
@@ -433,17 +458,17 @@ def main():
     fam = allt.groupby("strategy")["family"].first()
     S["family"] = S["strategy"].map(fam)
     S["qualifies"] = (S["trades"] >= MIN_TRADES) & (S["expectancy_r"] > 0) & (S["t"] >= MIN_T)
-    S.to_csv(HERE / "results" / "portfolio_symbols.csv", index=False)
+    S.to_csv(HERE / "results" / f"portfolio_symbols{SUFFIX}.csv", index=False)
     chosen = S[S["qualifies"]].sort_values(["strategy", "t"], ascending=[True, False])
     pick = {k: list(g["symbol"]) for k, g in chosen.groupby("strategy")}
-    print("\nexpectancy (R) and t before 2023-11-12, every strategy x symbol (* = chosen)")
+    print(f"\nexpectancy (R) and t before {SPLIT.date()}, every strategy x symbol (* = chosen)")
     cell = S.assign(cell=[f"{e:+.3f} t{t:.1f}{'*' if q else ''}" for e, t, q in zip(S["expectancy_r"], S["t"], S["qualifies"])])
     print(cell.pivot_table(index="strategy", columns="symbol", values="cell", aggfunc="first").reindex(columns=SYMS).fillna("").to_string())
     # 2) accounts after SPLIT with the bot's rule
     oos = allt[(allt["entry_time"] >= SPLIT) & (allt["entry_time"] < END)]
     prio = chosen.set_index(["strategy", "symbol"])["t"]
     n_tests = len(pick) + 1
-    n_trials = 2615 + len(S)
+    n_trials = TRIALS_BEFORE + len(S)
     sr_std = json.load(open(HERE / "results" / "phase4_meta.json"))["sr_std_daily"]
     verdicts, accts = [], []
     for name, syms in list(pick.items()) + [("ALL CHOSEN TOGETHER", None)]:
@@ -464,9 +489,9 @@ def main():
                       "taken": len(tk), "refused_by_rule": sum(why.values()), **{f"refused: {k}": n for k, n in why.items()},
                       **monthly(tk_f, status, bal)})
     V, A = pd.DataFrame(verdicts), pd.DataFrame(accts)
-    save_json(verdicts, HERE / "results" / "portfolio_verdict.json")
-    A.to_csv(HERE / "results" / "portfolio_accounts.csv", index=False)
-    print(f"\nAfter 2023-11-12, the bot's rule (3 positions, one per symbol, 2 JPY, 1 GBP, no correlation > 0.70); "
+    save_json(verdicts, HERE / "results" / f"portfolio_verdict{SUFFIX}.json")
+    A.to_csv(HERE / "results" / f"portfolio_accounts{SUFFIX}.csv", index=False)
+    print(f"\nAfter {SPLIT.date()}, the bot's rule (3 positions, one per symbol, 2 JPY, 1 GBP, no correlation > 0.70); "
           f"{n_tests} tests, Bonferroni p < {0.05 / n_tests:.4f}; Deflated Sharpe N = {n_trials}")
     vc = ["strategy", "symbols", "signals", "trades", "expectancy_without_rule", "expectancy_r", "profit_factor", "win_rate",
           "max_dd_r", "p_value", "halves", "expectancy_costs_up", "dsr", "verdict"]
@@ -483,9 +508,9 @@ def main():
             D.append(d)
             W += w
     D, W = pd.DataFrame(D), pd.DataFrame(W)
-    D.to_csv(HERE / "results" / "patterns_descriptive.csv", index=False)
-    W.to_csv(HERE / "results" / "patterns_whatif.csv", index=False)
-    print("\nPatterns before 2023-11-12 (R of each trade's own stop distance)\n" + D.round(2).to_string(index=False))
+    D.to_csv(HERE / "results" / f"patterns_descriptive{SUFFIX}.csv", index=False)
+    W.to_csv(HERE / "results" / f"patterns_whatif{SUFFIX}.csv", index=False)
+    print(f"\nPatterns before {SPLIT.date()} (R of each trade's own stop distance)\n" + D.round(2).to_string(index=False))
     best = W[W["chosen_before"]].copy()
     best["direction"] = best["variant"].map(lambda v: "original" if v == "r_base" else
                                             "tighter" if v in ("sl0.5", "sl0.75") else "wider" if v.startswith("sl") else
@@ -493,8 +518,8 @@ def main():
                                             "target added" if v.endswith("R") else
                                             "limit entry" if v.startswith("lim") else "farther or none")
     summ = best.groupby(["family", "direction"]).agg(strategies=("strategy", "size"), confirmed_after=("confirmed_after", "sum"))
-    summ.to_csv(HERE / "results" / "patterns_summary.csv")
-    print("\nBest variant before 2023-11-12, per family, and how many beat the original after\n" + summ.to_string())
+    summ.to_csv(HERE / "results" / f"patterns_summary{SUFFIX}.csv")
+    print(f"\nBest variant before {SPLIT.date()}, per family, and how many beat the original after\n" + summ.to_string())
     st = W[W["family"] == "stop"]
     for v in ("sl0.5", "sl0.75", "sl1.25", "sl1.5", "sl2.0"):
         x = st[st["variant"] == v]
@@ -570,8 +595,10 @@ def check():
 
 
 if __name__ == "__main__":
+    if "--ftmo" in sys.argv:
+        use_ftmo()
     if "--build" in sys.argv:
-        build()
+        ftmo_spreads() if FTMO else build()
     elif "--check" in sys.argv:
         check()
     elif "--trades" in sys.argv:

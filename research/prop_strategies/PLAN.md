@@ -353,3 +353,11 @@ USDCAD, USDCHF, NZDUSD, AUDJPY. HistData covers 9 of them; the FTMO terminal ser
   Two years to choose and two to check is short: fewer strategies will reach 50 trades, and chance passes
   of t >= 1 are expected among about 600 pairs. Live caps at 2 positions (risk_manager.MAX_SIMULTANEOUS);
   the 3 here are the owner's figure.
+
+**Result (2026-11-11):** 38 strategies, 601 pairs, 279 174 trades. 17 pairs of 12 strategies qualify (three bot
+strategies: ASIAN_RANGE on BTCUSD, JUAN_SWING_FIB on US500, LIQUIDITY_SWEEP on US30). After 2024-11-18 all are
+rejected, and the combined account too. Closest: ibs on US100, +0.197 R on 72 trades, p 0.0041 against 0.0038,
+both halves and raised costs positive (misses a and b); overnight on the three indices, +0.048 R on 704 trades,
+p 0.048. Patterns as in the first universe: a doubled stop beats "same trades, half the position" for 6 of 36
+in both windows; a farther or no target beats the original after for 10 of 18; limit entries 6 of 18 per trade.
+Tables: `results/REPORT.md`, last section.

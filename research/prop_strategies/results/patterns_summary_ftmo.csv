@@ -1,0 +1,10 @@
+family,direction,strategies,confirmed_after
+entry,limit entry,18,6
+entry,original,18,0
+stop,original,6,0
+stop,tighter,11,7
+stop,wider,19,17
+target,closer,4,1
+target,farther or none,18,10
+target,original,8,0
+target,target added,6,2

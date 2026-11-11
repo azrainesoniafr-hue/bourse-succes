@@ -26,7 +26,9 @@ sys.path.append(str(HERE.parent.parent / "backend"))
 from backtesting.engine import SYMBOL_EXECUTION, commission_per_lot, swap_amount  # noqa: E402
 
 ENGINE_SYMBOL = {"EURUSD": "EURUSD", "GBPUSD": "GBPUSD", "USDJPY": "USDJPY", "GBPJPY": "GBPJPY",
-                 "XAUUSD": "XAUUSD", "US100": "US100.cash", "US500": "US500.cash", "EURJPY": "EURJPY", "XAGUSD": "XAGUSD"}
+                 "XAUUSD": "XAUUSD", "US100": "US100.cash", "US500": "US500.cash", "EURJPY": "EURJPY", "XAGUSD": "XAGUSD",
+                 "AUDUSD": "AUDUSD", "USDCAD": "USDCAD", "USDCHF": "USDCHF", "NZDUSD": "NZDUSD", "AUDJPY": "AUDJPY",
+                 "USOIL": "USOIL.cash", "UKOIL": "UKOIL.cash", "US30": "US30.cash", "BTCUSD": "BTCUSD"}
 NS_MIN = 60 * 1_000_000_000
 
 # Last day of each scheduled FOMC meeting (federalreserve.gov, read 2026-11-08), statement at 14:00 New York.

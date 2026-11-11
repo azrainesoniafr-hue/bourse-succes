@@ -495,5 +495,73 @@ Tables : `results/patterns_descriptive.csv`, `results/patterns_whatif.csv` (avec
 - **Argent** : l'étude applique le spread d'aujourd'hui (0,051 $, mesuré 0,046 $ sur les ticks FTMO le 2026-11-11) à toutes les années, quand l'once valait 15 à 25 $ : coût 2 à 3 fois trop lourd avant 2024. Les résultats sur XAGUSD sont biaisés vers le négatif. Même réserve, plus faible, sur l'or et les indices.
 - Le rejeu garde la liste de trades fixe : un stop plus large qui allonge un trade ne bloque pas le signal suivant comme il le ferait en réel. Il ignore le swap et le passage du stop à l'entrée de LONDON_BREAKOUT_XAU.
 - Les trades du bot portent ses propres coûts, les variantes rejouées ceux de l'étude : les comparaisons se font variante contre variante, jamais contre le résultat du validateur.
-- La table de corrélation du bot est fixe ; elle nomme « US100 » et « US500 » sans le suffixe « .cash » des symboles FTMO : en live, la paire US100.cash-US500.cash ne serait pas reconnue (le bot ne trade pas US500 aujourd'hui).
-- **Le paper trading n'applique pas la règle** : chaque compte de stratégie trade ses 8 symboles avec seulement « pas deux positions sur le même symbole » ; ni plafond de 3, ni corrélation.
+- La table de corrélation du bot est fixe. (Corrigé le 2026-11-11 au soir : cette ligne disait que la paire US100.cash-US500.cash n'y figurait pas ; elle y est, à 0,95.)
+- **Le paper trading n'appliquait pas la règle** : chaque compte de stratégie tradait ses 8 symboles avec seulement « pas deux positions sur le même symbole ». Corrigé le même soir, voir la section suivante.
+- **Le live plafonne à 2 positions, pas 3** : `backend/.env` met MAX_POSITIONS à 5 et `risk_manager.MAX_SIMULTANEOUS = 2` l'emporte. La simulation a utilisé les 3 positions annoncées par le propriétaire.
+
+## Second univers du 2026-11-11 : les 18 symboles FTMO, sur les bougies de FTMO
+
+Demande du propriétaire : appliquer la règle par compte en paper, et tester sur EURUSD, GBPUSD, USDJPY, EURJPY, GBPJPY, XAUUSD, XAGUSD, US100.cash, US500.cash, USOIL.cash, UKOIL.cash, US30.cash, BTCUSD, AUDUSD, USDCAD, USDCHF, NZDUSD, AUDJPY. Protocole enregistré avant calcul (ad17ab2). Code : `portfolio.py --ftmo`, `research/regime_orderflow/extract_bot_ftmo.py`. Sortie : `results/portfolio_ftmo.log`.
+
+**Verdict : aucune stratégie ne passe sur 2024-11 → 2026-11. Les mêmes patterns reviennent : objectifs trop proches sur la moitié des stratégies du bot, stop qui agit surtout par la taille de position, entrée sans défaut net.**
+
+### Ce qui a changé dans le bot (paper seulement)
+
+- **Règle par compte** (commit 58e7ec6) : chaque compte paper applique la vérification du live (`correlation_manager.can_open_position_advanced`) avec 3 positions au plus, 2 paires JPY, 1 paire GBP, aucune corrélation au-dessus de 0,70. Testé, backend redémarré sans erreur ; refus visibles dans les journaux de signaux (« Rejected by the position rule »).
+- **18 symboles** : les 29 comptes paper tradent désormais les 18 symboles (LONDON_BREAKOUT_XAU et ICHIMOKU_XAU_H1 restent sur l'or, leur code ne trade rien d'autre). Les positions ouvertes avant le changement vont jusqu'à leur sortie normale.
+- **Constat sur le live** : il plafonne à 2 positions, pas 3. `backend/.env` met MAX_POSITIONS à 5, puis `risk_manager.MAX_SIMULTANEOUS = 2` l'emporte. Rien n'a été changé côté live.
+- **Corrélations mesurées** sur les bougies journalières FTMO de 2024-11 à 2026-11 : la table du bot bloque 22 paires sur 153, alors que 12 dépassent vraiment 0,70. Elle est donc plus prudente que la réalité. Une seule paire passe de justesse : EURUSD-NZDUSD (0,72 mesurée, 0,70 dans la table).
+
+### Données
+
+Bougies M15 du terminal FTMO (lecture seule) : 99 000 par symbole, de fin 2022 au 2026-11-06 (BTCUSD depuis 2023-12-06), soit la limite du terminal. Spread par heure : le plus grand entre la table du bot et la moyenne des bougies FTMO. 38 stratégies (15 règles de l'étude, Ichimoku H1 et H4, noise area et overnight sur les trois indices, 20 stratégies du bot via son validateur), 601 couples, 279 174 trades. Symboles choisis sur 2022-11-18 → 2024-11-17, résultats lus sur 2024-11-18 → 2026-11-06. Hors test : les règles M1 (le terminal garde environ 70 jours de M1) et les 5 stratégies lentes du bot.
+
+### Symboles retenus (17 couples, 12 stratégies)
+
+overnight (US100, US500, US30), williams_vb (BTCUSD, US100), ttm_squeeze (USDJPY, XAUUSD, US100), noise_area (US100), ibs (US100), nr7 (GBPJPY), ichimoku_1h (EURJPY), ema_cross_adx (BTCUSD), supertrend (USDJPY), et trois stratégies du bot : ASIAN_RANGE (BTCUSD), JUAN_SWING_FIB (US500), LIQUIDITY_SWEEP (US30). Les 17 autres stratégies du bot n'ont aucun symbole sur les 18. 452 couples avaient au moins 50 trades : quelques passages de t ≥ 1 sont attendus par hasard.
+
+### Après 2024-11-18, avec la règle
+
+Seuil : p < 0,0038 (13 tests).
+
+| Stratégie | Symboles | Trades pris | Gain moyen (R) | p | Moitiés (R) | Compte FTMO à 1 %, 2 ans | Par mois |
+|---|---|---|---|---|---|---|---|
+| ibs | US100 | 72 | +0,197 | 0,004 | +0,28 / +0,13 | +14,2 % | +0,57 % |
+| overnight | US100, US500, US30 | 704 (356 refusés) | +0,048 | 0,048 | +0,07 / +0,03 | +33,7 % | +1,35 % |
+| williams_vb | BTCUSD, US100 | 824 | +0,049 | 0,135 | +0,08 / +0,02 | +40,5 % | +1,62 % |
+| supertrend | USDJPY | 290 | +0,048 | 0,277 | +0,10 / -0,00 | +13,8 % | +0,55 % |
+| noise_area | US100 | 366 | +0,018 | 0,327 | +0,03 / +0,01 | +6,7 % | +0,27 % |
+| LIQUIDITY_SWEEP (bot) | US30 | 812 | -0,003 | 0,511 | +0,01 / -0,01 | arrêté à -8 % | |
+| ttm_squeeze | USDJPY, XAUUSD, US100 | 638 | -0,019 | 0,679 | +0,04 / -0,07 | arrêté à -8 % | |
+| ichimoku_1h | EURJPY | 192 | -0,019 | 0,596 | -0,05 / +0,01 | arrêté à -8 % | |
+| nr7 | GBPJPY | 74 | -0,019 | 0,583 | +0,01 / -0,05 | -1,4 % | |
+| ASIAN_RANGE (bot) | BTCUSD | 115 | -0,039 | 0,601 | +0,09 / -0,19 | arrêté à -8 % | |
+| ema_cross_adx | BTCUSD | 113 | -0,312 | 0,971 | -0,25 / -0,38 | arrêté à -8 % | |
+| JUAN_SWING_FIB (bot) | US500 | 129 | -0,330 | 0,874 | +0,32 / -0,68 | arrêté à -8 % | |
+| Toutes ensemble | 17 couples | 2 065 sur 4 685 signaux | -0,001 | 0,509 | +0,07 / -0,06 | arrêté à -9,3 % | |
+
+- **ibs sur US100 rate de peu** : positive dans les deux moitiés et avec coûts majorés, mais 72 trades (il en faut 100) et p = 0,004 pour un seuil de 0,0038. C'est la troisième mesure favorable de la même règle (étude 2012-2026, barres journalières FTMO, et maintenant M15 FTMO), toujours sous le seuil.
+- **overnight**, la piste du 2026-11-09, est retenue sur les trois indices ; avec la règle, un seul indice à la fois (356 signaux refusés, les trois indices étant corrélés). +0,048 R, p 0,048.
+- **Le compte commun** : 2 620 signaux refusés sur 4 685 (1 924 parce que 3 positions sont ouvertes, 360 pour symbole déjà pris, 336 pour corrélation). Il finit arrêté.
+
+### Patterns, univers FTMO
+
+Mêmes mesures que pour le premier univers. Médianes : 55 % des trades stoppés du bot touchent ensuite leur objectif (recherche : 12 %), 73 % reculent d'au moins 0,25R dans la première heure (recherche : 37 %).
+
+| Famille | Choix avant 2024-11 | Stratégies | Mieux que l'original après |
+|---|---|---|---|
+| Stop | plus large | 19 | 17 |
+| Stop | plus serré | 11 | 7 |
+| Objectif | plus loin ou aucun | 18 | 10 |
+| Objectif | ajouté (stratégies sans objectif) | 6 | 2 |
+| Objectif | plus près | 4 | 1 |
+| Entrée | ordre limite | 18 | 6 (par trade pris) |
+
+Comparé à « mêmes trades, position divisée par k », le stop doublé ne fait mieux que pour 6 stratégies sur 36 dans les deux périodes. Même lecture que sur le premier univers : pas de défaut de placement du stop, un objectif souvent trop proche, une entrée sans défaut net.
+
+### Limites propres à ce second univers
+
+- Deux ans pour choisir, deux ans pour vérifier : peu de puissance, et des stratégies lentes sous les 50 trades.
+- Le spread de base du pétrole dans la table du bot (0,08 $) est plus lourd que celui des bougies FTMO (0,03 $) : résultats sur USOIL et UKOIL pénalisés.
+- Le validateur du bot reçoit des bougies M15 à la place du M1 : quand stop et objectif sont dans la même bougie, il compte le stop.
+- Simulation à 3 positions, comme demandé ; le live en autorise 2 aujourd'hui.
