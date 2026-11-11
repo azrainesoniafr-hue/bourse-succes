@@ -247,3 +247,61 @@ Reported, never used: per year, and the 2026 account under FTMO limits at 0.5 an
 1 256 trades, +0.035 R, p 0.153, periods +0.055 / -0.093 / +0.118 R, +0.009 R with stressed costs. H4: 315
 trades, +0.110 R, p 0.071, periods +0.110 / -0.087 / +0.334 R. On 2026 alone H1 makes +0.247 R on 67
 trades: +16.5 % over ten months at 1 % risk inside the FTMO limits. Not validated.
+
+## Extension of 2026-11-11: best symbols per strategy, the bot's 3-position rule, TP/SL/entry patterns
+
+Owner, 2026-11-11: for every strategy find its best symbols, then backtest it; the bot may hold 3 trades at
+most, each on a different symbol, uncorrelated, for every strategy; then look for recurring patterns (target
+too high or too low, stop too high or too low, entry too high or too low). Code: `portfolio.py`. Written
+before any result of this round was computed.
+
+**Strategies and symbols.** Research symbols: EURUSD, GBPUSD, USDJPY, EURJPY, GBPJPY, XAUUSD, XAGUSD, US100,
+US500 (HistData, server clock, study costs).
+- The 15 study rules at their published default (`analysis.DEFAULTS`, never fitted), 9 symbols, M15.
+- Ichimoku H1 and H4 (`leaders.py`), 9 symbols. EMA 50/100 + stochastic (M1) and EMA 9/21 + RSI (M5) of
+  `scalp.py`, 9 symbols.
+- Rules tied to the New York cash session, on US100 and US500: noise area, overnight (M15), formed ORB, VWAP
+  trend, 5-minute opening range (M1 cash session).
+- The bot's own strategies, trades exactly as its validator builds them (`research/regime_orderflow/
+  extract_bot.py`, 2020-01 to 2026-10, its own costs), on EURUSD, GBPUSD, USDJPY, EURJPY, GBPJPY, XAUUSD,
+  XAGUSD, US100.cash: the 18 already extracted, plus TREND_BREAKOUT_D1, JUAN_SWING_FIB, PAUL_COT_FUNDAMENTAL,
+  BB_SQUEEZE_SCALPING, CHOON_SCALP, PEPIJN_PYRAMID, STATISTICAL_ARBITRAGE, TRIPLE_RSI_MEAN_REVERSION, and
+  LONDON_BREAKOUT_XAU on gold (gold only by its code). Those still running when the report is written are
+  listed as missing. SMC_ICT, SMC_ICT_LIQUIDITY, SMC_ICT_BOOST are SMC_ICT_BEST with another threshold: only
+  SMC_ICT_BEST. ICHIMOKU_XAU_H1 is the research Ichimoku H1 (same signals, 623 of 623).
+
+**Windows.** Symbols are chosen on data before 2023-11-12 (research rules from 2012, bot strategies from 2020)
+and every result is read on 2023-11-12 to 2026-10-31. That window is the study's test, already read once for
+the frozen pairs: out of sample for this choice, not new data.
+
+**Best symbols, per strategy.** A symbol qualifies when, before 2023-11-12, the strategy took at least 50
+trades there with expectancy after costs > 0 and t >= 1.0. Every qualifying symbol is kept, ranked by t.
+
+**The bot's rule, as live applies it** (`risk_manager.check_new_position`, `correlation_manager.
+can_open_position_advanced`, settings `max_positions = 3`): at most 3 open positions; none on a symbol already
+held; at most 2 JPY pairs and 1 GBP pair; no symbol whose correlation in the bot's table is above 0.70 in
+absolute value with a held one (US100-US500 0.95, XAUUSD-XAGUSD 0.92, EURUSD-GBPUSD 0.85, EURUSD-EURJPY 0.95,
+GBPUSD-GBPJPY 0.93, GBPJPY-EURJPY 0.92, GBPJPY-USDJPY 0.85, USDJPY-EURJPY 0.88). A signal that breaks the rule
+is dropped, not queued. First come, first served on the entry time; ties go to the higher selection t.
+Two accounts: each strategy alone on its symbols, and all strategies with at least one symbol in one account.
+Risk 1 % per trade; FTMO 5 % daily and 10 % total, kill switch at 4 % and 8 %, the worst excursions of all
+open trades counted together (conservative: they may not coincide).
+
+**Verdict per strategy, and for the combined account, on 2023-11-12 to 2026-10-31:** (a) at least 100 trades
+taken, (b) expectancy > 0 with p < 0.05 / N (N = strategies with at least one symbol), (c) > 0 in each half of
+the window, (d) > 0 with spread x1.5 and slippage x2 (bot trades: half a spread and one slippage of the
+study's cost table taken off each trade, in its own R). All four = lead for a paper forward test.
+"Validated" also needs the Deflated Sharpe >= 0.95 with N = 2 615 + every strategy-symbol pair of this round.
+
+**Patterns (target, stop, entry), measured before 2023-11-12, confirmed after.** Per strategy on its chosen
+symbols (strategies without a symbol: on all their symbols, descriptive only), in R of the trade's own stop
+distance, from the bars of the strategy's timeframe. Descriptive: stopped trades that later reach the original
+target (or +1R without one) inside the cap; worst excursion of the winners; losers that first reached +1R
+(or half the target distance); move beyond the target after a target hit; adverse move in the first 4 bars.
+What-if on the same entries, same costs, cap = the original exit when it was a time or signal exit, else
+5 days: stop at k x the original distance, k in {0.5, 0.75, 1, 1.25, 1.5, 2}, target unchanged; target at
+t x the original distance, t in {0.5, 0.75, 1, 1.5, 2, none}, or {1R, 2R, 3R, none} without a target; entry
+by a limit e x the stop distance better, e in {0.1, 0.25, 0.5}, valid 4 bars, same stop and target levels,
+no fill = no trade. The replay keeps the trade list fixed (it does not re-run one position at a time).
+In each family the best variant before 2023-11-12 is read once after; a pattern counts as confirmed only
+if that variant also beats the original after 2023-11-12. Nothing in the bot is changed from this.
