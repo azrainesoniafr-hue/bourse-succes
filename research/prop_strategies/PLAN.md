@@ -310,3 +310,24 @@ if that variant also beats the original after 2023-11-12. Nothing in the bot is 
 swing trades whose original stop or target came later (donchian on gold), so the replay of the original
 levels did not give the original trades back. The cap after a stop or target exit is now 5 days or the
 original exit, whichever is later.
+
+**Correction, 2026-11-11, after the first read of the pattern table (stated as such):** the what-ifs were first
+scored in R of the original stop distance, per signal. That is not what the account sees: the bot sizes
+every trade to 1 % of its own stop, so a stop at half the distance doubles the position and the costs, and
+an unfilled limit counts as a free 0 R, which flatters any losing strategy by making it trade less. Scores
+are now in units of each variant's own risk (stop variant: divided by k; limit entry: by 1 - e), and a
+limit entry is confirmed only if it also beats the original per trade taken. Both scores are kept in
+`results/patterns_whatif.csv` (columns r0_* = the first scoring). The variants, windows and the choice rule
+are unchanged.
+
+**Result (2026-11-11, identical on a second run):** 45 strategies, 325 strategy-symbol pairs, 1 277 376 trades;
+not run: BB_SQUEEZE_SCALPING, CHOON_SCALP, PEPIJN_PYRAMID, STATISTICAL_ARBITRAGE, TRIPLE_RSI_MEAN_REVERSION
+(about 10 hours, stopped before the 02:00 validation); MACRO_NEWS_SNIPER has no trade (no news history).
+8 strategies have a symbol: JUAN_SWING_FIB (US100), donchian, ibs, ichimoku_1h, ichimoku_4h, nr7, rsi2,
+ttm_squeeze; the other 37 none, including 20 of the 21 bot strategies. After 2023-11-12 under the bot's rule
+all 8 and the combined account are rejected (closest: ibs +0.104 R, p 0.010 against 0.0056, 133 trades).
+JUAN's qualification rests on 5 trades with stops of 2 to 18 points on US100 (up to +162 R); without them it
+is negative before and after. Patterns: targets too close on the bot strategies (letting trades run beats the
+original after 2023 for 13 of the 20 that chose it, none becomes validated); the stop what-ifs are mostly a
+position-size effect (a doubled stop beats "same trades, half the position" for 5 of 44 strategies in both
+windows); limit entries are confirmed per trade for 7 of 27. Tables: `results/REPORT.md`, last section.

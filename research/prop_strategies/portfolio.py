@@ -360,12 +360,38 @@ def patterns(t: pd.DataFrame, strategy: str, chosen: bool):
     rows = []
     for fam, cols_of in FAMILIES.items():
         cols = cols_of(sel)
-        a, b = sel[cols].mean(), oos[cols].mean() if len(oos) else pd.Series(np.nan, index=cols)
-        best = a.idxmax()
-        rows += [{"strategy": strategy, "family": fam, "variant": c, "mean_r_before": a[c], "mean_r_after": b[c],
-                  "chosen_before": c == best, "confirmed_after": bool(c == best and c != "r_base" and b[c] > b["r_base"])}
-                 for c in cols]
+        stats = {}
+        for part, x in (("before", sel), ("after", oos)):
+            for c in cols:
+                own, taken = _own(x, c)
+                stats[(part, c)] = (own.sum() / max(len(x), 1), own[taken].mean() if taken.any() else np.nan,
+                                    taken.mean() if len(x) else np.nan, x[c].mean() if len(x) else np.nan)
+        best = max(cols, key=lambda c: stats[("before", c)][0])
+        for c in cols:
+            b, a = stats[("before", c)], stats[("after", c)]
+            base_a = stats[("after", "r_base")]
+            better = a[0] > base_a[0] and (not c.startswith("lim") or a[1] > base_a[1])
+            # a stop k times wider at the same % risk is first a position k times smaller: the size-only reference
+            k = float(c[2:]) if c.startswith("sl") else 1.0
+            rows.append({"strategy": strategy, "family": fam, "variant": c,
+                         "vs_size_only_before": b[0] - stats[("before", "r_base")][0] / k,
+                         "vs_size_only_after": a[0] - base_a[0] / k,
+                         "pct_per_signal_before": b[0], "r_per_trade_before": b[1], "fill_before": b[2],
+                         "pct_per_signal_after": a[0], "r_per_trade_after": a[1], "fill_after": a[2],
+                         "r0_per_signal_before": b[3], "r0_per_signal_after": a[3], "chosen_before": c == best,
+                         "confirmed_after": bool(c == best and c != "r_base" and better)})
     return desc, rows
+
+
+def _own(x, c):
+    """A variant's results in units of its own risk, as the account sees them at a fixed % per trade
+    (the bot sizes every trade to its stop), and which signals became trades."""
+    v = x[c].to_numpy(float)
+    if c.startswith("sl"):
+        return v / float(c[2:]), np.ones(len(v), bool)
+    if c.startswith("lim"):
+        return v / (1.0 - float(c[3:])), v != 0.0
+    return v, np.ones(len(v), bool)
 
 
 def verdict_of(name, tk, n_tests, n_trials, sr_std):
@@ -469,7 +495,14 @@ def main():
     summ = best.groupby(["family", "direction"]).agg(strategies=("strategy", "size"), confirmed_after=("confirmed_after", "sum"))
     summ.to_csv(HERE / "results" / "patterns_summary.csv")
     print("\nBest variant before 2023-11-12, per family, and how many beat the original after\n" + summ.to_string())
-    print("\n" + best[["strategy", "family", "variant", "mean_r_before", "mean_r_after", "confirmed_after"]].round(3).to_string(index=False))
+    st = W[W["family"] == "stop"]
+    for v in ("sl0.5", "sl0.75", "sl1.25", "sl1.5", "sl2.0"):
+        x = st[st["variant"] == v]
+        print(f"stop {v[2:]}x: beats the original after in {(x['pct_per_signal_after'] > x.merge(st[st['variant'] == 'r_base'], on='strategy')['pct_per_signal_after_y'].to_numpy()).sum()} "
+              f"of {len(x)}; beats the same trades with the position divided by {v[2:]}: before {(x['vs_size_only_before'] > 0).sum()}, "
+              f"after {(x['vs_size_only_after'] > 0).sum()}, both {((x['vs_size_only_before'] > 0) & (x['vs_size_only_after'] > 0)).sum()}")
+    print("\n" + best[["strategy", "family", "variant", "pct_per_signal_before", "pct_per_signal_after", "r_per_trade_after",
+                       "fill_after", "confirmed_after"]].round(3).to_string(index=False))
 
 
 # ── data and checks ──────────────────────────────────────────────────────────

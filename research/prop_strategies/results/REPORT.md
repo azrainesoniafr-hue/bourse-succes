@@ -407,3 +407,93 @@ Ichimoku H1 sur l'or en 2026, sous règles FTMO : 67 trades, +0,247 R (p 0,054) 
 - Le second calcul des ordres est écrit par le même auteur que le moteur : il attrape les erreurs de code, pas une erreur de raisonnement commune. Le contrôle sur les barres de FTMO et les deux contrôles au hasard couvrent ce risque.
 - Barres FTMO disponibles sur 13 mois seulement, pour 4 symboles.
 - Total des essais de l'étude : 2 615.
+
+## Extension du 2026-11-11 : meilleurs symboles par stratégie, règle des 3 positions du bot, patterns TP / SL / entrée
+
+Demande du propriétaire : pour chaque stratégie, trouver ses meilleurs symboles puis la backtester ; le bot n'a droit qu'à 3 trades simultanés, chacun sur un symbole différent et non corrélé, pour toutes les stratégies ; puis chercher des patterns qui reviennent (TP, SL ou entrée trop hauts ou trop bas). Méthode écrite dans `PLAN.md` et enregistrée (9182951) avant tout calcul ; un amendement technique avant résultat et une correction d'unité après la première lecture, signalée comme telle. Code : `portfolio.py`. Sortie : `results/portfolio.log`. Calcul lancé deux fois, sorties identiques.
+
+**Verdict : aucune stratégie ne passe sur 2023-11 → 2026-10 avec la règle du bot, seule ou toutes ensemble. 37 stratégies sur 45, dont 20 des 21 stratégies du bot, n'ont aucun symbole qui gagne avant 2023. Le seul pattern fréquent qui tient après 2023 est l'objectif trop proche sur les stratégies du bot ; il réduit leurs pertes sans les rendre gagnantes. Le stop « trop serré » est surtout un effet de taille de position, et l'entrée « trop haute » ne se confirme pas.**
+
+### Ce qui a été testé
+
+- **45 stratégies, 9 symboles, 325 couples, 1 277 376 trades** : les 15 règles de l'étude à leur réglage publié, Ichimoku H1 et H4, les deux règles de scalping M1 et M5, cinq règles de séance New York sur US100 et US500, et 21 stratégies du bot simulées par son propre validateur (2020 → 2026-10, ses coûts).
+- **Manquent** : BB_SQUEEZE_SCALPING, CHOON_SCALP, PEPIJN_PYRAMID, STATISTICAL_ARBITRAGE, TRIPLE_RSI_MEAN_REVERSION (environ 10 heures de calcul, arrêté pour ne pas chevaucher la validation de 02:00) ; MACRO_NEWS_SNIPER ne donne aucun trade faute d'historique des news.
+- **La règle du bot**, reprise du live (`risk_manager.check_new_position` et `correlation_manager`) : 3 positions au plus, jamais deux sur le même symbole, 2 paires JPY et 1 paire GBP au plus, aucun symbole corrélé à plus de 0,70 avec une position ouverte (table du bot : US100-US500 0,95, or-argent 0,92, EURUSD-GBPUSD 0,85, EURUSD-EURJPY 0,95, paires JPY entre elles 0,85 à 0,92). Un signal refusé est perdu. 1 % de risque par trade, limites FTMO et coupe-circuit, pertes latentes des positions ouvertes additionnées.
+
+### Les symboles choisis sur 2012 → 2023-11 (bot : 2020 → 2023-11)
+
+Règle : au moins 50 trades, espérance positive après coûts, t ≥ 1.
+
+| Stratégie | Symboles retenus (t avant 2023) |
+|---|---|
+| JUAN_SWING_FIB (bot) | US100 (1,6) |
+| donchian | GBPJPY (1,2), EURJPY (1,0) |
+| ibs | US100 (1,7), US500 (1,5) |
+| ichimoku_1h | EURJPY (1,4) |
+| ichimoku_4h | USDJPY (1,3) |
+| nr7 | EURJPY (2,0), USDJPY (1,6), EURUSD (1,0) |
+| rsi2 | US100 (2,0), US500 (2,0) |
+| ttm_squeeze | USDJPY (1,8), XAUUSD (2,1) |
+
+Les 37 autres n'ont aucun symbole. Parmi elles, toutes les stratégies du bot sauf JUAN : SMC_ICT_BEST, MOVING_AVERAGE, RSI_STRATEGY, TREND_RSI_PULLBACK et VWAP_REVERSAL perdent sur les 8 symboles. Ichimoku H1 est retenu sur EURJPY et non sur l'or (t 0,5 sur l'or avant 2023), alors que c'est l'or qui tourne en paper. Table complète : `results/portfolio_symbols.csv`.
+
+### Après 2023-11-12, avec la règle du bot
+
+Seuil de Bonferroni : p < 0,0056 (9 tests). Deflated Sharpe avec N = 2 938.
+
+| Stratégie | Signaux | Trades pris | Espérance sans la règle (R) | Avec la règle (R) | p | Moitiés (R) | Coûts majorés (R) | Compte FTMO à 1 % | Par mois |
+|---|---|---|---|---|---|---|---|---|---|
+| JUAN_SWING_FIB | 155 | 155 | +1,044 | +1,044 | 0,169 | +2,52 / -0,11 | +1,004 | +161,9 % | +4,50 % |
+| donchian | 294 | 167 | -0,155 | -0,152 | 0,926 | -0,00 / -0,28 | -0,168 | arrêté à -8 % | -0,22 % |
+| ibs | 221 | 133 | +0,102 | +0,104 | 0,010 | +0,12 / +0,09 | +0,100 | +13,8 % | +0,38 % |
+| ichimoku_1h | 298 | 298 | +0,042 | +0,042 | 0,254 | +0,07 / +0,02 | +0,027 | +12,4 % | +0,35 % |
+| ichimoku_4h | 53 | 53 | +0,157 | +0,157 | 0,114 | +0,39 / -0,15 | +0,153 | +8,3 % | +0,23 % |
+| nr7 | 326 | 256 | +0,078 | +0,076 | 0,093 | +0,19 / -0,03 | +0,064 | +19,4 % | +0,54 % |
+| rsi2 | 76 | 44 | +0,118 | +0,076 | 0,087 | +0,04 / +0,11 | +0,074 | +3,4 % | +0,09 % |
+| ttm_squeeze | 674 | 674 | +0,104 | +0,104 | 0,021 | +0,22 / -0,01 | +0,090 | +69,9 % | +1,94 % |
+| Toutes ensemble | 2 097 | 984 | +0,126 | +0,009 | 0,435 | +0,07 / -0,05 | -0,007 | +10,0 % | +0,28 % |
+
+- **Toutes rejetées.** La plus proche, ibs sur les deux indices, est positive dans les deux moitiés mais p = 0,010 (il faut 0,0056) et seulement 133 trades.
+- **JUAN est un artefact.** Ses gains viennent de 5 trades dont le stop fait 2 à 18 points sur un indice à 10 000-23 000 points, à peu près un à dix spreads, avec des objectifs à 40-170 R (un trade à +162 R en janvier 2024). Sans ces 5 trades : -0,055 R avant 2023, -0,448 R après. En réel, un stop de 4 points sur US100 saute dans le glissement ; le plancher de stop du live (MIN_SL_PIPS) le refuserait ou le réduirait, le validateur ne l'applique pas.
+- **La règle coupe la moitié des signaux du compte commun** : sur 2 097, 707 refusés pour corrélation, 219 parce que le symbole est déjà pris, 187 parce que 3 positions sont ouvertes. Sans JUAN, le compte commun fait 926 trades, +0,027 R (p 0,21), +25,3 % en trois ans, soit 0,70 % par mois, pire mois -8,5 %.
+
+Comptes : `results/portfolio_accounts.csv`. Verdicts : `results/portfolio_verdict.json`.
+
+### Patterns TP / SL / entrée
+
+Mesurés avant 2023-11-12, sur les symboles retenus (ou tous, pour les stratégies sans symbole), en R du stop de chaque trade.
+
+| Mesure (médiane par stratégie) | 20 stratégies du bot | 24 stratégies de recherche |
+|---|---|---|
+| Trades stoppés qui atteignent ensuite l'objectif d'origine (ou +1R) | 52 % | 12 % |
+| Trades qui reculent d'au moins 0,25R dans la première heure (4 bougies) | 74 % | 53 % |
+| Recul médian dans la première heure | 0,50 R | 0,26 R |
+| Pire recul des trades gagnants | 0,48 R | 0,33 R |
+
+Les stops du bot sont posés dans le bruit d'une bougie M15 : la moitié des trades stoppés finit par toucher l'objectif. Mais élargir le stop ne suffit pas, voir ci-dessous.
+
+Variantes rejouées sur les mêmes entrées, mêmes coûts, mesurées comme le compte les voit (chaque trade à 1 % de son propre stop). Dans chaque famille, la meilleure variante est choisie avant 2023 puis lue une fois après.
+
+| Famille | Choix le plus fréquent avant 2023 | Stratégies | Mieux que l'original après 2023 |
+|---|---|---|---|
+| Stop | plus large (×1,25 à ×2) | 31 | 26 |
+| Stop | plus serré (×0,5 ou ×0,75) | 10 | 8 |
+| Objectif | plus loin ou aucun | 20 | 13 |
+| Objectif | plus près | 4 | 0 |
+| Entrée | ordre limite 0,1 à 0,5 R plus bas (achat) | 27 | 7 (par trade pris) |
+
+- **Le stop, c'est surtout la taille de position.** À 1 % de risque, un stop deux fois plus large divise la position par deux : les stratégies perdantes perdent moitié moins, les gagnantes gagnent moitié moins, et aucun signe ne change (13 stratégies positives après 2023 avec le stop d'origine, 13 avec le stop doublé). Comparé à « mêmes trades, position divisée par 2 », le stop doublé ne fait mieux que pour 10 stratégies sur 44 avant 2023, 16 après, et 5 dans les deux périodes. Il n'y a pas de pattern de placement du stop.
+- **L'objectif est trop proche sur les stratégies du bot** : laisser courir (pas d'objectif, sortie au stop ou après 5 jours) bat l'original après 2023 pour 13 des 20 stratégies qui l'avaient choisi. MOVING_AVERAGE passe de -0,125 à -0,070 R, LIQUIDITY_SWEEP de -0,156 à -0,091 R, VWAP_REVERSAL de -0,154 à -0,125 R. Trois deviennent positives après 2023 : ASIAN_RANGE (+0,020 → +0,057 R), SILVER_BULLET (-0,134 → +0,037 R), LONDON_BREAKOUT_XAU (+0,128 → +0,129 R, sans différence). Aucune n'est validée par là : c'est une lecture sur trois ans, après choix.
+- **L'entrée n'est pas trop haute** : l'ordre limite est choisi 27 fois, mais il ne bat l'entrée d'origine par trade pris que 7 fois après 2023. Sur une stratégie perdante, il « gagne » surtout en tradant moins.
+- **Un vrai défaut trouvé** : JUAN_SWING_FIB pose parfois des stops de quelques points sur les indices (voir plus haut).
+
+Tables : `results/patterns_descriptive.csv`, `results/patterns_whatif.csv` (avec l'ancienne mesure en R du stop d'origine, colonnes r0_*), `results/patterns_summary.csv`.
+
+### Limites propres à cette extension
+
+- La fenêtre 2023-11 → 2026-10 est le test de l'étude, déjà lu une fois : hors échantillon pour ce choix de symboles, pas une donnée neuve.
+- **Argent** : l'étude applique le spread d'aujourd'hui (0,051 $, mesuré 0,046 $ sur les ticks FTMO le 2026-11-11) à toutes les années, quand l'once valait 15 à 25 $ : coût 2 à 3 fois trop lourd avant 2024. Les résultats sur XAGUSD sont biaisés vers le négatif. Même réserve, plus faible, sur l'or et les indices.
+- Le rejeu garde la liste de trades fixe : un stop plus large qui allonge un trade ne bloque pas le signal suivant comme il le ferait en réel. Il ignore le swap et le passage du stop à l'entrée de LONDON_BREAKOUT_XAU.
+- Les trades du bot portent ses propres coûts, les variantes rejouées ceux de l'étude : les comparaisons se font variante contre variante, jamais contre le résultat du validateur.
+- La table de corrélation du bot est fixe ; elle nomme « US100 » et « US500 » sans le suffixe « .cash » des symboles FTMO : en live, la paire US100.cash-US500.cash ne serait pas reconnue (le bot ne trade pas US500 aujourd'hui).
+- **Le paper trading n'applique pas la règle** : chaque compte de stratégie trade ses 8 symboles avec seulement « pas deux positions sur le même symbole » ; ni plafond de 3, ni corrélation.
