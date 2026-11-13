@@ -361,3 +361,23 @@ both halves and raised costs positive (misses a and b); overnight on the three i
 p 0.048. Patterns as in the first universe: a doubled stop beats "same trades, half the position" for 6 of 36
 in both windows; a farther or no target beats the original after for 10 of 18; limit entries 6 of 18 per trade.
 Tables: `results/REPORT.md`, last section.
+
+## Extension of 2026-11-14: the 5 slow bot strategies, and symbols re-chosen every year (written before running it)
+
+Owner, 2026-11-14: keep testing, use the whole machine (16 cores).
+
+**1. The 5 slow bot strategies**, never run so far: BB_SQUEEZE_SCALPING, CHOON_SCALP, PEPIJN_PYRAMID,
+STATISTICAL_ARBITRAGE, TRIPLE_RSI_MEAN_REVERSION, through the bot's validator, on both universes (HistData
+2020-2026 on the 8 bot symbols; FTMO M15 2022-2026 on the 18). They join the two analyses above with every
+rule unchanged; the verdicts are recomputed with them (more tests, so a stricter Bonferroni threshold).
+
+**2. Symbols re-chosen every year (first universe only; FTMO's 4 years are too short).** One choice on one
+window can be luck. Here, every 1 January from 2016 to 2026, each strategy's symbols are chosen again with the
+same rule (>= 50 trades, expectancy > 0, t >= 1) on the 4 years before, and that year's trades on those
+symbols are taken under the bot's rule (3 positions per account, one per symbol, 2 JPY, 1 GBP, no table
+correlation above 0.70). Out of sample: 2016-01 to 2026-10 for the research strategies (11 years), 2024-01 to
+2026-10 for the bot's (their data start in 2020). The 4-year look-back is fixed here, no other is tried.
+Verdict per strategy and for all strategies together: (a) at least 100 trades taken, (b) expectancy > 0 with
+p < 0.05 / N (N = strategies that get a symbol at least once, plus the combined account), (c) > 0 in each half
+of its out-of-sample span, (d) > 0 with costs raised. FTMO account at 1 % risk as before. Code: `portfolio.py
+--rolling`.
