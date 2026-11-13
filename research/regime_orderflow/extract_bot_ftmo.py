@@ -48,12 +48,13 @@ def one_ftmo(job):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    jobs = [(n, s) for n in NAMES for s in SYMBOLS
+    names = os.environ["NAMES"].split(",") if os.environ.get("NAMES") else NAMES
+    jobs = [(n, s) for n in names for s in SYMBOLS
             if not os.path.exists(f"{OUT}/{n}__{s}.json") and (n != "LONDON_BREAKOUT_XAU" or s == "XAUUSD")]
     if os.environ.get("REVERSE"):
         jobs = jobs[::-1]
     print(len(jobs), "jobs", flush=True)
-    with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1) as pool:
+    with ProcessPoolExecutor(max_workers=int(os.environ.get("WORKERS", "2")), mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1) as pool:
         futs = {pool.submit(one_ftmo, j): j for j in jobs}
         for fut in as_completed(futs):
             try:

@@ -85,7 +85,7 @@ if __name__ == "__main__":
             if not os.path.exists(f"{OUT}/{n}__{s}.json") and (n != "LONDON_BREAKOUT_XAU" or s == "XAUUSD")]
     print(len(jobs), "jobs", flush=True)
     ctx = multiprocessing.get_context("spawn")
-    with ProcessPoolExecutor(max_workers=2, mp_context=ctx, max_tasks_per_child=1) as pool:
+    with ProcessPoolExecutor(max_workers=int(os.environ.get("WORKERS", "2")), mp_context=ctx, max_tasks_per_child=1) as pool:
         futs = {pool.submit(one, j): j for j in jobs}
         for fut in as_completed(futs):
             try:

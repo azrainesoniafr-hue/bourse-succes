@@ -419,13 +419,14 @@ def _own(x, c):
     return v, np.ones(len(v), bool)
 
 
-def verdict_of(name, tk, n_tests, n_trials, sr_std):
+def verdict_of(name, tk, n_tests, n_trials, sr_std, start=None):
+    start = SPLIT if start is None else start
     if tk.empty:
         return {"strategy": name, "trades": 0, "verdict": "no trade"}
     tk = tk.assign(gross_r=tk["r"])
-    r = metrics(tk, SPLIT, END)
-    mid = SPLIT + (END - SPLIT) / 2
-    halves = [tk[(tk["entry_time"] >= a) & (tk["entry_time"] < b)]["r"].mean() for a, b in ((SPLIT, mid), (mid, END))]
+    r = metrics(tk, start, END)
+    mid = start + (END - start) / 2
+    halves = [tk[(tk["entry_time"] >= a) & (tk["entry_time"] < b)]["r"].mean() for a, b in ((start, mid), (mid, END))]
     stress = (tk["r"] - tk["stress"]).mean()
     checks = {"a_100_trades": r["trades"] >= 100, "b_p_bonferroni": bool(r["expectancy_r"] > 0 and r["p_value"] < 0.05 / n_tests),
               "c_both_halves": bool(all(h > 0 for h in halves)), "d_costs_up": bool(stress > 0)}
@@ -436,11 +437,12 @@ def verdict_of(name, tk, n_tests, n_trials, sr_std):
             "verdict": "lead for a paper forward test" if all(checks.values()) else "rejected"}
 
 
-def monthly(tk, ftmo_status, bal):
+def monthly(tk, ftmo_status, bal, start=None):
+    start = SPLIT if start is None else start
     if tk.empty:
         return {}
     m = (tk.groupby(pd.PeriodIndex(tk["exit_time"], freq="M"))["r"].sum() * RISK)
-    m = m.reindex(pd.period_range(SPLIT, END, freq="M"), fill_value=0.0)
+    m = m.reindex(pd.period_range(start, END, freq="M"), fill_value=0.0)
     y26 = m[m.index >= pd.Period("2026-01", "M")]
     return {"ftmo_status": ftmo_status, "end_pct": bal, "mean_month_pct": m.mean(), "worst_month_pct": m.min(),
             "best_month_pct": m.max(), "months_up_pct": 100 * (m > 0).mean(), "mean_month_2026_pct": y26.mean()}
@@ -530,6 +532,67 @@ def main():
                        "fill_after", "confirmed_after"]].round(3).to_string(index=False))
 
 
+
+def rolling(lookback=4, first=2016):
+    """PLAN.md, 2026-11-14: every 1 January, each strategy's symbols chosen again on the 4 years before, with the
+    same rule; that year's trades on them taken under the bot's rule. First universe only."""
+    pd.set_option("display.width", 250)
+    allt = load_all()
+    picks = []
+    for name, g in allt.groupby("strategy"):
+        begin = g["entry_time"].min()
+        for y in range(first, END.year + 1):
+            a, b = pd.Timestamp(f"{y - lookback}-01-01"), pd.Timestamp(f"{y}-01-01")
+            if begin > a + pd.Timedelta(days=31):       # the look-back window must be covered by data
+                continue
+            w = g[(g["entry_time"] >= a) & (g["entry_time"] < b)]
+            S = w.groupby("symbol")["r"].agg(trades="size", expectancy_r="mean", t=tstat)
+            ok = S[(S["trades"] >= MIN_TRADES) & (S["expectancy_r"] > 0) & (S["t"] >= MIN_T)]
+            picks += [{"strategy": name, "year": y, "symbol": sym, "t": row["t"], "trades_lookback": int(row["trades"]),
+                       "expectancy_lookback": row["expectancy_r"]} for sym, row in ok.iterrows()]
+    P = pd.DataFrame(picks)
+    P.to_csv(HERE / "results" / "rolling_picks.csv", index=False)
+    years = allt["entry_time"].dt.year
+    keyed = allt.assign(year=years).merge(P[["strategy", "year", "symbol", "t"]], on=["strategy", "year", "symbol"])
+    cand = keyed[keyed["entry_time"] < END].rename(columns={"t": "prio"})[
+        ["strategy", "symbol", "entry_time", "exit_time", "release", "r", "mae_r", "stress", "prio"]]
+    names = sorted(cand["strategy"].unique())
+    n_tests, n_trials = len(names) + 1, 3533 + allt.groupby(["strategy", "symbol"]).ngroups
+    sr_std = json.load(open(HERE / "results" / "phase4_meta.json"))["sr_std_daily"]
+    verdicts, accts, peryear = [], [], []
+    for name in names + ["ALL STRATEGIES TOGETHER"]:
+        c = cand if name.startswith("ALL") else cand[cand["strategy"] == name]
+        start = pd.Timestamp(f"{c['entry_time'].min().year}-01-01")
+        tk, why, _, _ = account(c, ftmo=False)
+        tk_f, _, status, bal = account(c, ftmo=True)
+        v = verdict_of(name, tk, n_tests, n_trials, sr_std, start=start)
+        yrs = P[P["strategy"] == name] if not name.startswith("ALL") else P
+        verdicts.append({**v, "out_of_sample_from": str(start.date()), "signals": len(c), "refused": dict(why),
+                         "years_with_a_symbol": int(yrs["year"].nunique()), "symbol_years": len(yrs)})
+        accts.append({"strategy": name, "from": str(start.date()), "taken": len(tk), **monthly(tk_f, status, bal, start)})
+        if len(tk):
+            g = tk.groupby(tk["entry_time"].dt.year)["r"]
+            peryear += [{"strategy": name, "year": y, "trades": int(n), "expectancy_r": float(m)}
+                        for y, n, m in zip(g.size().index, g.size(), g.mean())]
+    V, A, Y = pd.DataFrame(verdicts), pd.DataFrame(accts), pd.DataFrame(peryear)
+    save_json(verdicts, HERE / "results" / "rolling_verdict.json")
+    A.to_csv(HERE / "results" / "rolling_accounts.csv", index=False)
+    Y.to_csv(HERE / "results" / "rolling_years.csv", index=False)
+    print(f"{len(P)} strategy-symbol-years chosen, {P['strategy'].nunique()} strategies get a symbol at least once; "
+          f"{n_tests} tests, Bonferroni p < {0.05 / n_tests:.4f}")
+    print(P.groupby("strategy").agg(years=("year", "nunique"), symbol_years=("symbol", "size"),
+                                    symbols=("symbol", lambda x: ", ".join(sorted(set(x))))).to_string())
+    vc = ["strategy", "out_of_sample_from", "signals", "trades", "expectancy_r", "profit_factor", "win_rate", "max_dd_r",
+          "p_value", "halves", "expectancy_costs_up", "verdict"]
+    print("\n" + V[vc].round(3).to_string(index=False))
+    ac = ["strategy", "from", "taken", "ftmo_status", "end_pct", "mean_month_pct", "worst_month_pct", "best_month_pct",
+          "months_up_pct", "mean_month_2026_pct"]
+    print("\nFTMO account at 1 % risk\n" + A[ac].round(2).to_string(index=False))
+    if len(Y):
+        print("\nexpectancy (R) of the trades taken, by year\n" +
+              Y.pivot_table(index="strategy", columns="year", values="expectancy_r").round(3).to_string())
+
+
 # ── data and checks ──────────────────────────────────────────────────────────
 
 def build():
@@ -601,6 +664,8 @@ if __name__ == "__main__":
         ftmo_spreads() if FTMO else build()
     elif "--check" in sys.argv:
         check()
+    elif "--rolling" in sys.argv:
+        rolling()
     elif "--trades" in sys.argv:
         build_trades(only_bot="bot" in sys.argv)
     else:
