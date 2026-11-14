@@ -388,3 +388,82 @@ years, 20 strategies get a symbol at least once, all 21 tests rejected (p < 0.00
 2016-2026, +0.055 R, p 0.005, both halves positive; nr7 +0.057 R (p 0.039), ttm_squeeze +0.040 R (p 0.082).
 The combined account breaks the daily limit in June 2016 under the summed-excursion rule; without JUAN's
 point-sized stops it is +0.015 R per trade (t 0.86). Tables: `results/REPORT.md`, last section.
+
+## Second extension of 2026-11-14: recurring patterns in the context of the trades, and in the clock (written before running it)
+
+Owner, 2026-11-14: the results are abnormally poor; analyse as much as possible to find patterns that come
+back often; if traders make 20 % a month, so can we.
+
+Already measured and not redone: target / stop / entry what-ifs (2026-11-11), trend-regime filters and exits
+with break-even, trailing and time (2026-11-09, `regime_orderflow`), random and future-reading entries (audit of
+2026-11-10), 12 published calendar rules (2026-11-08). New here: the context of every trade at its entry, read
+across all strategies at once, then the clock of the market itself. Code: `patterns.py`.
+
+**Data.** First universe trade tables (`data/portfolio`, 1 329 570 trades, 50 strategies, 9 symbols). Three
+periods by entry time: D = 2012-01 to 2019-12 (research strategies only, the bot's data start in 2020),
+R = 2020-01 to 2023-11-11, H = 2023-11-12 to 2026-10-30. H served for the verdicts but was never read by
+context. Second universe (`data/portfolio_ftmo`, 18 symbols on FTMO bars): only H2 = 2024-11-18 to 2026-11-06
+is read, as a second reading of what D and R kept; it overlaps H in time, so it is not independent evidence.
+
+**Context of a trade: 20 features, 58 buckets, all from bars closed before the entry bar** (the symbol's M15
+bars, server days; "yesterday" = last complete server day; ATR = mean true range of the 14 days to yesterday).
+1. session of the entry hour (server): asia 01-08, europe 09-15, us 16-22, late 23-00.
+2. weekday (5).  3. side: long, short.
+4. trend200: with / against yesterday's close vs its 200-day mean.  5. mom20: with / against the 20-day change.
+6. day_move: with / against today's move so far (last closed M15 close vs today's open).
+7. prev_day: with / against yesterday's candle (close vs open).
+8. vol: ATR / its median over the 252 days before: low < 0.8, normal, high > 1.25.
+9. prev_range: yesterday's range / ATR: narrow < 0.7, normal, wide > 1.3.
+10. stop_size: stop distance / ATR: tight < 0.15, medium, wide >= 0.5.
+11. cost: (spread of the hour + slippage + commission) / stop distance: low < 0.03, medium, high >= 0.10.
+12. place20: entry price inside the high-low range of the 20 days to yesterday, measured in the trade's
+    direction: < 1/3 (buying low, selling high), 1/3-2/3, 2/3-1, > 1 (beyond the range, a new extreme).
+13. place_day: same inside today's range so far, when that range is at least 0.25 ATR: < 1/3, middle, > 2/3.
+14. day_used: today's range so far / ATR: < 0.4, 0.4-0.8, >= 0.8.
+15. after: the same strategy-symbol's previous trade was a win; 1 or 2 losses in a row; 3 or more.
+16. agree: other strategies that entered the same symbol the same way in the 4 hours before: 0, 1, 2 or more.
+17. oppose: another strategy entered the same symbol the other way in the 4 hours before: yes, no.
+18. event: FOMC day, first Friday of the month (US jobs report), other (New York date).
+19. month_part: calendar day 1-5, 25-31, other.  20. asset: currency pair, metal, index.
+
+**1. Census across strategies.** Result r clipped to [-3, +10] R (gaps, and JUAN's point-sized stops). For a
+bucket and a period, each strategy with at least 30 trades inside and 30 outside gives one difference
+(mean inside - mean outside). A bucket is a **recurring pattern** if at least 10 strategies are measurable in D
+and in R, the sign test across strategies gives p < 0.05 two-sided in D, and R shows the same direction with
+p < 0.05 one-sided. 58 buckets: about 0.15 false pattern expected if buckets were independent. Strategies trade
+the same markets, so a directional pattern (side, trend200, mom20) may be the market's drift of that period;
+it is reported as such. H and H2 are then read once per kept pattern (same sign test, description).
+
+**2. Filter from the kept patterns (endpoint E1, and E2 on FTMO bars).** Score of a trade = kept favourable
+buckets it sits in - kept unfavourable ones. Rule fixed here, no tuning: take the trade if score > 0. On the
+filtered trades: symbols per strategy chosen before the split (>= 50 trades, expectancy > 0, t >= 1), then the
+bot's rule (3 positions, one per symbol, 2 JPY, 1 GBP, no table correlation > 0.70) on H (E1) and, with the
+same kept patterns and symbols chosen on FTMO bars before 2024-11-18, on H2 (E2). Verdict per strategy and for
+all together: (a) >= 100 trades, (b) p < 0.05 / N, (c) both halves positive, (d) positive with costs raised.
+FTMO account at 1 % risk as before. If no pattern is kept, E1 and E2 do not exist.
+
+**3. A model as the upper bound of context filters (endpoint E3).** Gradient-boosted trees
+(`HistGradientBoostingRegressor`: learning rate 0.05, 300 trees, 31 leaves, 200 trades per leaf at least, L2 1,
+seed 0; nothing tuned) predict the clipped r from the numeric form of the 20 features, the target distance in
+R, the strategy and the symbol. Each strategy weighs the square root of its trade count (three M1 rules hold
+two thirds of the trades). Walk-forward by calendar year 2016-2026: fitted on trades closed before 1 January,
+it predicts that year's trades. Rule fixed here: take a trade if its prediction > 0. Read: realised r by
+decile of prediction; then, on the trades taken, symbols chosen on 2016 to 2023-11-11 (out-of-sample
+predictions), the bot's rule on H, same four checks.
+
+**4. The clock of the market.** Per symbol and server hour (9 x 24), mean log return of the hour on the M15
+bars. A cell is kept if |t| >= 3 in D and the same sign with |t| >= 2 in R (about 0.01 false cell expected).
+Adjacent kept hours of the same sign on a symbol form one block. Each block is traded on H: market order at
+its first bar in its direction, out at the open after its last hour, stop 1 ATR, no target, the engine's costs.
+Same four checks, N = number of blocks. Gross drift and cost are reported in basis points; blocks whose symbol
+exists on FTMO bars are read on H2 too. Weekday means of the daily return (9 x 5), same rule, description only.
+
+**5. Where the R goes, and the ceiling.** Per strategy: net R, cost in R, trades and net R per month (first
+universe, no position rule). Hindsight ceiling, not a result: the best strategy-symbol-bucket of H chosen
+knowing H (at least 30 trades), in R per month, against the 20 R a month that 20 % at 1 % risk requires.
+
+**Checks before reading.** Features recomputed on bars cut at the entry bar must be identical (no look-ahead),
+on a sample of trades of each family; bucket counts and missing shares printed; the model's first year has no
+trade closed after its 1 January in training.
+
+**Trials.** Deflated Sharpe N = 3 898 before + 58 buckets + the accounts tested here.
