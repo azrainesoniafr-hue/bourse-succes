@@ -509,3 +509,45 @@ excursions; the end balance of a broken account was counted twice and its status
 (`held.clear()` at the breach), everything recomputed (`portfolio.py`, `--ftmo`, `--rolling`, `patterns.py`):
 no verdict and no status changes; only the displayed end balance of four broken combined accounts moves
 (rolling +14.9 to +15.0 %, E1 +45.5 to +46.5 %, E2 -3.9 to -7.8 %, E3 +62.2 to +63.7 %).
+
+## Third extension of 2026-11-14: dedicated backtest of ibs on US100 and williams_vb (written before running it)
+
+Owner, 2026-11-14, after the two rules were offered for a paper test: no paper trading, test in backtest.
+Nothing is added to the bot. Code: `duo.py`.
+
+**Rules, frozen as they were read above.**
+- `ibs`, default setting (buy the open after a daily close in the low 20 % of its range, out at the next
+  close, stop 2 ATR, long only), on US100.
+- `williams_vb`, default setting (each server day from 01:00: buy stop at the open + 0.5 x yesterday's range,
+  sell stop at the open - 0.5 x that range, first one filled, stop at the day's open, no target, out at 22:45),
+  only the trades the pattern filter takes (score > 0 with the 14 kept patterns), on BTCUSD, US100 and USDJPY
+  (the symbols E2 chose on FTMO bars before 2024-11-18).
+- Both in one account under the bot's rule (3 positions, one per symbol, 2 JPY, 1 GBP, no table correlation
+  above 0.70); ibs has priority when both want US100.
+
+**What can count as evidence.** Both rules are the best two of E2's 20 tests on H2 (FTMO bars, 2024-11-18 to
+2026-11-06). Reading H2 again is not new evidence: the E2 verdict (rejected, p < 0.0025 needed) stands, whatever
+this backtest shows there. ibs has no unread data left (HistData 2012-2026, FTMO daily bars from 2017-12, FTMO
+M15 bars). The only data that did not serve to pick williams_vb and its symbols is HistData before 2022-09-01
+(L, before the FTMO bars start), on US100 and USDJPY (no BTCUSD there); the filter's patterns were kept on that
+same history, so L flatters the filter if anything.
+
+**Verdict for williams_vb, fixed here.**
+- V1, long history: on L, the filtered trades on US100 and USDJPY under the bot's rule pass the four checks
+  (>= 100 trades, expectancy > 0 with p < 0.05, both halves positive, positive with costs raised). Otherwise
+  the 2024-2026 result is read as a regime, not a rule.
+- V2, robustness on H2 (three symbols, filter recomputed on each variant's own trades): expectancy > 0 with
+  spread and slippage doubled, with the entry one M15 bar late at market, and in at least 4 of the 5 one-step
+  neighbours of its setting (k 0.3, k 0.7, stop at half the range, target 3 R, start 10:00).
+- "Validated in backtest" only if V1 and V2 both hold. The same three robustness runs are reported for ibs
+  (neighbours: threshold 0.1 and 0.3, exit on IBS > 0.8, stop 3 ATR, both sides), without a verdict.
+
+**Reported without verdict.** Each rule and the two together on H2: trades, expectancy, profit factor, win
+rate, drawdown, p, halves; FTMO account at 0.5, 1 and 2 % risk (monthly mean, worst month, months up, status)
+and month by month at 1 %; year by year on HistData 2012-2026 and on FTMO bars. FTMO 2-step challenge started
+on the first day of every month of H2 at 0.5, 1 and 2 % risk on the trades the account takes (`phase5.challenge`:
+phase 1 +10 %, phase 2 +5 %, 5 % a day, 10 % in all, 4 trading days; it takes trades one after the other, so
+losses open at the same time are not added up, which is lenient).
+
+**Checks before reading.** The trades regenerated at the default settings must equal the stored tables
+(count and r) on every symbol used.
