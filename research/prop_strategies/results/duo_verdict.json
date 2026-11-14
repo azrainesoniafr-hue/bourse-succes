@@ -1,0 +1,24 @@
+{
+ "V1_long_history":false,
+ "V2_robustness":true,
+ "validated":false,
+ "V1_strategy":"williams_vb filtered, US100 + USDJPY, HistData 2012-01 to 2022-08",
+ "V1_trades":2405,
+ "V1_expectancy_r":0.0126113093,
+ "V1_profit_factor":1.0308496116,
+ "V1_win_rate":0.4444906445,
+ "V1_max_dd_r":51.6778144442,
+ "V1_p_value":0.2855548405,
+ "V1_halves":[
+  -0.0243,
+  0.044
+ ],
+ "V1_expectancy_costs_up":-0.0201138703,
+ "V1_a_100_trades":true,
+ "V1_b_p_bonferroni":false,
+ "V1_c_both_halves":false,
+ "V1_d_costs_up":false,
+ "V1_signals":2405,
+ "V1_months":127.9894875164,
+ "V1_r_per_month":0.2369741401
+}

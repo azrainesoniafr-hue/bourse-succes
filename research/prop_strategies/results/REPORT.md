@@ -760,3 +760,96 @@ Tables : `results/clock_hours.csv`, `results/clock_weekdays.csv`, `results/clock
 - Un seul modèle, non réglé. Un autre modèle peut déplacer un peu les chiffres ; son meilleur dixième à 0 R laisse peu de marge.
 - Les frais des stratégies du bot sont ceux du moteur de recherche, pas ceux du validateur du bot. Le garde-fou « frais ≥ 0,10 R » n'est pas appliqué au bot.
 - Le bot est toujours arrêté (conteneurs et pont MT5) : le forward test en paper ne tourne pas.
+
+## Troisième extension du 2026-11-14 : backtest dédié d'ibs US100 et de williams_vb
+
+Demande du propriétaire, après la proposition de les mettre en paper : pas de paper trading, tester en backtest. Rien n'est ajouté au bot. Protocole enregistré avant calcul (8c998ea). Code : `duo.py`. Sortie : `results/duo.log`.
+
+**Verdict : sur les deux dernières années, les deux règles ensemble gagnent en backtest environ 3 % par mois à 1 % de risque. ibs US100 reste régulière mais petite. williams_vb n'est pas validée : elle est robuste sur 2024-2026 et à peu près nulle sur les dix années précédentes, donc son gain récent se lit comme l'effet des tendances de la période.**
+
+### Les deux règles, telles que testées
+
+- **ibs sur US100** : achat à l'ouverture après une clôture journalière dans les 20 % bas de son range, sortie à la clôture suivante, stop à 2 ATR, achats seulement.
+- **williams_vb sur BTCUSD, US100, USDJPY** : chaque jour à partir de 01h serveur, ordre d'achat à l'ouverture + 0,5 × range de la veille et ordre de vente à l'ouverture - 0,5 × ce range ; le premier touché est pris ; stop à l'ouverture du jour, pas de cible, sortie à 22h45. Seuls les trades acceptés par le filtre de patterns sont pris (score > 0).
+- **Les deux dans un compte** avec la règle du bot (3 positions, symboles différents, sans corrélation).
+
+### Sur 2024-11-18 → 2026-11-06 (bougies FTMO)
+
+| Compte | Trades | Gain moyen (R) | Profit factor | Gagnants | Pire recul (R) | p | Moitiés (R) | R par mois |
+|---|---|---|---|---|---|---|---|---|
+| ibs US100 | 72 | +0,197 | 3,01 | 57 % | 1,0 | 0,004 | +0,275 / +0,131 | 0,6 |
+| williams_vb filtrée | 778 | +0,091 | 1,23 | 46 % | 23,1 | 0,019 | +0,059 / +0,126 | 3,0 |
+| Les deux ensemble | 818 | +0,091 | 1,24 | 47 % | 21,3 | 0,014 | +0,068 / +0,116 | 3,2 |
+
+Cette fenêtre a servi à choisir ces deux règles parmi les 20 tests de E2. La relire n'est pas une preuve nouvelle : le verdict de E2 (rejet, seuil p < 0,0025) tient.
+
+**Compte FTMO, les deux règles ensemble** (coupe-circuit 4 % / 8 %, pires reculs des positions ouvertes additionnés) :
+
+| Risque par trade | Résultat sur 24 mois | Moyenne par mois | Pire mois | Meilleur mois | Mois positifs | Issue |
+|---|---|---|---|---|---|---|
+| 0,5 % | +37,3 % | +1,5 % | -5,4 % | +9,1 % | 68 % | tient |
+| 1 % | +74,7 % | +3,0 % | -10,8 % | +18,3 % | 68 % | tient |
+| 2 % | | | | | | limite journalière cassée après 159 trades |
+
+**Mois par mois à 1 % de risque, les deux ensemble (% du compte) :**
+
+| Année | janv. | févr. | mars | avr. | mai | juin | juil. | août | sept. | oct. | nov. | déc. |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2024 | | | | | | | | | | | +5,6 | +7,5 |
+| 2025 | +2,8 | -1,2 | +6,8 | +2,6 | -0,9 | -6,2 | +0,2 | -5,9 | +18,3 | +5,4 | -10,8 | +12,4 |
+| 2026 | +11,8 | +1,1 | +10,5 | -0,9 | +1,4 | +9,3 | -0,3 | +0,6 | +8,2 | -5,0 | +1,5 | |
+
+Novembre 2024 et novembre 2026 sont des mois partiels.
+
+**Challenge FTMO en 2 étapes, démarré le 1er de chaque mois (24 départs), les deux règles ensemble :**
+
+| Risque par trade | Réussi | Arrêté à -8 % | Pas fini à la fin des données | Durée médiane pour réussir |
+|---|---|---|---|---|
+| 0,5 % | 62 % | 4 % | 33 % | 232 jours |
+| 1 % | 33 % | 58 % | 8 % | 92 jours |
+| 2 % | 33 % | 58 % (+ 4 % limite journalière) | 4 % | 27 jours |
+
+Ce simulateur prend les trades l'un après l'autre et n'additionne pas les pertes ouvertes en même temps : il est indulgent. À 1 % de risque, un challenge commencé au hasard échoue plus souvent qu'il ne réussit, alors que le compte long gagne 3 % par mois : le pire recul de 21 R dépasse la perte permise.
+
+### williams_vb sur l'historique long : pas confirmée (contrôle V1)
+
+Seules données qui n'ont pas servi à la choisir : HistData avant 2022-09, sur US100 et USDJPY (pas de Bitcoin dans HistData).
+
+| Lecture | Trades | Gain moyen (R) | p | Moitiés (R) | Avec coûts majorés |
+|---|---|---|---|---|---|
+| williams_vb filtrée, 2012-01 → 2022-08 | 2 405 | +0,013 | 0,29 | -0,024 / +0,044 | -0,020 |
+| La même sans filtre | 3 703 | -0,018 | | | |
+
+Année par année, gain moyen par trade (R), HistData :
+
+| Règle | 2012 | 2013 | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| williams_vb filtrée (US100, USDJPY) | -0,01 | +0,02 | +0,01 | -0,07 | -0,05 | -0,04 | +0,06 | -0,05 | +0,04 | +0,09 | +0,13 | -0,06 | +0,10 | +0,03 | +0,14 |
+| ibs US100 | -0,02 | -0,01 | -0,08 | +0,04 | +0,04 | +0,10 | -0,02 | +0,10 | +0,10 | +0,06 | +0,01 | +0,08 | +0,03 | +0,22 | +0,12 |
+
+williams_vb filtrée perd 5 années sur 11 entre 2012 et 2022, et encore en 2023 sur HistData. La règle fixée avant demandait les quatre contrôles sur cette période : elle n'en passe aucun sauf le nombre de trades.
+
+### Robustesse sur 2024-2026 : tient (contrôle V2)
+
+| Variante | williams_vb filtrée : trades, gain (R) | ibs US100 : trades, gain (R) |
+|---|---|---|
+| Telle que testée | 778, +0,091 | 72, +0,197 |
+| Spread et glissement doublés | 773, +0,083 | 72, +0,193 |
+| Entrée une bougie M15 plus tard | 821, +0,088 | 72, +0,196 |
+| Réglages voisins | k 0,3 : +0,082 ; k 0,7 : +0,058 ; cible 3 R : +0,079 ; départ 10h : +0,070 | seuil 0,1 : +0,282 ; seuil 0,3 : +0,126 ; sortie IBS > 0,8 : +0,252 ; stop 3 ATR : +0,103 ; deux sens : +0,047 |
+
+Le voisin « stop à la moitié du range » de williams_vb est la même règle quand k vaut 0,5 : il reste quatre voisins distincts, tous positifs.
+
+### D'où viennent les gains de williams_vb (calcul ajouté après lecture)
+
+- **Trois marchés à parts égales** : BTCUSD 37 %, US100 32 %, USDJPY 31 % du gain net.
+- **Les achats font tout** : +72,5 R à l'achat, -1,3 R à la vente, pour +71,2 R net.
+- **Vingt journées font le résultat** : les 20 meilleurs trades sur 778 rapportent 92,9 R, plus que le gain net total. Sans eux, la règle perd.
+
+### Limites propres à cette extension
+
+- Aucune donnée neuve n'existe pour ibs : toutes ses années ont déjà été lues.
+- La fenêtre 2024-2026 est celle qui a fait choisir ces deux règles ; les chiffres y sont flatteurs par construction.
+- Le filtre de patterns a été construit sur 2012 → 2023-11 : l'historique long avantage plutôt williams_vb, et elle n'y gagne pas.
+- Pas de Bitcoin avant fin 2022 dans les données : un tiers du gain récent ne peut pas être contrôlé sur le passé.
+- Rien n'est dans le bot. Le bot est toujours arrêté.

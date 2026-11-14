@@ -551,3 +551,23 @@ losses open at the same time are not added up, which is lenient).
 
 **Checks before reading.** The trades regenerated at the default settings must equal the stored tables
 (count and r) on every symbol used.
+
+**Result (2026-11-14).** Check passed on the 7 rule-symbol tables (regenerated trades and scores equal the stored
+ones). H2 on FTMO bars, the bot's rule: ibs US100 72 trades, +0.197 R, p 0.004; williams_vb filtered 778 trades,
++0.091 R, p 0.019, drawdown 23 R; both in one account 818 trades, +0.091 R, p 0.014, 3.2 R a month. FTMO
+account, both rules: +37.3 % at 0.5 % risk, +74.7 % at 1 % (2.99 % a month, months from -10.8 to +18.3 %, 68 %
+of months up), daily limit broken after 159 trades at 2 %. Challenges started on each of the 24 month starts,
+both rules: 62 % passed at 0.5 % (median 232 days, 4 % stopped at -8 %, 33 % unfinished), 33 % passed at 1 %
+(58 % stopped at -8 %), 33 % at 2 %.
+- **V1 fails.** HistData 2012-01 to 2022-08, filtered williams_vb on US100 and USDJPY: 2 405 trades, +0.013 R,
+  p 0.29, first half -0.024 R, -0.020 R with costs raised (-0.018 R without the filter). Five losing years of
+  the eleven from 2012 to 2022.
+- **V2 holds.** +0.083 R with spread and slippage doubled, +0.088 R one bar late, neighbours +0.058 to
+  +0.091 R. The neighbour "stop at half the range" is the same rule when k = 0.5 (the stop is the open either
+  way), so four distinct neighbours, all positive.
+- **williams_vb is not validated in backtest**: robust on 2024-2026, flat on the ten years before, so its recent
+  result reads as that period's trends. ibs variants on H2 are all positive (+0.047 to +0.282 R).
+
+**Added after the results (description only).** On H2 the filtered williams_vb gains split 37 / 32 / 31 % between
+BTCUSD, US100 and USDJPY; long trades make +72.5 R and short trades -1.3 R of the +71.2 R net; the 20 best
+trades of 778 make 92.9 R, more than the whole net result. Tables: `results/REPORT.md`, last section.
