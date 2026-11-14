@@ -467,3 +467,45 @@ on a sample of trades of each family; bucket counts and missing shares printed; 
 trade closed after its 1 January in training.
 
 **Trials.** Deflated Sharpe N = 3 898 before + 58 buckets + the accounts tested here.
+
+**Details fixed before the first run but not written above.** Clock blocks keep the engine's news block: the
+entry is the first allowed bar of the block's first hour (one a day). The census found 59 buckets, not 58: one
+strategy has 30 trades stamped Saturday in D (never measurable in R).
+
+**Result (2026-11-14).** 1 329 570 trades. Census: 14 buckets kept on D and R. The strongest is cost: trades
+whose cost is at least 0.10 R do worse for 22 of 22 strategies in D, 30 of 34 in R, 30 of 33 in H, 28 of 30 in
+H2 (median -0.15 to -0.21 R). Then long over short (36 of 42 in H), with the 200-day trend (32 of 40), high
+volatility, a day already stretched, 2 or more other strategies agreeing (gone in H: 23 of 40), not buying the
+low third of the 20-day range (fading), currencies over metals (reversed in H2). Not kept: session, weekday,
+previous win or losses, FOMC or jobs day, part of the month, yesterday's candle, an opposing signal, place in
+the day's range, stop size. Mean r by score in H goes from -0.71 R (score -6) to -0.04 R (score +5): the kept
+patterns sort bad trades from less bad ones and never reach a positive mean. E1: 10 strategies, all rejected
+(p < 0.0045); closest rsi2 on US100 and US500, 43 trades, +0.132 R, p 0.002, too few trades; ibs +0.114 R,
+p 0.013. E2: 19 strategies, all rejected (p < 0.0025); ibs US100 +0.197 R, p 0.004, 72 trades; williams_vb
++0.091 R, p 0.019, 778 trades. E3 (model): the worst decile of predictions realises -0.97 R, the best +0.01 R
+in H (-1.01 and -0.02 R on 2016 to 2023-11); 13 strategies, all rejected (p < 0.0036); all chosen pairs
+together 1 223 trades, +0.065 R, p 0.061, both halves positive, 2.2 R a month, the FTMO account at 1 % breaks
+the daily limit in October 2025 under the summed-excursion rule. Clock: 19 of 216 hour cells kept, 13 blocks,
+12 lose on H; XAUUSD 01:00-02:00 long passes the four checks on HistData (+0.016 R, 765 trades) and gives
+-0.000 R on 509 trades on FTMO bars over H2, so it is not put forward. No weekday cell kept. Where the R goes:
+8 of 50 strategies are net positive over all their symbols, median cost 0.11 R per trade, best 0.57 R a month
+(nr7); hindsight ceiling on H 5.2 R a month (JUAN's point-sized stops), 3.9 R without it. Tables:
+`results/REPORT.md`, last section.
+
+**Added after the results (description only, no verdict).** `patterns.py --extra`: long over short and the
+200-day trend inside each asset class; cost in R inside and outside the kept buckets (high volatility, a
+stretched day and agreement hold cheaper trades for 47 of 48, 38 of 44 and 43 of 47 strategies, so they are
+mostly the cost pattern again); the bot's strategies on H without their trades costing 0.10 R or more
+(-484 to -36 R a month in total, 16 of 25 still losing); the E3 account at 0.5 to 10 % risk per trade. Bid
+drift across the daily rollover with the gaps between hours (ad hoc): on currency pairs the rise of hours 0 and
+1 is the bid coming back after the spread opened at the rollover (GBPUSD on FTMO bars: -2.6 bp into 01:00,
++3.4 bp to 02:00, +0.5 bp from 23:00 to 03:00, t 0.9), not a tradable drift. Bug met and fixed before any
+reading that used it: the model's predictions were saved in the features folder, which `load()` reads whole;
+they now sit in `data/patterns_model_pred.pkl` (census, clock and the model itself ran before that file existed).
+
+**Correction of the account simulator (2026-11-14, found while reading the risk table).** After an FTMO breach,
+`portfolio.account` kept the open trades and added their results to a balance that already held their worst
+excursions; the end balance of a broken account was counted twice and its status could be relabelled. Fixed
+(`held.clear()` at the breach), everything recomputed (`portfolio.py`, `--ftmo`, `--rolling`, `patterns.py`):
+no verdict and no status changes; only the displayed end balance of four broken combined accounts moves
+(rolling +14.9 to +15.0 %, E1 +45.5 to +46.5 %, E2 -3.9 to -7.8 %, E3 +62.2 to +63.7 %).

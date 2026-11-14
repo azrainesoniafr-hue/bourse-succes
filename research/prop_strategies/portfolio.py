@@ -338,6 +338,7 @@ def account(c: pd.DataFrame, ftmo: bool):
             if low <= -10.0 or day_start - low >= 5.0:
                 status = "max_loss" if low <= -10.0 else "daily_loss"
                 bal = low
+                held.clear()        # the breach ends the account: the open trades are already inside `low`
                 break
         held.append(row._asdict())
         taken.append(row._asdict())

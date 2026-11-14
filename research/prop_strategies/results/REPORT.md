@@ -618,3 +618,145 @@ Tables : `results/rolling_picks.csv`, `results/rolling_verdict.json`, `results/r
 - Les stratégies du bot n'ont que 2024-2026 hors échantillon (données depuis 2020).
 - Mêmes réserves de coûts que plus haut (argent avant 2024, pétrole dans l'univers FTMO).
 - **Le bot était arrêté pendant ces tests** : conteneurs sortis et pont MT5 muet depuis le 2026-11-11 au soir environ. Le forward test en paper n'a rien enregistré depuis.
+
+## Seconde extension du 2026-11-14 : patterns récurrents dans le contexte des trades et dans l'horloge du marché
+
+Demande du propriétaire : les résultats sont anormalement mauvais ; analyser le plus possible pour trouver les patterns qui reviennent souvent ; si des traders font 20 % par mois, nous aussi. Protocole enregistré avant calcul (bb0f809). Code : `patterns.py`. Sorties : `results/context_where.log`, `context_census.log`, `context_model.log`, `context_clock.log`, `context_extra.log`.
+
+**Verdict : des patterns reviennent bien (14 contextes sur 58), mais aucun ne rend une stratégie gagnante. Les plus nets disent quoi éviter : les trades dont les frais pèsent lourd face au stop, et les trades contre la dérive du marché. Le meilleur compte construit hors échantillon fait environ +2 R par mois, sans preuve statistique (p 0,06). 20 % par mois en demandent 20 à 1 % de risque.**
+
+### Pourquoi les résultats sont si faibles : l'entrée ne vaut presque rien, puis viennent les frais
+
+1 329 570 trades, 50 stratégies, 9 symboles, 2012-2026 (bot : 2020-2026). Chaque stratégie sur tous ses symboles, sans règle de positions.
+
+| Mesure | Valeur |
+|---|---|
+| Résultat avant frais, par trade | -0,11 à +0,24 R selon la stratégie, médiane +0,02 R |
+| Frais par trade (spread + glissement + commission, rapportés au stop) | médiane 0,11 R ; plus de 0,15 R pour 18 stratégies |
+| Stratégies positives après frais | 8 sur 50 |
+| Meilleure stratégie, en R par mois | nr7 : +0,57 R par mois |
+| Besoin pour 20 % par mois à 1 % de risque | 20 R par mois |
+
+Le résultat avant frais est une approximation (résultat net + frais d'entrée) qui avantage les stops serrés. Les relances exactes sans aucun frais du 2026-11-10 donnaient 0,00 R pour les règles à indicateurs.
+
+| Stratégie | Trades | Net par trade (R) | Frais par trade (R) | Trades par mois | R par mois |
+|---|---|---|---|---|---|
+| nr7 | 4 822 | +0,021 | 0,070 | 27 | +0,57 |
+| LONDON_BREAKOUT_XAU | 1 289 | +0,028 | 0,052 | 16 | +0,43 |
+| EMA_PULLBACK | 678 | +0,038 | 0,020 | 8 | +0,32 |
+| ibs (9 symboles) | 6 180 | -0,033 | 0,038 | 35 | -1,14 |
+| ttm_squeeze | 15 827 | -0,036 | 0,083 | 89 | -3,18 |
+| SMC_ICT_BEST | 14 964 | -0,205 | 0,213 | 183 | -37,6 |
+| LIQUIDITY_SWEEP | 17 272 | -0,181 | 0,154 | 215 | -38,9 |
+| BB_SQUEEZE_SCALPING | 33 704 | -0,690 | 0,737 | 412 | -283,8 |
+| ema_stoch (M1) | 531 595 | -0,455 | 0,593 | 2 988 | -1 359,7 |
+
+Table complète : `results/where_r_goes.csv`.
+
+**Plafond en trichant.** En choisissant après coup, sur 2023-11 → 2026-10, le meilleur couple stratégie-symbole-contexte parmi 12 759 (au moins 30 trades) : 5,2 R par mois (JUAN sur US100, artefact de ses stops de quelques points) ; sans JUAN, 3,9 R par mois (LIQUIDITY_SWEEP sur EURJPY en séance Europe). Même en connaissant la réponse, un couple seul reste 4 à 5 fois sous les 20 R. Table : `results/ceiling.csv`.
+
+### Les 58 contextes testés, les 14 qui reviennent
+
+Pour chaque trade, 20 variables connues avant l'entrée (séance, jour, sens, tendance 200 jours, élan 20 jours, sens du jour, bougie de la veille, volatilité, range de la veille, taille du stop, frais, place dans le range 20 jours, place dans le range du jour, range du jour déjà fait, gain ou pertes précédents, accord et désaccord des autres stratégies, jour de Fed ou d'emploi US, partie du mois, classe d'actif), découpées en 58 cases. Pour une case, chaque stratégie donne un écart : gain moyen dans la case moins gain moyen hors de la case. Une case est un pattern récurrent si une nette majorité de stratégies va dans le même sens sur 2012-2019, puis à nouveau sur 2020 → 2023-11. Elle est ensuite relue sur 2023-11 → 2026-10 et sur les bougies FTMO (18 symboles, 2024-11 → 2026-11).
+
+Chiffres : stratégies qui font mieux dans la case / stratégies mesurables.
+
+| Contexte | Sens | 2012-2019 | 2020-2023 | 2023-2026 | FTMO 2024-2026 | Écart médian 2023-2026 | Lecture |
+|---|---|---|---|---|---|---|---|
+| Frais ≥ 10 % du stop | pire | 0 / 22 | 4 / 34 | 3 / 33 | 2 / 30 | -0,15 R | sans avantage à l'entrée, on perd les frais |
+| Frais de 3 à 10 % du stop | mieux | 20 / 23 | 33 / 42 | 35 / 43 | 28 / 38 | +0,08 R | même effet |
+| Frais < 3 % du stop | mieux | 16 / 17 | 26 / 34 | 27 / 38 | 28 / 35 | +0,03 R | même effet |
+| Achat | mieux | 20 / 21 | 37 / 44 | 36 / 42 | 34 / 38 | +0,08 R | dérive du marché (indices, or, yen) |
+| Vente | pire | 1 / 21 | 7 / 44 | 6 / 42 | 4 / 38 | -0,08 R | même effet |
+| Dans le sens de la moyenne 200 jours | mieux | 16 / 21 | 32 / 42 | 32 / 40 | 23 / 35 | +0,05 R | tient sur les indices, plus sur les devises après 2023 |
+| Contre la moyenne 200 jours | pire | 5 / 21 | 10 / 42 | 8 / 40 | 12 / 35 | -0,05 R | même effet |
+| Volatilité haute | mieux | 22 / 24 | 35 / 45 | 28 / 45 | 28 / 38 | +0,02 R | stops plus larges, donc frais plus faibles |
+| Volatilité normale | pire | 6 / 24 | 17 / 47 | 16 / 46 | 8 / 41 | -0,02 R | même effet |
+| Journée déjà étendue (range > 0,8 ATR) | mieux | 15 / 20 | 27 / 41 | 29 / 40 | 23 / 34 | +0,03 R | frais plus faibles |
+| 2 autres stratégies ou plus dans le même sens | mieux | 18 / 22 | 31 / 41 | 23 / 40 | 19 / 39 | +0,02 R | ne tient plus après 2023 |
+| Achat dans le tiers bas du range 20 jours (ou vente dans le tiers haut) | pire | 5 / 24 | 12 / 42 | 15 / 40 | 17 / 35 | -0,03 R | s'efface |
+| Devises | mieux | 17 / 18 | 28 / 38 | 21 / 37 | 26 / 37 | +0,02 R | s'efface |
+| Métaux | pire | 0 / 18 | 7 / 38 | 13 / 36 | 21 / 32 | -0,04 R | inversé depuis la hausse de l'or |
+
+- **Le pattern le plus net est celui des frais.** Un trade dont les frais valent 10 % du stop ou plus fait moins bien pour 30 stratégies sur 33 après 2023, de 0,15 R en médiane. Ce n'est pas une figure de marché : quand l'entrée ne prédit rien, le résultat moyen vaut moins les frais.
+- **Trois autres patterns sont le même effet.** Volatilité haute, journée déjà étendue et accord entre stratégies contiennent des trades moins chers en R pour 47 stratégies sur 48, 38 sur 44 et 43 sur 47 (calcul ajouté après lecture).
+- **Achat mieux que vente, et sens de la tendance 200 jours : c'est la dérive.** Après 2023, l'achat fait mieux pour 33 stratégies sur 37 sur les devises (yen en baisse), 28 sur 34 sur les indices, 26 sur 33 sur les métaux. La tendance 200 jours ne tient plus sur les devises (15 sur 33).
+- **Ne reviennent pas** : séance (Asie, Europe, US), jour de la semaine, gain ou série de pertes précédents, jour de Fed ou d'emploi US, début ou fin de mois, bougie de la veille, signal opposé d'une autre stratégie, place dans le range du jour, taille du stop en ATR.
+
+Tables : `results/context_census.csv` (toutes les cases), `results/context_kept.csv`.
+
+### Ces patterns suffisent-ils à gagner ? Non
+
+**Score.** Chaque trade reçoit +1 par pattern favorable et -1 par pattern défavorable. Sur 2023-11 → 2026-10 :
+
+| Score | -6 | -4 | -2 | 0 | +1 | +3 | +5 | +7 |
+|---|---|---|---|---|---|---|---|---|
+| Trades | 1 591 | 13 545 | 32 528 | 36 987 | 38 562 | 39 680 | 14 911 | 335 |
+| Gain moyen par trade (R) | -0,71 | -0,43 | -0,30 | -0,21 | -0,18 | -0,11 | -0,04 | -0,12 |
+
+Les patterns trient bien les mauvais trades des moins mauvais. Aucun niveau de score n'est positif.
+
+**Modèle.** Un modèle (arbres boostés, réglages fixés avant, ré-entraîné chaque 1er janvier sur le passé seulement) prédit le résultat de chaque trade à partir des 20 variables, de la stratégie et du symbole. C'est la borne haute de ce que le contexte peut filtrer.
+
+| Dixième des trades, du pire au meilleur selon le modèle | 1 | 2 | 3 | 5 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|
+| Réalisé 2016 → 2023-11 (R) | -1,01 | -0,48 | -0,33 | -0,19 | -0,06 | -0,03 | -0,02 |
+| Réalisé 2023-11 → 2026-10 (R) | -0,97 | -0,50 | -0,33 | -0,19 | -0,08 | -0,03 | +0,01 |
+
+Le modèle reconnaît très bien les trades perdants. Son meilleur dixième fait environ 0 R. Les trades qu'il garde (prédiction positive, 7 % des trades) font par an, de 2016 à 2026 : +0,02, -0,01, -0,01, -0,04, +0,01, -0,07, +0,03, -0,01, +0,04, +0,06, -0,01 R. Ils font mieux que l'ensemble pour 37 stratégies sur 42 après 2023, et 13 stratégies perdent encore.
+
+**Comptes avec la règle du bot** (3 positions, symboles différents, sans corrélation), symboles choisis avant la coupure, lus après.
+
+| Filtre | Univers et période | Stratégies avec un symbole | Seuil p | Les plus proches | Toutes ensemble |
+|---|---|---|---|---|---|
+| Aucun (rappel) | HistData, 2023-11 → 2026-10 | 8 | 0,0056 | ibs +0,104 R (p 0,010) ; ttm_squeeze +0,104 R (p 0,021) | 984 trades, +0,009 R |
+| Score > 0 (E1) | HistData, 2023-11 → 2026-10 | 10 | 0,0045 | rsi2 +0,132 R (p 0,002, 43 trades : trop peu) ; ibs +0,114 R (p 0,013) ; supertrend +0,084 R ; nr7 +0,081 R | 781 trades, +0,022 R (p 0,36) |
+| Score > 0 (E2) | Bougies FTMO, 2024-11 → 2026-11 | 19 | 0,0025 | ibs US100 +0,197 R (p 0,004, 72 trades) ; williams_vb +0,091 R (p 0,019, 778 trades) ; overnight +0,038 R (p 0,085) | 1 861 trades, -0,012 R |
+| Modèle (E3) | HistData, 2023-11 → 2026-10 | 13 | 0,0036 | supertrend GBPJPY +0,172 R (p 0,032) ; ttm_squeeze +0,110 R (p 0,038) ; ASIAN_RANGE +0,124 R (p 0,131) | 1 223 trades, +0,065 R (p 0,061), moitiés +0,086 / +0,045 |
+
+Tout est rejeté par la règle écrite avant. Le compte « modèle, toutes ensemble » est le meilleur de l'étude : 2,2 R par mois, positif dans les deux moitiés et avec coûts majorés, mais p = 0,061 pour un seuil de 0,0036.
+
+**Ce compte selon le risque par trade** (règles FTMO, coupe-circuit 4 % / 8 %, pires reculs des positions ouvertes additionnés) :
+
+| Risque par trade | R par mois nécessaires pour 20 % | R par mois mesurés | Issue |
+|---|---|---|---|
+| 0,5 % | 40 | 2,2 | tient 36 mois, +39,9 % (1,1 % par mois) |
+| 1 % | 20 | 2,2 | +64 % puis limite journalière cassée le 2025-10-01 |
+| 2 % | 10 | 2,2 | +10,7 % puis limite journalière cassée après 1 mois (36 trades) |
+| 3 % | 6,7 | 2,2 | limite journalière cassée le premier jour (2 positions ouvertes ensemble) |
+| 5 % | 4 | 2,2 | limite journalière cassée au premier trade |
+| 10 % | 2 | 2,2 | perte maximale au premier trade |
+
+À 5 % de risque, une seule perte atteint la limite journalière de 5 %. À 3 %, deux positions ouvertes ensemble suffisent dans le calcul prudent (pires reculs additionnés).
+
+**Correction du simulateur de compte (2026-11-14).** Quand un compte cassait une limite FTMO, les positions encore ouvertes étaient comptées deux fois dans le solde final (`portfolio.account`). Corrigé, tout recalculé : aucun verdict ni statut ne change. Seul bouge le solde affiché de quatre comptes communs déjà cassés : sélection annuelle +14,9 → +15,0 % ; E1 +45,5 → +46,5 % ; E2 -3,9 → -7,8 % ; E3 +62,2 → +63,7 %.
+
+**Stratégies du bot sans leurs trades chers** (frais ≥ 0,10 R retirés, 2023-11 → 2026-10, tous symboles) : le total passe de -484 à -36 R par mois, surtout parce que BB_SQUEEZE_SCALPING ne trade presque plus. 16 stratégies sur 25 perdent encore. Table : `results/context_cost_guard.csv`.
+
+### L'horloge du marché
+
+Rendement moyen de chaque heure serveur, par symbole (9 × 24 = 216 cases). 32 cases dépassent |t| 3 sur 2012-2019, 19 se répètent sur 2020-2023. Elles forment 13 blocs, tradés sur 2023-11 → 2026-10 (entrée au début du bloc, sortie à la fin, stop 1 ATR, frais du moteur).
+
+| Bloc | Trades | Gain moyen (R) | Sur bougies FTMO, 2024-11 → 2026-11 |
+|---|---|---|---|
+| EURUSD, GBPUSD, EURJPY, GBPJPY 00h-02h et USDJPY 00h-01h, achat (5 blocs) | 767 à 770 | -0,017 à -0,064 | -0,055 à +0,003 |
+| EURUSD, GBPUSD, GBPJPY 23h-24h vente (3 blocs) | 765 à 767 | -0,037 à -0,065 | -0,008 à -0,063 |
+| EURUSD 13h-15h vente | 768 | -0,009 | -0,011 |
+| XAGUSD 01h-03h achat, 13h-14h vente, 23h-24h vente | 736 à 765 | -0,030 à -0,056 | -0,039 à -0,057 |
+| XAUUSD 01h-02h achat | 765 | +0,016 (p < 0,001) | -0,000 sur 509 trades |
+
+- **12 blocs sur 13 perdent.** Le seul positif, l'or de 01h à 02h, passe les quatre contrôles sur HistData et fait zéro sur les bougies de FTMO. Il n'est pas proposé.
+- **La hausse de 0h à 2h sur les devises est un artefact.** Les bougies sont en prix bid. Au rollover (minuit serveur), le spread s'ouvre et le bid chute, puis il remonte. Sur GBPUSD (bougies FTMO) : -2,6 pb avant 01h, +3,4 pb de 01h à 02h, +0,5 pb au total de 23h à 03h (t 0,9). Même dessin sur EURJPY, GBPJPY et USDJPY.
+- **EURUSD en baisse l'après-midi européen** existe (-0,9 pb par heure avant 2020), mais vaut le coût : 0,1 pb brut pour 1,1 pb de frais après 2023.
+- **Jours de la semaine** : aucune case ne dépasse |t| 3.
+- **Or de 23h à 03h** (calcul ajouté après lecture, description seulement) : +1,5 pb avant 2020, +1,2 pb sur 2020-2023, +6 à +7 pb depuis 2023. Ce créneau traverse la pause quotidienne, où un achat paie le swap, en plus de 2 pb de spread, glissement et commission. Non testé comme stratégie.
+
+Tables : `results/clock_hours.csv`, `results/clock_weekdays.csv`, `results/clock_blocks.json`.
+
+### Limites propres à cette extension
+
+- Les stratégies tradent les mêmes marchés : le test « majorité de stratégies » surestime la force d'un pattern directionnel. La dérive du marché suffit à l'expliquer.
+- La période 2023-11 → 2026-10 avait déjà servi aux verdicts. Les bougies FTMO couvrent en partie les mêmes mois : ce n'est pas une preuve indépendante.
+- Un seul modèle, non réglé. Un autre modèle peut déplacer un peu les chiffres ; son meilleur dixième à 0 R laisse peu de marge.
+- Les frais des stratégies du bot sont ceux du moteur de recherche, pas ceux du validateur du bot. Le garde-fou « frais ≥ 0,10 R » n'est pas appliqué au bot.
+- Le bot est toujours arrêté (conteneurs et pont MT5) : le forward test en paper ne tourne pas.
