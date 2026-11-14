@@ -381,3 +381,10 @@ Verdict per strategy and for all strategies together: (a) at least 100 trades ta
 p < 0.05 / N (N = strategies that get a symbol at least once, plus the combined account), (c) > 0 in each half
 of its out-of-sample span, (d) > 0 with costs raised. FTMO account at 1 % risk as before. Code: `portfolio.py
 --rolling`.
+
+**Result (2026-11-14, extension of the same day):** the 5 slow bot strategies (130 pairs, 94 673 trades) get no
+symbol in either universe; both universes' verdicts are unchanged. Yearly re-selection: 132 strategy-symbol-
+years, 20 strategies get a symbol at least once, all 21 tests rejected (p < 0.0024). Closest: ibs, 437 trades
+2016-2026, +0.055 R, p 0.005, both halves positive; nr7 +0.057 R (p 0.039), ttm_squeeze +0.040 R (p 0.082).
+The combined account breaks the daily limit in June 2016 under the summed-excursion rule; without JUAN's
+point-sized stops it is +0.015 R per trade (t 0.86). Tables: `results/REPORT.md`, last section.

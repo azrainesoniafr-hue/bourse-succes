@@ -565,3 +565,56 @@ Comparé à « mêmes trades, position divisée par k », le stop doublé ne fai
 - Le spread de base du pétrole dans la table du bot (0,08 $) est plus lourd que celui des bougies FTMO (0,03 $) : résultats sur USOIL et UKOIL pénalisés.
 - Le validateur du bot reçoit des bougies M15 à la place du M1 : quand stop et objectif sont dans la même bougie, il compte le stop.
 - Simulation à 3 positions, comme demandé ; le live en autorise 2 aujourd'hui.
+
+## Extension du 2026-11-14 : les 5 stratégies lentes du bot, et les symboles rechoisis chaque année
+
+Demande du propriétaire : continuer les tests en utilisant toute la machine. Protocole enregistré avant calcul (a6335a0), code du test glissant enregistré avant son premier lancement (b0dbe84). Calculs sur les 16 cœurs, jusqu'à 3 conteneurs isolés en parallèle (5,5 Go au plus). Sorties : `results/portfolio.log`, `results/portfolio_ftmo.log`, `results/rolling.log`.
+
+**Verdict : rien ne passe. Les 5 stratégies lentes du bot n'ont aucun symbole gagnant, ni sur HistData ni sur les bougies FTMO. En rechoisissant les symboles chaque année sur 2016-2026, aucune stratégie ne passe non plus ; ibs, nr7 et ttm_squeeze restent positives sur 11 ans mais sous le seuil.**
+
+### Les 5 stratégies lentes
+
+130 couples calculés par le validateur du bot (40 sur HistData 2020-2026, 90 sur les bougies FTMO 2022-2026), 94 673 trades. Aucune n'obtient de symbole.
+
+| Stratégie | HistData, avant 2023-11 : espérance par symbole | FTMO, avant 2024-11 |
+|---|---|---|
+| BB_SQUEEZE_SCALPING | -0,44 à -1,33 R sur les 8 symboles | -0,29 à -1,18 R ; aucun trade sur 7 des 18 symboles (liste propre à la stratégie) |
+| CHOON_SCALP | -0,11 à -0,40 R | négative partout sauf US100 (+0,06 R, t 0,3) |
+| PEPIJN_PYRAMID | -0,04 à -0,56 R | de -0,49 à +0,19 R, jamais t ≥ 1 avec 50 trades |
+| STATISTICAL_ARBITRAGE | -0,01 à -0,39 R | de -0,31 à +0,06 R |
+| TRIPLE_RSI_MEAN_REVERSION | jusqu'à +0,56 R (EURJPY) mais 20 à 40 trades par symbole | idem, trop peu de trades |
+
+Les verdicts des deux univers ne changent pas (mêmes stratégies retenues, mêmes seuils).
+
+### Symboles rechoisis chaque année (premier univers)
+
+Chaque 1er janvier de 2016 à 2026, les symboles de chaque stratégie sont rechoisis sur les 4 années précédentes, avec la même règle. 132 couples stratégie-symbole-année retenus, 20 stratégies obtiennent un symbole au moins une fois. Seuil : p < 0,0024 (21 tests).
+
+| Stratégie | Années avec un symbole | Hors échantillon depuis | Trades pris | Gain moyen (R) | p | Moitiés (R) | Compte FTMO à 1 % |
+|---|---|---|---|---|---|---|---|
+| ibs | 10 | 2016 | 437 | +0,055 | 0,005 | +0,050 / +0,059 | +24,0 % en 11 ans |
+| nr7 | 9 | 2016 | 897 | +0,057 | 0,039 | +0,063 / +0,055 | +51,2 % |
+| ttm_squeeze | 9 | 2016 | 1 803 | +0,040 | 0,082 | +0,044 / +0,038 | +72,0 % |
+| ichimoku_1h | 8 | 2016 | 876 | +0,042 | 0,138 | +0,071 / +0,023 | +36,6 % |
+| supertrend | 7 | 2016 | 950 | +0,030 | 0,239 | -0,021 / +0,071 | arrêté à -8 % |
+| noise_area | 4 | 2022 | 846 | +0,026 | 0,129 | +0,052 / +0,011 | +22,4 % |
+| overnight | 2 | 2025 | 329 | +0,089 | 0,028 | +0,177 / +0,015 | +29,4 % |
+| JUAN_SWING_FIB (bot) | 3 | 2024 | 149 | +1,036 (artefact) | 0,180 | +2,52 / -0,11 | +154 % |
+| asian_breakout | 3 | 2016 | 647 | -0,020 | 0,680 | +0,00 / -0,07 | arrêté à -8 % |
+| donchian | 4 | 2016 | 301 | -0,039 | 0,654 | -0,04 / aucun trade | arrêté à -8 % |
+| Toutes ensemble | | 2016 | 4 211 sur 10 356 signaux | +0,050 | 0,117 | +0,021 / +0,065 | perdu en juin 2016 |
+
+- **Aucune ne passe.** ibs est encore la plus proche : positive dans les deux moitiés et avec coûts majorés, mais p = 0,005 pour un seuil de 0,0024. C'est sa quatrième mesure favorable sous le seuil (étude 2012-2026, barres journalières FTMO, bougies M15 FTMO, sélection annuelle).
+- **ibs, nr7 et ttm_squeeze gagnent sur 11 ans hors échantillon**, mais peu : 0,2 à 0,6 % par mois à 1 % de risque, avec des années négatives (2018 pour ibs et ttm_squeeze ; 2016, 2019 et 2023 pour nr7).
+- **Le compte commun est perdu en juin 2016**, après 177 trades : trois positions ouvertes dont les pires reculs additionnés dépassent la limite journalière de 5 %. C'est la règle prudente de cette simulation ; le +14,9 % qu'affiche le tableau des comptes vient de l'arrêt du calcul à ce moment-là et ne veut rien dire.
+- **Sans JUAN** (stops de quelques points sur US100), le compte commun fait +0,015 R par trade (t 0,86) au lieu de +0,050 R.
+- **Stratégies du bot** : 5 obtiennent un symbole une année ou plus (ASIAN_RANGE, EMA_PULLBACK, JUAN, LONDON_BREAKOUT_XAU, ORB_LONDON_OPEN), avec 8 à 179 trades seulement sur 2024-2026.
+
+Tables : `results/rolling_picks.csv`, `results/rolling_verdict.json`, `results/rolling_accounts.csv`, `results/rolling_years.csv`.
+
+### Limites propres à cette extension
+
+- La sélection annuelle ne peut porter que sur le premier univers (HistData) : les 4 ans de bougies FTMO ne laissent pas de fenêtre glissante.
+- Les stratégies du bot n'ont que 2024-2026 hors échantillon (données depuis 2020).
+- Mêmes réserves de coûts que plus haut (argent avant 2024, pétrole dans l'univers FTMO).
+- **Le bot était arrêté pendant ces tests** : conteneurs sortis et pont MT5 muet depuis le 2026-11-11 au soir environ. Le forward test en paper n'a rien enregistré depuis.
