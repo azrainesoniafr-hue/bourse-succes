@@ -571,3 +571,50 @@ both rules: 62 % passed at 0.5 % (median 232 days, 4 % stopped at -8 %, 33 % unf
 **Added after the results (description only).** On H2 the filtered williams_vb gains split 37 / 32 / 31 % between
 BTCUSD, US100 and USDJPY; long trades make +72.5 R and short trades -1.3 R of the +71.2 R net; the 20 best
 trades of 778 make 92.9 R, more than the whole net result. Tables: `results/REPORT.md`, last section.
+
+## Fourth extension of 2026-11-15: a model that picks 1:3 trades on the 9 markets (written before running it)
+
+Owner, 2026-11-15, after the arithmetic of 4 trades a day at 1:3 (33.5 % of winners for 20 R a month): "y'a
+vraiment moyen, trouve". No rule was given. Question: can what the charts of the 9 markets show, all at once,
+pick 1:3 trades that win often enough? Nothing is added to the bot. Code: `picker.py`.
+
+**The trades the model chooses from.** Every M15 bar of the 9 HistData symbols, 2012-01 to 2026-10, both
+directions: market entry at the bar's open with the engine's fills (ask or bid, hourly spread, slippage,
+commission), stop at a fixed distance from the fill, target at 3 x that distance, stop first when both are in one
+bar, time exit at a bar's open. Two settings:
+- S1: stop 0.25 x the 14-day ATR of completed server days, out after 32 bars (8 h) at the latest;
+- S2: stop 0.5 x that ATR, out after 96 bars (24 h) at the latest.
+Left out: bars the engine's news block refuses, trades whose time exit lies more than 6 h beyond its normal time
+(weekend or holiday gap), bars without 14 completed days or 480 earlier bars. The label is the trade's net R
+without swap (the account replay adds swap).
+
+**Features, from bars closed before the entry bar only.** Own symbol: returns over 1, 4, 16, 96 and 480 bars in
+daily ATR; ATR of the last 14 M15 bars over the daily ATR; place in today's range so far; distance to yesterday's
+high, low and close, to the 20-day high and low, to the 20- and 200-day averages, in daily ATR; yesterday's and
+the 5-day return in daily ATR; daily ATR over its one-year median; spread + slippage + commission of the entry
+bar in daily ATR; server hour and minute, weekday, symbol. Each of the other 8 symbols: returns over 4, 16 and 96
+bars in its own daily ATR, from its last bar closed at or before the entry bar's open.
+
+**Model.** HistGradientBoostingRegressor with E3's settings (learning rate 0.05, 300 trees, 31 leaves, min leaf
+200, L2 1, seed 0), one per setting and direction, on the net R clipped to [-1.5, 3], trained on every 3rd bar
+(adjacent bars give nearly the same trade). Walk-forward by calendar year: year Y (2016 to 2026) is predicted by
+a model trained on 2012-01-01 to Y-01-01 minus 2 days. Every prediction read is out of sample.
+
+**Accounts, four tests.** Setting S1 or S2, threshold 0.0 or 0.25 on the predicted R (0.25 is the expectancy
+that 20 R a month needs at 84 trades a month). On each symbol, entry where the larger of the two predictions
+(long, short) is above the threshold, in its direction, through `engine.run` (one position per symbol, at most 4
+entries per server day, news block, swap); then the bot's rule with `portfolio.account`, priority = predicted R.
+
+**Verdict, fixed here.** Span 2016-01-01 to 2026-10-31 (all walk-forward years). A test passes with >= 100
+trades, expectancy > 0 with p < 0.05 / 4, both halves positive, positive with costs raised
+(`portfolio.verdict_of`). The owner's goal is a separate line: 20 R a month in that account. Deflated Sharpe with
+TRIALS = 3956 + 4. A passing test is replayed on FTMO bars (2024-11-18 to 2026-11-06, model trained on HistData
+up to 2024-11-16) before anything else is said about it.
+
+**Reported without verdict.** Per setting and direction, deciles of the predicted R plus its top 1 % and 0.1 %:
+realised mean R, share of targets hit, candidates per day over the 9 symbols; the same on H (2023-11-12 to
+2026-10-30) alone. Accounts year by year, R per month, FTMO account at 1 % risk.
+
+**Checks before reading.** Labels equal `engine.run` without swap on 300 random single-trade signals per symbol,
+setting and direction. No feature reads the entry bar or later: feature rows unchanged when every bar of every
+symbol from the entry bar's time on is altered, at random entry bars.
