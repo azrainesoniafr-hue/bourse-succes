@@ -29,6 +29,8 @@ GAMMA_SCALPING   → alias de BB_SQUEEZE_SCALPING
 
 from typing import Dict, List, Any
 
+from config.research_rules import prompt_configs
+
 # ─────────────────────────────────────────────────────────────────────────────
 # STRATEGY TIMEFRAMES
 # Maps strategy name → comma-separated timeframes for the Gemini prompt
@@ -1184,6 +1186,10 @@ STRATEGIES_CONFIG: Dict[str, Dict[str, Any]] = {
 # ─────────────────────────────────────────────────────────────────────────────
 # Aliases — point to the canonical entry without duplicating content
 # ─────────────────────────────────────────────────────────────────────────────
+
+_research_timeframes, _research_cards = prompt_configs()   # the 22 research rules in paper
+STRATEGY_TIMEFRAMES.update(_research_timeframes)
+STRATEGIES_CONFIG.update(_research_cards)
 
 STRATEGIES_CONFIG["FTMO_SMC_ICT_BEST"] = STRATEGIES_CONFIG["SMC_ICT_BEST"]
 STRATEGIES_CONFIG["GAMMA_SCALPING"]    = STRATEGIES_CONFIG["BB_SQUEEZE_SCALPING"]

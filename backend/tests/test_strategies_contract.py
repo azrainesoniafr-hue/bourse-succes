@@ -52,7 +52,31 @@ SIGNAL_BARS = {
     "TRIPLE_RSI_MEAN_REVERSION": ("EURUSD", "2024-01-17 02:00"),
     "VWAP_INSTITUTIONAL_REVERSAL": ("EURUSD", "2024-01-02 15:30"),
     "VolumeProfile_FTMO": ("EURUSD", "2024-01-03 09:30"),
+    # Research rules in paper (research_rules_strategy), found by tests/find_research_bars.py
+    "PROP_SILVER_BULLET": ("EURUSD", "2024-06-03 17:45"),
+    "PROP_TURTLE_SOUP": ("EURUSD", "2024-06-20 12:45"),
+    "PROP_ASIAN_BREAKOUT": ("EURUSD", "2024-06-03 09:15"),
+    "PROP_NY_ORB": ("EURUSD", "2024-06-03 17:00"),
+    "PROP_NR7": ("EURUSD", "2024-06-20 10:45"),
+    "PROP_WILLIAMS_VB": ("EURUSD", "2024-06-03 17:15"),
+    "PROP_EMA_CROSS_ADX": ("EURUSD", "2024-06-12 17:45"),
+    "PROP_HOLY_GRAIL": ("EURUSD", "2024-06-11 00:15"),
+    "PROP_DONCHIAN": ("EURUSD", "2024-06-03 19:45"),
+    "PROP_SUPERTREND": ("EURUSD", "2024-06-03 12:45"),
+    "PROP_RSI2": ("EURUSD", "2024-07-03 23:45"),
+    "PROP_BOLLINGER_MR": ("EURUSD", "2024-06-03 13:45"),
+    "PROP_IBS": ("EURUSD", "2024-06-10 00:00"),
+    "PROP_NIGHT_MR": ("EURUSD", "2024-06-03 01:15"),
+    "PROP_TTM_SQUEEZE": ("EURUSD", "2024-06-05 14:45"),
+    "LEAD_OVERNIGHT_US100": ("US100", "2024-06-03 01:00"),
+    "LEAD_NOISE_AREA_US100": ("US100", "2024-06-03 19:45"),
+    "SCALP_VWAP_TREND_US100": ("US100", "2024-09-02 16:30"),
+    "SCALP_EMA_STOCH": ("EURUSD", "2024-09-02 15:30"),
+    "SCALP_EMA_RSI": ("EURUSD", "2024-09-02 13:15"),
 }
+# Their entry is 09:35 New York, never at the close of an M15 bar, the only moments the validation asks:
+# they can only signal in paper, which asks them on every M1 bar (test_paper_research covers the rule).
+M1_ONLY = {"LEAD_FORMED_ORB_US100", "SCALP_ORB5_US100"}
 # The stated entry was a level the market order never saw, so the stated reward ratio was wrong.
 MARKET_ENTRY = ("JUAN_SWING_FIB", "PEPIJN_PYRAMID", "TJR")
 
@@ -117,7 +141,7 @@ def replay(name, symbol=None, when=None):
 
 
 def test_every_registered_strategy_is_covered():
-    assert set(StrategyFactory.list_strategies()) == set(SIGNAL_BARS)
+    assert set(StrategyFactory.list_strategies()) == set(SIGNAL_BARS) | M1_ONLY
 
 
 @pytest.mark.parametrize("name", sorted(SIGNAL_BARS))

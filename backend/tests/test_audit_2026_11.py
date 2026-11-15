@@ -1650,7 +1650,7 @@ def test_every_strategy_is_frozen_on_its_current_code():
 
     frozen = load_manifest()
     names = StrategyFactory.list_strategies()
-    assert len(names) == 31 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)
+    assert len(names) == 53 and all(frozen.get(n) == strategy_fingerprint(n) for n in names)   # 31 + 22 research rules
 
 
 def test_forward_report_ignores_trades_opened_before_the_freeze():

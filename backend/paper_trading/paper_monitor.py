@@ -67,6 +67,44 @@ def _market_closed(symbol: str, now: Optional[datetime] = None) -> bool:
     return ny.weekday() == 5 or (ny.weekday() == 4 and ny.hour >= 17) or (ny.weekday() == 6 and ny.hour < 17)
 
 
+def from_server_time(stamp) -> datetime:
+    """Server clock (New York + 7 h, naive) back to an aware UTC datetime."""
+    ny = (pd.Timestamp(stamp) - pd.Timedelta(hours=7)).tz_localize("America/New_York", ambiguous=True,
+                                                                    nonexistent="shift_forward")
+    return ny.tz_convert("UTC").to_pydatetime()
+
+
+def replay_exit(pos: Dict, bars: "pd.DataFrame", spread: float):
+    """First exit of an open position over bid bars indexed on the server clock: (reason, price, bar time) or None.
+    Same order as the live check: stop before target in one bar, a bar opening beyond a level fills at its open,
+    the time exit at the open of its bar; breakeven moves the stop to the entry after the bar that reached it."""
+    buy = str(pos.get("action", "BUY")).upper() == "BUY"
+    entry = float(pos.get("entry_price") or 0.0)
+    sl, tp = float(pos.get("stop_loss") or 0.0), float(pos.get("take_profit") or 0.0)
+    meta = pos.get("signal_metadata") or {}
+    exit_at = pd.Timestamp(meta["exit_server_time"]) if meta.get("exit_server_time") else None
+    be, risk = meta.get("breakeven_r"), abs(entry - sl) if sl else 0.0
+    index = bars.index.tz_localize(None) if bars.index.tz is not None else bars.index
+    for t, o, h, l in zip(index, bars["open"], bars["high"], bars["low"]):
+        if exit_at is not None and t >= exit_at:
+            return "TIME_EXIT", (o if buy else o + spread), t
+        if buy:
+            if sl and l <= sl:
+                return "SL", min(o, sl), t
+            if tp and h >= tp:
+                return "TP", max(o, tp), t
+            if be and risk and sl != entry and h - entry >= be * risk:
+                sl = entry
+        else:
+            if sl and h + spread >= sl:
+                return "SL", max(o + spread, sl), t
+            if tp and l + spread <= tp:
+                return "TP", min(o + spread, tp), t
+            if be and risk and sl != entry and entry - (l + spread) >= be * risk:
+                sl = entry
+    return None
+
+
 # ── Telegram config ───────────────────────────────────────────────────────────
 def _telegram_message_url() -> Optional[str]:
     if not _settings.telegram_notifications_enabled:
@@ -180,6 +218,7 @@ class PaperPositionMonitor:
     """
 
     POLL_INTERVAL   = 15   # seconds — position SL/TP check
+    DUPLICATE_WINDOW = 900  # seconds, as live's signal_validator
     SIGNAL_INTERVAL = 60   # seconds — strategy signal generation
 
     def __init__(self):
@@ -190,6 +229,10 @@ class PaperPositionMonitor:
         self._processed_signals:  Set[str]               = set()
         self._last_analyzed_bar:  Dict[Any, Any]         = {}
         self._last_signal_check:  float                  = 0.0
+        self._research_long:      Dict[str, Any]         = {}   # symbol -> (last M15 bar, long M15 frame)
+        self._research_exit_seen: Dict[Any, Any]         = {}   # ticket -> last bar the rule exit was read on
+        self._gap_tries:          Dict[Any, int]         = {}   # ticket -> failed reads of the gap's bars
+        self._executed_at:        Dict[Any, datetime]    = {}   # (account, strategy, symbol, side) -> last execution
 
     def set_dependencies(self, db, mt5_conn) -> None:
         # None keeps the current value: losing the db stops every stop-loss check, silently.
@@ -562,6 +605,12 @@ class PaperPositionMonitor:
             _news_events = getattr(self, "_news_cache", {}).get("events", [])
 
         normalized_news_events = self._normalize_news_events_for_strategies(_news_events)
+        try:   # a broken research module must not stop the 31 other strategies
+            from strategies.implementations.research_rules_strategy import (
+                LONG_M15 as _RESEARCH_LONG, M1_RULES as _RESEARCH_M1, RULES as _RESEARCH)
+        except Exception as _res_err:
+            logger.error(f"[PAPER] Research rules unavailable: {_res_err}")
+            _RESEARCH_LONG, _RESEARCH_M1, _RESEARCH = set(), set(), {}
         runtime_candle_cache: Dict[str, Optional["pd.DataFrame"]] = {}
 
         # Strategies paused/disabled — skip signal generation entirely
@@ -589,7 +638,10 @@ class PaperPositionMonitor:
 
                     # Pre-compute timeframes once per symbol (needed for all signal log calls)
                     _sig_tfs = StrategyFactory.get_strategy_timeframes(strategy_name)
-                    df_m15 = await self._get_candles(symbol, 15, 300)
+                    if strategy_name in _RESEARCH:   # 22 accounts on the same symbols: one fetch per cycle
+                        df_m15 = await self._get_cached_candles_for_runtime(symbol, "M15", runtime_candle_cache)
+                    else:
+                        df_m15 = await self._get_candles(symbol, 15, 300)
                     if df_m15 is None or df_m15.empty:
                         msg = (
                             f"No M15 candle data for {symbol}. "
@@ -608,9 +660,15 @@ class PaperPositionMonitor:
                     # One analysis per closed bar, like the validation. Re-running each
                     # minute burned daily caps on the same setup.
                     bar_key = (account_id, strategy_name, symbol)
-                    if self._last_analyzed_bar.get(bar_key) == df_m15.index[-1]:
+                    bar_stamp = df_m15.index[-1]
+                    if strategy_name in _RESEARCH_M1:   # the M1 rules decide on every closed M1 bar
+                        df_bar = await self._get_cached_candles_for_runtime(symbol, "M1", runtime_candle_cache)
+                        if df_bar is None or df_bar.empty:
+                            continue
+                        bar_stamp = df_bar.index[-1]
+                    if self._last_analyzed_bar.get(bar_key) == bar_stamp:
                         continue
-                    self._last_analyzed_bar[bar_key] = df_m15.index[-1]
+                    self._last_analyzed_bar[bar_key] = bar_stamp
 
                     # Build indicators dict expected by strategies that use the
                     # legacy analyze(df, index, indicators, **kwargs) signature
@@ -632,6 +690,8 @@ class PaperPositionMonitor:
                         "bos": [], "mss": [], "sweeps": [],
                     }
 
+                    if strategy_name in _RESEARCH_LONG:
+                        df_m15 = await self._research_m15(symbol, df_m15)
                     market_data = {
                         "df":         df_m15,
                         "symbol":     symbol,
@@ -710,6 +770,15 @@ class PaperPositionMonitor:
                         )
                         continue
 
+                    if not strategy.validate_signal(signal):   # same check as live before any order
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price, False,
+                            "Rejected: invalid signal (SL or TP missing or on the wrong side, or confidence under 40)",
+                            reasons, timeframes=sig_timeframes,
+                        )
+                        continue
+
                     if _market_closed(symbol):
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
@@ -729,17 +798,16 @@ class PaperPositionMonitor:
                         )
                         continue
 
-                    # ── BUY / SELL: deduplication (1 per strategy/symbol/hour) ───
-                    # Include strategy_name in the key to allow same signal from different strategies
-                    sig_key = (
-                        f"{account_id}_{strategy_name}_{symbol}_{sig_value}_"
-                        f"{datetime.now(timezone.utc).strftime('%Y%m%d%H')}"
-                    )
-                    if sig_key in self._processed_signals:
+                    # ── BUY / SELL: duplicates as live (signal_validator.duplicate_window): the same strategy,
+                    # symbol and side are refused for 15 min after an execution.
+                    sig_key = (account_id, strategy_name, symbol, sig_value)
+                    done_at = self._executed_at.get(sig_key)
+                    if done_at and (datetime.now(timezone.utc) - done_at).total_seconds() < self.DUPLICATE_WINDOW:
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, entry_price,
-                            False, "Duplicate signal — already processed this hour", reasons,
+                            False, f"Duplicate signal: executed {int((datetime.now(timezone.utc) - done_at).total_seconds())} s ago "
+                                   f"(live waits {self.DUPLICATE_WINDOW} s)", reasons,
                             timeframes=sig_timeframes,
                         )
                         continue
@@ -765,9 +833,6 @@ class PaperPositionMonitor:
                         )
                         continue
 
-                    self._processed_signals.add(sig_key)
-                    if len(self._processed_signals) > 500:
-                        self._processed_signals.clear()
 
                     # Fill at the live price: ask for a BUY, bid for a SELL. signal.entry_price is
                     # a bar close or a theoretical level (Fib, FVG) that the market may not be at.
@@ -887,6 +952,7 @@ class PaperPositionMonitor:
 
                     position = await paper_engine.open_position(db, account_id, sig_data)
                     if position:
+                        self._executed_at[sig_key] = datetime.now(timezone.utc)
                         position.pop("_id", None)
                         acc_data = await paper_engine.get_account(db, account_id)
                         balance  = acc_data.get("balance", 0) if acc_data else 0
@@ -1119,7 +1185,7 @@ class PaperPositionMonitor:
         return await self._get_candles(symbol, timeframe, count)
 
     async def _get_candles(
-        self, symbol: str, timeframe: int, count: int = 300
+        self, symbol: str, timeframe: int, count: int = 300, start_pos: int = 0
     ) -> Optional["pd.DataFrame"]:
         """
         Fetch OHLCV candles and build a fully-featured DataFrame.
@@ -1134,9 +1200,9 @@ class PaperPositionMonitor:
             if mt5_mod is not None:
                 try:
                     if getattr(self._mt5_conn, "is_bridge_mode", False):
-                        rates = await mt5_mod.copy_rates_from_pos(symbol, timeframe, 0, count)
+                        rates = await mt5_mod.copy_rates_from_pos(symbol, timeframe, start_pos, count)
                     else:
-                        rates = mt5_mod.copy_rates_from_pos(symbol, timeframe, 0, count)
+                        rates = mt5_mod.copy_rates_from_pos(symbol, timeframe, start_pos, count)
                 except Exception as e:
                     logger.warning(f"[PAPER] MT5 candle fetch error {symbol}/tf={timeframe}: {e}")
 
@@ -1149,7 +1215,7 @@ class PaperPositionMonitor:
                     async with s.post(
                         f"{bridge_url}/mt5/copy_rates_from_pos",
                         json={"symbol": symbol, "timeframe": timeframe,
-                              "start_pos": 0, "count": count},
+                              "start_pos": start_pos, "count": count},
                         timeout=aiohttp.ClientTimeout(total=15),
                     ) as r:
                         if r.status == 200:
@@ -1186,9 +1252,27 @@ class PaperPositionMonitor:
         # dernière M5 clôturée (≤5 min de retard, chemins de repli uniquement)
         # et le RSI D1 (:1245) n'est plus pollué par la bougie du jour en
         # formation.
-        if df is not None and len(df) >= 2:
+        if df is not None and len(df) >= 2 and start_pos == 0:   # an older page has no forming bar
             df = df.iloc[:-1]
         return df
+
+    BRIDGE_MAX_BARS = 5000   # mt5_bridge_service caps every copy_rates request
+
+    async def _get_candles_long(self, symbol: str, timeframe: int, count: int) -> Optional["pd.DataFrame"]:
+        """More closed bars than one bridge request gives: pages from the newest back, oldest first. OHLC only
+        (the indicator columns restart on each page)."""
+        pages = []
+        for start in range(0, count + 1, self.BRIDGE_MAX_BARS):
+            page = await self._get_candles(symbol, timeframe, min(self.BRIDGE_MAX_BARS, count + 1 - start), start_pos=start)
+            if page is None or page.empty:
+                break
+            pages.append(page)
+            if len(page) < min(self.BRIDGE_MAX_BARS, count + 1 - start) - 1:
+                break   # the terminal has no older bars
+        if not pages:
+            return None
+        df = pd.concat(pages[::-1]).sort_index()
+        return df[~df.index.duplicated(keep="last")].iloc[-count:]
 
     @staticmethod
     def _build_df(rates) -> Optional["pd.DataFrame"]:
@@ -1255,6 +1339,11 @@ class PaperPositionMonitor:
 
     async def _check_all_positions(self) -> None:
         from paper_trading.paper_engine import paper_engine
+        try:   # never leave the stops unwatched because of the research module
+            from strategies.implementations.research_rules_strategy import RULES as _RESEARCH
+        except Exception as _res_err:
+            logger.error(f"[PAPER] Research rules unavailable: {_res_err}")
+            _RESEARCH = {}
 
         db = self._db
         if db is None:
@@ -1287,6 +1376,7 @@ class PaperPositionMonitor:
             return
 
         # Check each position
+        m1_cache: Dict[str, Any] = {}   # symbol -> (bars asked, M1 frame), this cycle
         async with aiohttp.ClientSession() as session:
             for pos in positions:
                 sym  = pos["symbol"]
@@ -1299,6 +1389,13 @@ class PaperPositionMonitor:
 
                 mark_price = bid if pos.get("action", "BUY").upper() == "BUY" else ask
                 acct_id = pos.get("account_id", "")
+
+                # Bars closed since the last check first: touches between two checks, or the PC was off.
+                replay = await self._replay_bars(session, db, pos, bid, ask, m1_cache)
+                if replay == "closed":
+                    continue
+                if replay == "unknown" and self._gap_tries.get(pos["ticket"]):
+                    continue   # a gap whose bars are not readable yet: checked_at kept, next cycle
 
                 await paper_engine.update_unrealized_pnl(
                     db, pos["ticket"], mark_price, account_id=acct_id
@@ -1318,12 +1415,19 @@ class PaperPositionMonitor:
                 if close_reason is None and pos.get("strategy") == "ICHIMOKU_XAU_H1" and await self._ichimoku_exit_due(pos):
                     close_reason = "TK_CROSS"
 
+                if close_reason is None and pos.get("strategy") in _RESEARCH and await self._research_exit_due(pos):
+                    close_reason = "RULE_EXIT"
+
                 if close_reason is None and self._breakeven_due(pos, bid, ask):
                     await paper_engine.move_stop(db, pos["ticket"], pos["entry_price"], account_id=acct_id)
                     logger.info(f"[PAPER] Stop moved to the entry: {sym} #{pos['ticket']}")
 
                 if close_reason:
                     exit_price = bid if pos["action"] == "BUY" else ask
+                    # A stop or a target is an order at the broker: filled at its level, unless the market
+                    # has just reopened beyond it (gap: filled at the first price).
+                    if close_reason in ("SL", "TP") and self._bars_fresh(m1_cache, sym):
+                        exit_price = pos["stop_loss"] if close_reason == "SL" else pos["take_profit"]
                     await self._close_and_notify(
                         session, db, pos, exit_price, close_reason, bid, ask
                     )
@@ -1396,6 +1500,90 @@ class PaperPositionMonitor:
 
         h1 = StrategyFactory.get_mt5_timeframe_constant("H1")
         return exit_due(await self._get_candles(pos.get("symbol", ""), h1, 60), pos.get("action", "BUY"))
+
+    async def _research_m15(self, symbol: str, df_m15: "pd.DataFrame") -> "pd.DataFrame":
+        """Long M15 history of the research rules, fetched again only once a new M15 bar has closed."""
+        from strategies.implementations.research_rules_strategy import M15_BARS
+
+        last = df_m15.index[-1]
+        held = self._research_long.get(symbol)
+        if held is None or held[0] != last:
+            df = await self._get_candles_long(symbol, 15, M15_BARS)
+            if df is None or df.empty or df.index[-1] != last:
+                return df_m15   # the rule then answers that it lacks bars, or decides on what it has
+            held = self._research_long[symbol] = (last, df)
+        return held[1]
+
+    async def _research_exit_due(self, pos: Dict) -> bool:
+        """A research rule closing its position on its own signal, read once per closed bar."""
+        from strategies.implementations import research_rules_strategy as research
+
+        name, symbol = pos.get("strategy", ""), pos.get("symbol", "")
+        df_m15 = await self._get_candles(symbol, 15, 300)
+        df_m1 = await self._get_candles(symbol, 1, research.M1_BARS) if name in research.M1_RULES else None
+        bars = df_m1 if name in research.M1_RULES else df_m15
+        if bars is None or bars.empty or df_m15 is None or df_m15.empty:
+            return False
+        if self._research_exit_seen.get(pos["ticket"]) == bars.index[-1]:
+            return False
+        self._research_exit_seen[pos["ticket"]] = bars.index[-1]
+        if name in research.LONG_M15:
+            df_m15 = await self._research_m15(symbol, df_m15)
+        meta = pos.get("signal_metadata") or {}
+        return research.exit_due(name, symbol, pos.get("action", "BUY"), meta.get("entry_bar"), df_m15, df_m1)
+
+    CATCH_UP_AFTER = 180   # seconds since the last price check: beyond, the monitor was off
+
+    async def _replay_bars(self, session, db, pos: Dict, bid: float, ask: float, m1_cache: Dict[str, Any]) -> str:
+        """Stops, targets and time exits on the M1 bars closed since the position's last price check, filled as
+        the broker fills them: at the level, or at the open of a bar that gapped through it. Covers the touches
+        between two checks of 15 s and any time the monitor was off (PC off, restart).
+        Returns 'closed', 'none' (nothing hit) or 'unknown' (bars not readable now)."""
+        try:
+            opened = datetime.fromisoformat(pos.get("opened_at"))
+            since = datetime.fromisoformat(pos.get("checked_at") or pos.get("opened_at"))
+        except (TypeError, ValueError):
+            return "none"
+        opened, since = (x if x.tzinfo else x.replace(tzinfo=timezone.utc) for x in (opened, since))
+        now = datetime.now(timezone.utc)
+        symbol = pos["symbol"]
+        # shortcut: MT5 keeps about 70 days of M1; a longer gap is replayed from what is left
+        count = min(int((now - since).total_seconds() // 60) + 3, 99_000)
+        held = m1_cache.get(symbol)
+        if held is None or held[0] < count:
+            held = m1_cache[symbol] = (count, await self._get_candles_long(symbol, 1, count))
+        df = held[1]
+        if df is None or df.empty:
+            if (now - since).total_seconds() < self.CATCH_UP_AFTER:
+                return "unknown"   # the live price check still runs this cycle
+            tries = self._gap_tries[pos["ticket"]] = self._gap_tries.get(pos["ticket"], 0) + 1
+            if tries > 20:   # about 5 minutes: give up the gap rather than leave the stop unwatched
+                logger.error(f"[PAPER] Gap replay abandoned for {symbol} #{pos.get('ticket')}: no M1 bars")
+                return "none"
+            logger.warning(f"[PAPER] Gap replay: no M1 bars for {symbol} #{pos.get('ticket')}, retry next cycle")
+            return "unknown"
+        # from the minute of the last check, never a minute that began before the entry
+        start = max(server_time(since).replace(second=0, microsecond=0),
+                    server_time(opened).replace(second=0, microsecond=0) + pd.Timedelta(minutes=1))
+        bars = df[df.index.tz_localize(None) >= start]
+        hit = replay_exit(pos, bars, max(ask - bid, 0.0))
+        if hit is None:
+            return "none"
+        reason, price, at = hit
+        late = (now - since).total_seconds() >= self.CATCH_UP_AFTER
+        logger.info(f"[PAPER] Bar replay: {symbol} #{pos.get('ticket')} {reason} at {price} on the {at} bar"
+                    + (f" (monitor off since {since.isoformat()})" if late else ""))
+        await self._close_and_notify(session, db, pos, price, f"{reason}_GAP" if late else reason, bid, ask,
+                                     closed_at=from_server_time(at))
+        return "closed"
+
+    @staticmethod
+    def _bars_fresh(m1_cache: Dict[str, Any], symbol: str) -> bool:
+        """Did the symbol's last M1 bar close in the last 10 minutes? Otherwise the market has just reopened."""
+        df = (m1_cache.get(symbol) or (0, None))[1]
+        if df is None or df.empty:
+            return False
+        return server_time(datetime.now(timezone.utc)) - df.index[-1].tz_localize(None).to_pydatetime() <= pd.Timedelta(minutes=10)
 
     async def _check_triple_rsi_exit(self, pos: Dict) -> bool:
         """
@@ -1503,12 +1691,13 @@ class PaperPositionMonitor:
         reason:       str,
         bid:          float,
         ask:          float,
+        closed_at:    Optional[datetime] = None,
     ) -> None:
         from paper_trading.paper_engine import paper_engine
 
         trade_doc = await paper_engine.close_position(
             db, pos["ticket"], exit_price, reason, bid, ask,
-            account_id_hint=pos.get("account_id", ""),
+            account_id_hint=pos.get("account_id", ""), closed_at=closed_at,
         )
         if not trade_doc:
             return

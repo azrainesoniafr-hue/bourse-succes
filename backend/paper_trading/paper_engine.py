@@ -442,6 +442,7 @@ class PaperTradingEngine:
             "signal_metadata": metadata,
             "signal_reasons":  reasons,
             "opened_at":       now_iso,
+            "checked_at":      now_iso,   # last price check: the monitor replays any gap after it
             "commission":      commission_open,
             "unrealized_pnl":  0.0,
             "current_price":   entry,
@@ -472,9 +473,11 @@ class PaperTradingEngine:
         bid:        float = 0.0,
         ask:        float = 0.0,
         account_id_hint: str = "",
+        closed_at: Optional[datetime] = None,
     ) -> Optional[Dict]:
         """
         Close a paper position.  Returns the closed trade dict or None.
+        closed_at: when the exit happened, if before now (a gap replayed after the monitor was off).
 
         entry_price comes from the stored position: ask for a BUY, bid for a SELL.
         exit_price is the real market price (bid for BUY, ask for SELL), so the spread
@@ -507,14 +510,15 @@ class PaperTradingEngine:
         gross_profit     = _calc_profit(entry, exit_price, action, volume, symbol)
         pips             = _calc_pips(entry, exit_price, action, symbol)
         # The opening half already left the balance when the position opened.
-        swap             = _position_swap(pos, datetime.now(timezone.utc))
+        closed_at        = closed_at or datetime.now(timezone.utc)
+        swap             = _position_swap(pos, closed_at)
         balance_change   = round(gross_profit - commission_close + swap, 2)
         net_profit       = round(balance_change - pos.get("commission", 0), 2)
 
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = closed_at.isoformat()
 
         deal_reason_map = {"SL": 4, "TP": 5, "MANUAL": 0}
-        deal_reason = deal_reason_map.get(reason.upper(), 0)
+        deal_reason = deal_reason_map.get(reason.upper().removesuffix("_GAP"), 0)   # SL_GAP: a stop hit while off
 
         trade_doc = {
             **pos,
@@ -586,7 +590,8 @@ class PaperTradingEngine:
         upnl   = round(_calc_profit(entry, current_price, action, volume, symbol) + _position_swap(pos, datetime.now(timezone.utc)), 2)
         await db[self.COL_POSITIONS].update_one(
             query,
-            {"$set": {"unrealized_pnl": upnl, "current_price": current_price}},
+            {"$set": {"unrealized_pnl": upnl, "current_price": current_price,
+                      "checked_at": datetime.now(timezone.utc).isoformat()}},
         )
 
     async def move_stop(self, db, ticket: int, stop: float, account_id: str = "") -> None:

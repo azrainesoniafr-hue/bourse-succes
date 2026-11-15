@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from typing import List, Dict, Any
 
 from config.logging_config import get_logger
+from config.research_rules import route_details
 from strategies.strategy_factory import StrategyFactory
 
 logger = get_logger("strategy_routes")
@@ -425,6 +426,7 @@ STRATEGY_DETAILS = {
         "category": "Quantitative (VWAP)"
     },
 }
+STRATEGY_DETAILS.update(route_details())   # the 22 research rules in paper
 
 
 @router.get("/strategies")

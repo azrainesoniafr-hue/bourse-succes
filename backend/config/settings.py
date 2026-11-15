@@ -10,6 +10,7 @@ from typing import Optional
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from config.research_rules import INFO as RESEARCH_RULES
 from config.risk_config import SETTINGS_DEFAULT_RISK_PCT
 
 ROOT_DIR = Path(__file__).parent.parent
@@ -78,7 +79,8 @@ class Settings(BaseSettings):
     ftmo_total_kill_fraction: float = 0.9   # and at 90 % of the total limit
     ftmo_stop_at_target: bool = True        # target and minimum days reached: stop opening risk
     # Comma-separated. Created and tested, but the live engine refuses them until removed from this list.
-    live_disabled_strategies: str = "TREND_BREAKOUT_D1,LONDON_BREAKOUT_XAU,ICHIMOKU_XAU_H1"
+    live_disabled_strategies: str = ",".join(["TREND_BREAKOUT_D1", "LONDON_BREAKOUT_XAU", "ICHIMOKU_XAU_H1",
+                                              *RESEARCH_RULES])   # the 22 research rules: paper only
 
     # API Configuration
     api_prefix: str = "/api"
