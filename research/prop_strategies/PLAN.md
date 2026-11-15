@@ -618,3 +618,23 @@ realised mean R, share of targets hit, candidates per day over the 9 symbols; th
 **Checks before reading.** Labels equal `engine.run` without swap on 300 random single-trade signals per symbol,
 setting and direction. No feature reads the entry bar or later: feature rows unchanged when every bar of every
 symbol from the entry bar's time on is altered, at random entry bars.
+
+**Result (2026-11-15).** Checks passed: labels equal `engine.run` on 300 spaced trades per symbol, setting and
+direction; feature rows unchanged at 6 dates when every later bar of every symbol is altered, while the next row
+changes in 38 columns. Candidate trades: 2.89 M bars for S1, 2.41 M for S2. Before any model the target is hit
+in 2.4 to 6.1 % of S1 trades and 2.5 to 5.3 % of S2 trades (the stop is reached first or time runs out).
+- **All four tests rejected.** On 2016-01 to 2026-10 under the bot's rule: S1 > 0: 26 383 trades (9.3 a day),
+  -0.055 R, -11.2 R a month; S1 > 0.25: 4 292 trades, -0.016 R (p 0.79), -0.5 R a month; S2 > 0: 9 295 trades,
+  -0.045 R, -3.2 R a month; S2 > 0.25: 4 703 trades, -0.035 R, -1.3 R a month. Both halves negative or mixed,
+  negative with costs raised, Deflated Sharpe 0. The owner's goal (20 R a month) is not met by any of them.
+- FTMO account at 1 % risk: all four break a limit within their first 4 to 12 trades (January 2016).
+- Deciles: the model sorts losers (lowest decile -0.60 / -0.58 R on S1) but its highest decile realises
+  -0.004 R long and -0.037 R short on S1, +0.012 / -0.035 R on S2, against a predicted +0.12 to +0.29 R. Its
+  top 0.1 % (0.6 to 0.7 candidates a day) hits the target in 8 to 14 % of trades on 2016-2026; the best bucket
+  anywhere is 21 % (S2 short top 0.1 % on H, 494 candidates). Nowhere near the 33.5 % the owner's arithmetic needs.
+- On H alone the accounts are near zero (+0.012 to +0.040 R, 0.5 to 0.9 R a month), the usual flattering of the
+  last years seen in every study here.
+
+**Limits.** HistData 2023 has gaps: about 45 % fewer S2 bars that year (24 h windows crossing a gap are left
+out), on all 9 symbols alike. Swap is not in the labels the model learns from (it is in the accounts). One model
+family and one feature set were tried, as pre-registered; no tuning was done after reading.

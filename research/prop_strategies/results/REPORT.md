@@ -853,3 +853,66 @@ Le voisin « stop à la moitié du range » de williams_vb est la même règle q
 - Le filtre de patterns a été construit sur 2012 → 2023-11 : l'historique long avantage plutôt williams_vb, et elle n'y gagne pas.
 - Pas de Bitcoin avant fin 2022 dans les données : un tiers du gain récent ne peut pas être contrôlé sur le passé.
 - Rien n'est dans le bot. Le bot est toujours arrêté.
+
+## Quatrième extension du 2026-11-15 : un modèle qui choisit des trades 1:3 sur les 9 marchés
+
+Demande du propriétaire, après le calcul des 4 trades par jour en 1:3 (il faut 33,5 % de gagnants pour 20 R par mois) : « y'a vraiment moyen, trouve ». Aucune règle n'a été donnée. Question testée : ce que montrent les graphiques des 9 marchés, tous en même temps, permet-il de choisir des trades 1:3 qui gagnent assez souvent ? Protocole enregistré avant calcul (5a31a41). Code : `picker.py`. Sortie : `results/picker.log`. Rien n'est ajouté au bot.
+
+**Verdict : non. Les quatre comptes testés perdent sur 2016-2026. Même les 0,1 % de trades que le modèle juge les meilleurs touchent leur objectif à 3 R dans 8 à 14 % des cas, loin des 33,5 % nécessaires.**
+
+### Ce qui a été testé
+
+- **Les trades possibles** : à chaque bougie M15 des 9 symboles HistData, de 2012 à 2026, un achat et une vente au marché, avec les frais du moteur. Objectif à 3 fois le stop. Deux réglages :
+  - S1 : stop à 0,25 ATR journalier, sortie au plus tard après 8 h ;
+  - S2 : stop à 0,5 ATR, sortie au plus tard après 24 h.
+- **Volume** : 2,89 millions de bougies pour S1, 2,41 millions pour S2.
+- **Ce que voit le modèle** : uniquement des bougies déjà fermées.
+  - Sur le symbole : mouvements sur 15 min à 5 jours, volatilité, place dans le range du jour et des 20 jours, distance aux moyennes, coût du trade, heure et jour.
+  - Sur les 8 autres marchés : leurs mouvements sur 1 h, 4 h et 24 h au même moment.
+- **Le modèle** : boosting d'arbres, réentraîné chaque année sur les années précédentes seulement. 2016 à 2026 sont donc lues hors échantillon.
+- **Les comptes** : on entre quand le gain prédit dépasse 0 ou 0,25 R. 0,25 R est le gain moyen par trade qu'il faut pour 20 R par mois. Ensuite s'appliquent la règle du bot (3 positions, symboles différents, sans corrélation) et au plus 4 entrées par jour et par symbole.
+
+### Sans modèle : l'objectif est rarement touché
+
+Sur l'ensemble des bougies, l'objectif à 3 R est atteint dans **2,4 à 6,1 % des trades** pour S1 et **2,5 à 5,3 %** pour S2. Le stop est presque toujours touché avant, ou le temps s'écoule.
+
+### Ce que le modèle sait faire : repérer les mauvais trades, pas les bons
+
+Gain réalisé par tranche de prédiction, hors échantillon 2016-2026 (frais déduits, sans swap) :
+
+| Réglage, sens | 10 % les pires | Tranche médiane | 10 % les meilleurs | 1 % les meilleurs | 0,1 % les meilleurs | Objectif touché (0,1 %) |
+|---|---|---|---|---|---|---|
+| S1 achat | -0,60 R | -0,07 R | -0,004 R | +0,012 R | -0,073 R | 12 % |
+| S1 vente | -0,58 R | -0,12 R | -0,037 R | -0,030 R | -0,030 R | 14 % |
+| S2 achat | -0,21 R | -0,02 R | +0,012 R | +0,062 R | +0,204 R | 11 % |
+| S2 vente | -0,23 R | -0,07 R | -0,035 R | +0,004 R | -0,127 R | 8 % |
+
+Les meilleurs 10 % étaient annoncés à +0,12 à +0,29 R par le modèle et ont réalisé environ 0 R. Ce qu'il apprend sur les années passées ne se répète pas l'année suivante. C'est la même conclusion que le modèle de l'extension précédente (E3).
+
+La meilleure case trouvée, sur toutes les périodes et tranches, touche l'objectif 21 % du temps : S2 vente, 0,1 % des meilleurs, sur 2023-11 → 2026-10, 494 trades. Elle reste sous les 25 % du hasard en 1:3 sans limite de temps, et la même case est à -0,127 R sur 2016-2026.
+
+### Les quatre comptes, 2016-01 → 2026-10, règle des 3 positions
+
+| Compte | Trades | Par jour | Gain moyen | Objectif touché | p | R par mois | Depuis 2023-11 (R par mois) | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| S1, prédit > 0 | 26 383 | 9,3 | -0,055 R | 6 % | 1,00 | -11,2 | -5,9 | rejeté |
+| S1, prédit > 0,25 | 4 292 | 1,5 | -0,016 R | 10 % | 0,79 | -0,5 | +0,9 | rejeté |
+| S2, prédit > 0 | 9 295 | 3,3 | -0,045 R | 4 % | 1,00 | -3,2 | +0,8 | rejeté |
+| S2, prédit > 0,25 | 4 703 | 1,7 | -0,035 R | 5 % | 0,98 | -1,3 | +0,5 | rejeté |
+
+**Compte FTMO à 1 % de risque** : les quatre comptes cassent une limite dès leurs 4 à 12 premiers trades, en janvier 2016.
+
+**Année par année**, le meilleur compte (S1, prédit > 0,25) alterne entre -94 R et +38 R. Les années 2018, 2021-2024 et 2026 sont positives. Comme dans toutes les études précédentes, les dernières années paraissent meilleures que les dix d'avant.
+
+### Ce que ça dit sur « 3 R une fois sur trois, 4 fois par jour »
+
+Un modèle a lu en même temps les 9 marchés sur 15 ans et 5 millions de situations. Il ne trouve aucun groupe de trades 1:3 qui touche l'objectif plus d'une fois sur cinq de façon régulière. Pour 20 R par mois, il en faut une fois sur trois. Ce résultat s'ajoute :
+- aux 50 stratégies testées ;
+- aux 1,33 million de trades analysés par contexte ;
+- aux 476 trades réels des journaux MT5 (33 % de gagnants, mais -0,154 R par trade).
+
+### Limites
+
+- HistData 2023 a des trous : environ 45 % de bougies S2 en moins cette année-là, sur les 9 symboles.
+- Le swap n'est pas dans ce que le modèle apprend. Il est compté dans les comptes.
+- Une seule famille de modèle et un seul jeu de variables ont été essayés, comme prévu. Rien n'a été réglé après lecture.
