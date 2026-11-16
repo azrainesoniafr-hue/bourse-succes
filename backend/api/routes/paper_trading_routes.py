@@ -8,6 +8,7 @@ FastAPI router for paper trading operations.
 Prefix: /api/paper  (registered in server.py)
 """
 
+import asyncio
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
@@ -68,10 +69,8 @@ async def list_accounts(db=Depends(get_database)):
     try:
         engine   = _get_engine()
         accounts = await engine.list_accounts(db)
-        result   = []
-        for acc in accounts:
-            stats = await engine.get_account_stats(db, acc["account_id"])
-            result.append(stats)
+        # concurrently: 53 accounts one after the other took 5 to 17 s while the nightly validation runs
+        result   = list(await asyncio.gather(*(engine.get_account_stats(db, acc["account_id"]) for acc in accounts)))
         return {"success": True, "accounts": result}
     except Exception as e:
         logger.error(f"list_accounts error: {e}")

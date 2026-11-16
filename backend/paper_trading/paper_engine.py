@@ -709,11 +709,7 @@ class PaperTradingEngine:
     async def compare_strategies(self, db) -> List[Dict]:
         """Return stats for every paper account side by side."""
         accounts = await self.list_accounts(db)
-        result   = []
-        for acc in accounts:
-            stats = await self.get_account_stats(db, acc["account_id"])
-            result.append(stats)
-        return result
+        return list(await asyncio.gather(*(self.get_account_stats(db, acc["account_id"]) for acc in accounts)))
 
 
 # ── Helper ────────────────────────────────────────────────────────────────────

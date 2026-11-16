@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import {
@@ -1143,6 +1143,8 @@ export default function PaperTrading() {
       const res = await axios.get(`${API}/accounts`);
       if (res.data.success) {
         setAccounts(res.data.accounts);
+        // a failed refresh (backend restarting, busy) must not stay on screen once a later one works
+        setError((e) => (e === "Could not load paper accounts" ? "" : e));
         return res.data.accounts;
       }
       return [];
@@ -1220,12 +1222,19 @@ export default function PaperTrading() {
     }
   }, [activeTab, selectedAccount, accounts, signalHours, signalSymbolFilter, signalTypeFilter]);
 
+  const refreshing = useRef(false);
   const fetchAll = useCallback(async () => {
+    if (refreshing.current) return;   // a refresh slower than POLL_MS: skip, never stack them on the backend
+    refreshing.current = true;
     setLoading(true);
-    // Fetch accounts first, then pass them to positions/trades to avoid triple-fetching
-    const accsRes = await fetchAccounts();
-    await Promise.all([fetchPositions(accsRes), fetchTrades(accsRes), fetchComparison()]);
-    setLoading(false);
+    try {
+      // Fetch accounts first, then pass them to positions/trades to avoid triple-fetching
+      const accsRes = await fetchAccounts();
+      await Promise.all([fetchPositions(accsRes), fetchTrades(accsRes), fetchComparison()]);
+    } finally {
+      refreshing.current = false;
+      setLoading(false);
+    }
   }, [fetchAccounts, fetchPositions, fetchTrades, fetchComparison]);
 
   useEffect(() => { fetchAll(); const t = setInterval(fetchAll, POLL_MS); return () => clearInterval(t); }, [fetchAll]);
