@@ -515,7 +515,7 @@ class PaperPositionMonitor:
             return
 
         try:
-            from strategies.strategy_factory import StrategyFactory
+            from strategies.strategy_factory import StrategyFactory, paper_caps
             from strategies.base_strategy import Signal
         except Exception as _imp_err:
             logger.error(
@@ -744,7 +744,8 @@ class PaperPositionMonitor:
                     # Bar stamp like live and validation. True UTC here cut 2 h of M5 bars
                     # from strategies filtering on current_time (bars are broker server time).
                     extra_kwargs["current_time"] = df_m15.index[-1]
-                    signal = strategy.analyze(**market_data, **extra_kwargs)
+                    with paper_caps():   # paper's own daily caps: its signals used up live's (2026-11-16)
+                        signal = strategy.analyze(**market_data, **extra_kwargs)
 
                     # Ensure signal.symbol is set for correct _calc_volume() pip lookup
                     if not getattr(signal, "symbol", None):

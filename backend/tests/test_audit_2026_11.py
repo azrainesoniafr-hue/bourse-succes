@@ -1401,6 +1401,27 @@ def test_simulation_keeps_its_own_daily_caps():
     del rsi._daily_signals["live"]
 
 
+def test_paper_keeps_its_own_daily_caps():
+    """Paper's signals used up live's caps: live VWAP started at 3/3 on 2026-11-16."""
+    from strategies.strategy_factory import paper_caps
+    import strategies.implementations.vwap_reversal_strategy as vwap
+
+    saved = dict(vwap._daily_signals)
+    live = vwap._daily_count()
+    with paper_caps():
+        paper = vwap._daily_count()
+        for _ in range(vwap.MAX_DAILY):
+            vwap._daily_increment()
+        assert vwap._daily_count() == paper + vwap.MAX_DAILY
+    assert vwap._daily_count() == live          # paper's three leave live's cap untouched
+    vwap._daily_increment()
+    with paper_caps():
+        assert vwap._daily_count() == paper + vwap.MAX_DAILY   # and live's signal is not paper's
+        vwap._daily_signals.clear()
+    vwap._daily_signals.clear()
+    vwap._daily_signals.update(saved)
+
+
 def test_tjr_h4_sweep_reads_the_last_closed_candle():
     import pandas as pd
     from strategies.strategy_factory import StrategyFactory

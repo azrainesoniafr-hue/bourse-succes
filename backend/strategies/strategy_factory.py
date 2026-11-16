@@ -2,6 +2,7 @@
 Factory for creating strategy instances.
 """
 from collections.abc import MutableMapping
+from contextlib import contextmanager
 from functools import wraps
 from typing import Dict, Any, Optional, List
 import importlib
@@ -22,15 +23,19 @@ class _SimulationScoped(MutableMapping):
     """
     Daily cap counters live in module globals, shared by the whole process. The nightly
     validation runs beside the paper monitor: it wiped the paper caps every simulated day
-    and added its own signals to them. A simulated thread now sees a separate dict.
+    and added its own signals to them. A simulated thread now sees a separate dict, and so
+    does paper: its signals used up live's caps (live VWAP started at 3/3 on 2026-11-16).
     """
 
     def __init__(self, live):
         self._live = live
         self._simulated = {}
+        self._paper = {}
 
     def _current(self):
-        return self._simulated if getattr(_simulation, "active", False) else self._live
+        if getattr(_simulation, "active", False):
+            return self._simulated
+        return self._paper if getattr(_simulation, "paper", False) else self._live
 
     def __getitem__(self, key):
         return self._current()[key]
@@ -60,6 +65,19 @@ def in_simulation(fn):
         finally:
             _simulation.active = previous
     return wrapper
+
+
+@contextmanager
+def paper_caps():
+    """Daily caps of paper's own for the calls inside. Synchronous calls only: the flag is per thread and
+    live runs on the same event loop thread, so an await inside would let live count as paper."""
+    StrategyFactory._scope_daily_state()
+    previous = getattr(_simulation, "paper", False)
+    _simulation.paper = True
+    try:
+        yield
+    finally:
+        _simulation.paper = previous
 
 
 class StrategyFactory:
