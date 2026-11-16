@@ -1069,8 +1069,12 @@ function PerformanceTab({ accounts, availableStrategies }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Main page
 // ─────────────────────────────────────────────────────────────────────────────
+// Last list read, kept across page changes: back from Live, the page shows it while the busy backend
+// answers instead of "No paper accounts yet". null = never read in this tab.
+let lastAccounts = null;
+
 export default function PaperTrading() {
-  const [accounts,            setAccounts]            = useState([]);
+  const [accounts,            setAccounts]            = useState(lastAccounts ?? []);
   const [allPositions,        setAllPositions]        = useState([]);
   const [allTrades,           setAllTrades]           = useState([]);
   const [comparison,          setComparison]          = useState([]);
@@ -1142,6 +1146,7 @@ export default function PaperTrading() {
     try {
       const res = await axios.get(`${API}/accounts`);
       if (res.data.success) {
+        lastAccounts = res.data.accounts;
         setAccounts(res.data.accounts);
         // a failed refresh (backend restarting, busy) must not stay on screen once a later one works
         setError((e) => (e === "Could not load paper accounts" ? "" : e));
@@ -1376,7 +1381,13 @@ export default function PaperTrading() {
           {/* ACCOUNTS */}
           {activeTab === "accounts" && (
             <div className="space-y-4">
-              {!accounts.length ? (
+              {!accounts.length && lastAccounts === null ? (
+                <div className="text-center py-16 text-gray-500">
+                  <RefreshCw className="w-8 h-8 mx-auto mb-4 opacity-40 animate-spin" />
+                  <p className="text-lg font-medium">Loading paper accounts…</p>
+                  <p className="text-sm mt-1">The backend can take a while when live trading or the night validation runs</p>
+                </div>
+              ) : !accounts.length ? (
                 <div className="text-center py-16 text-gray-500">
                   <FlaskConical className="w-12 h-12 mx-auto mb-4 opacity-30" />
                   <p className="text-lg font-medium">No paper accounts yet</p>
