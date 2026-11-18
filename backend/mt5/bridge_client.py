@@ -59,12 +59,12 @@ class MT5BridgeClient:
                 
         except aiohttp.ClientError as e:
             sym = data.get("symbol", "?")
-            logger.error(f"Bridge connection error ({sym}): {e}")
-            return {"success": False, "error": str(e)}
-        except Exception as e:
+            logger.error(f"Bridge connection error ({sym}, {endpoint}): {type(e).__name__} {e}")
+            return {"success": False, "error": str(e) or type(e).__name__}
+        except Exception as e:   # a timeout has an empty message: the type says what failed
             sym = data.get("symbol", "?")
-            logger.error(f"Unexpected bridge error ({sym}): {e}")
-            return {"success": False, "error": str(e)}
+            logger.error(f"Unexpected bridge error ({sym}, {endpoint}): {type(e).__name__} {e}")
+            return {"success": False, "error": str(e) or type(e).__name__}
     
     async def connect(self, login: str, password: str, server: str) -> bool:
         """

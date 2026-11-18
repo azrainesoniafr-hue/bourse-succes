@@ -1467,10 +1467,17 @@ def test_paper_does_not_analyse_a_bar_without_the_timeframes_it_needs():
     from paper_trading.paper_monitor import PaperPositionMonitor as M
     from strategies.strategy_factory import StrategyFactory
 
-    assert StrategyFactory.missing_runtime_timeframes("JUAN_SWING_FIB", {"df_h1": 1, "df_d1": 1}) == ["H4"]
-    assert StrategyFactory.missing_runtime_timeframes("JUAN_SWING_FIB", {"df_h1": 1, "df_d1": 1, "df_h4": 1}) == []
+    need = StrategyFactory.missing_runtime_inputs
+    assert need("JUAN_SWING_FIB", "EURUSD", {"df_h1": 1, "df_d1": 1}) == ["H4"]
+    assert need("JUAN_SWING_FIB", "EURUSD", {"df_h1": 1, "df_d1": 1, "df_h4": 1}) == []
+    basket = StrategyFactory.get_runtime_spec("MOMENTUM_CROSS_ASSET")["basket"]["symbols"]
+    partial = {s: 1 for s in basket if s not in ("EURUSD", "XAGUSD")}   # a smaller basket ranks differently
+    assert need("MOMENTUM_CROSS_ASSET", "EURUSD", {"df_d1": 1, "df_basket": partial}) == ["XAGUSD D1"]
+    assert need("MOMENTUM_CROSS_ASSET", "EURUSD", {"df_d1": 1, "df_basket": {**partial, "XAGUSD": 1}}) == []
+    assert need("TJR", "EURUSD", {"df_h4": 1, "df_m5": 1}) == ["GBPUSD H4"]   # SMT bonus missing: other trades
+    assert need("TJR", "US500.cash", {"df_h4": 1, "df_m5": 1}) == []          # no SMT pair for it
     source = inspect.getsource(M._check_signals)
-    assert source.index("missing_runtime_timeframes(strategy_name, extra_kwargs)") < source.index("strategy.analyze(")
+    assert source.index("missing_runtime_inputs(strategy_name, symbol, extra_kwargs)") < source.index("strategy.analyze(")
     assert "self._last_analyzed_bar.pop(bar_key, None)" in source
 
 

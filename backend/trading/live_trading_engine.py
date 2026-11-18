@@ -623,7 +623,7 @@ class LiveTradingEngine:
                             ),
                             candle_time=candle_time_for_kwargs,
                         )
-                        missing = StrategyFactory.missing_runtime_timeframes(strategy.get_name(), extra_kwargs)
+                        missing = StrategyFactory.missing_runtime_inputs(strategy.get_name(), symbol, extra_kwargs)
                         if missing:
                             # Without them the strategy reads M15 bars instead and trades another setup (JUAN
                             # GBPUSD 2026-11-17, AUDUSD 2026-11-18 without H4). The bar is asked again next cycle.

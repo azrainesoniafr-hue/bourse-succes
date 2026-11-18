@@ -692,6 +692,9 @@ class PaperPositionMonitor:
 
                     if strategy_name in _RESEARCH_LONG:
                         df_m15 = await self._research_m15(symbol, df_m15)
+                        if df_m15 is None:   # long history unreadable: asked again next cycle
+                            self._last_analyzed_bar.pop(bar_key, None)
+                            continue
                     market_data = {
                         "df":         df_m15,
                         "symbol":     symbol,
@@ -707,7 +710,7 @@ class PaperPositionMonitor:
                         candle_cache=runtime_candle_cache,
                         news_events=normalized_news_events,
                     )
-                    missing = StrategyFactory.missing_runtime_timeframes(strategy_name, extra_kwargs)
+                    missing = StrategyFactory.missing_runtime_inputs(strategy_name, symbol, extra_kwargs)
                     if missing:   # without them the strategy reads M15 bars instead: other trades (live JUAN, 2026-11-17/18)
                         self._last_analyzed_bar.pop(bar_key, None)   # asked again next cycle
                         logger.warning(f"[PAPER] {strategy_name}/{symbol}: {'/'.join(missing)} bars unreadable, not analysed")
@@ -1459,8 +1462,9 @@ class PaperPositionMonitor:
         h1 = StrategyFactory.get_mt5_timeframe_constant("H1")
         return exit_due(await self._get_candles(pos.get("symbol", ""), h1, 60), pos.get("action", "BUY"))
 
-    async def _research_m15(self, symbol: str, df_m15: "pd.DataFrame") -> "pd.DataFrame":
-        """Long M15 history of the research rules, fetched again only once a new M15 bar has closed."""
+    async def _research_m15(self, symbol: str, df_m15: "pd.DataFrame") -> Optional["pd.DataFrame"]:
+        """Long M15 history of the research rules, fetched again only once a new M15 bar has closed. None when
+        it cannot be read: decided on the 300 bars the rules give other entries and exits than the research's."""
         from strategies.implementations.research_rules_strategy import M15_BARS
 
         last = df_m15.index[-1]
@@ -1468,7 +1472,7 @@ class PaperPositionMonitor:
         if held is None or held[0] != last:
             df = await self._get_candles_long(symbol, 15, M15_BARS)
             if df is None or df.empty or df.index[-1] != last:
-                return df_m15   # the rule then answers that it lacks bars, or decides on what it has
+                return None
             held = self._research_long[symbol] = (last, df)
         return held[1]
 
@@ -1484,9 +1488,11 @@ class PaperPositionMonitor:
             return False
         if self._research_exit_seen.get(pos["ticket"]) == bars.index[-1]:
             return False
-        self._research_exit_seen[pos["ticket"]] = bars.index[-1]
         if name in research.LONG_M15:
             df_m15 = await self._research_m15(symbol, df_m15)
+            if df_m15 is None:   # asked again next cycle
+                return False
+        self._research_exit_seen[pos["ticket"]] = bars.index[-1]
         meta = pos.get("signal_metadata") or {}
         return research.exit_due(name, symbol, pos.get("action", "BUY"), meta.get("entry_bar"), df_m15, df_m1)
 

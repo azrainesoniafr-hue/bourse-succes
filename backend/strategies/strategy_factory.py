@@ -351,9 +351,19 @@ class StrategyFactory:
         }
 
     @classmethod
-    def missing_runtime_timeframes(cls, strategy_name: str, kwargs: Dict[str, Any]) -> List[str]:
-        """Timeframes the strategy needs that kwargs lacks: live and paper must not analyse without them."""
-        return [tf for kwarg, tf in cls.get_runtime_spec(strategy_name)["timeframes"].items() if kwarg not in kwargs]
+    def missing_runtime_inputs(cls, strategy_name: str, symbol: str, kwargs: Dict[str, Any]) -> List[str]:
+        """Bars the strategy needs that kwargs lacks. Live and paper must not analyse without them: the strategy
+        reads other bars, a smaller basket or no SMT pair instead (JUAN traded on M15 without H4, 2026-11-17/18)."""
+        spec = cls.get_runtime_spec(strategy_name)
+        missing = [tf for kwarg, tf in spec["timeframes"].items() if kwarg not in kwargs]
+        basket = spec["basket"]
+        if basket:
+            have = kwargs.get(basket["kwarg"]) or {}
+            missing += [f"{s} {basket['timeframe']}" for s in basket["symbols"] if s != symbol and s not in have]
+        pair = cls.get_smt_pair(strategy_name, symbol) if spec["smt"] else None
+        if pair and spec["smt"]["kwarg"] not in kwargs:
+            missing.append(f"{pair} {spec['smt']['timeframe']}")
+        return missing
 
     @classmethod
     def get_smt_pair(cls, strategy_name: str, symbol: str) -> Optional[str]:

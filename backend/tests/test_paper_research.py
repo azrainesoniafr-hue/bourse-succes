@@ -137,3 +137,30 @@ def test_long_history_is_read_in_pages_of_the_bridge_cap():
     df = asyncio.run(monitor._get_candles_long("EURUSD", 15, 12_000))
     assert len(df) == 12_000 and df.index.is_monotonic_increasing and not df.index.duplicated().any()
     assert df.index[-1] == t[-2] and df["open"].iloc[0] == 12_998 - 11_999
+
+
+def test_research_rules_never_decide_on_the_short_history():
+    """Without the 24 000 M15 bars the rules decided on the last 300: other entries and exits than the research's."""
+    import asyncio
+    import inspect
+
+    from paper_trading.paper_monitor import PaperPositionMonitor
+
+    short = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0},
+                         index=pd.date_range("2025-03-04", periods=300, freq="15min", tz="UTC"))
+
+    async def unreadable(*args, **kwargs):
+        return None
+
+    async def candles(symbol, timeframe, count=300, start_pos=0):
+        return short
+
+    monitor = PaperPositionMonitor()
+    monitor._get_candles_long, monitor._get_candles = unreadable, candles
+    assert asyncio.run(monitor._research_m15("EURUSD", short)) is None
+    pos = {"ticket": 7, "strategy": "PROP_DONCHIAN", "symbol": "EURUSD", "action": "BUY", "signal_metadata": {}}
+    assert asyncio.run(monitor._research_exit_due(pos)) is False
+    assert monitor._research_exit_seen == {}   # the bar is asked again next cycle
+    source = inspect.getsource(PaperPositionMonitor._check_signals)
+    after = source[source.index("df_m15 = await self._research_m15(symbol, df_m15)"):]
+    assert after.index("if df_m15 is None:") < after.index("market_data = {")
