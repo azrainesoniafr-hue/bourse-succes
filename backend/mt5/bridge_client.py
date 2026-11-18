@@ -30,7 +30,11 @@ class MT5BridgeClient:
         """Get or create aiohttp session."""
         async with self._session_lock:
             if self._session is None or self._session.closed:
-                self._session = aiohttp.ClientSession(timeout=self.timeout)
+                # A new connection per request: the bridge (uvicorn) drops idle ones after 5 s, aiohttp reused
+                # them up to 15 s. 120 "Can not write request body"/"Server disconnected" on 2026-11-18: lost
+                # H4 bars made JUAN trade another setup, and arming failed.
+                self._session = aiohttp.ClientSession(timeout=self.timeout,
+                                                      connector=aiohttp.TCPConnector(force_close=True))
         return self._session
     
     async def _post(self, endpoint: str, data: Dict[str, Any]) -> Dict[str, Any]:

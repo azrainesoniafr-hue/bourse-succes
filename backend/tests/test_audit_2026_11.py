@@ -1209,10 +1209,13 @@ def test_paper_pnl_per_price_unit_per_lot(symbol, per_price_unit):
     assert _pip_value_per_lot(symbol) / _pip_size(symbol) == pytest.approx(per_price_unit)
 
 
-def test_paper_oil_lot_cap_is_found_despite_the_suffix_case():
+def test_paper_has_no_fixed_lot_cap_like_live():
+    """Owner, 2026-11-18: 1 % of the account, 0.5 % in drawdown, no fixed cap. US500 was held at 2 lots."""
     from paper_trading.paper_monitor import PaperPositionMonitor as M
-    caps = {k.upper(): v for k, v in M._MAX_LOTS_BY_SYMBOL.items()}
-    assert caps["USOIL.CASH"] == 0.2
+    sig = SimpleNamespace(symbol="US500.cash", entry_price=7400.0, stop_loss=7380.0)
+    account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
+    volume = M._calc_volume(SimpleNamespace(), account, sig, None, current_symbol="US500.cash", actual_entry=7400.0)
+    assert volume == pytest.approx(5.0)   # $100 / (20 points x $1 per lot)
 
 
 def _paper_volume(balance, atr_ratio_low=False):
@@ -1227,13 +1230,13 @@ def _paper_volume(balance, atr_ratio_low=False):
     })
     account = {"initial_balance": 10_000.0, "balance": balance, "risk_pct": 1.0}
     sig = SimpleNamespace(symbol="EURUSD", entry_price=1.10, stop_loss=1.09)  # 100 pips, $10/pip
-    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    me = SimpleNamespace()
     return M._calc_volume(me, account, sig, h4, current_symbol="EURUSD", actual_entry=1.10)
 
 
-def test_paper_risk_is_on_the_current_balance_and_half_in_drawdown():
+def test_paper_risk_is_on_the_capital_and_half_in_drawdown():
     assert _paper_volume(10_000.0) == pytest.approx(0.10)
-    assert _paper_volume(12_000.0) == pytest.approx(0.12)  # 1 % of the balance, above the initial one
+    assert _paper_volume(12_000.0) == pytest.approx(0.10)  # on the capital, not on gains, like live
     assert _paper_volume(9_000.0) == pytest.approx(0.04)   # 0.5 % of 9 000 = 45 $, 0.045 lot floored
 
 
@@ -1420,6 +1423,81 @@ def test_paper_keeps_its_own_daily_caps():
         vwap._daily_signals.clear()
     vwap._daily_signals.clear()
     vwap._daily_signals.update(saved)
+
+
+def test_live_does_not_analyse_a_bar_without_the_timeframes_it_needs():
+    """JUAN traded GBPUSD (2026-11-17) and AUDUSD (2026-11-18) on M15 bars when the bridge lost the H4 ones."""
+    from strategies.base_strategy import Signal, StrategySignal
+    from trading.live_trading_engine import LiveTradingEngine
+
+    bars = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0},
+                        index=pd.date_range("2026-11-18 10:00", periods=300, freq="15min", tz="UTC"))
+    lost = {16388}   # H4
+    seen = []
+
+    class Juan:
+        timeframe = 15
+
+        def get_name(self):
+            return "JUAN_SWING_FIB"
+
+        def analyze(self, **kw):
+            seen.append(sorted(k for k in kw if k.startswith("df_")))
+            return StrategySignal(signal=Signal.HOLD, confidence=0, reasons=["hold"])
+
+    async def market(symbol, timeframe=15):
+        return None if timeframe in lost else {"df": bars, "indicators": {}}
+
+    async def log(**kw):
+        pass
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine._active_strategies, engine._last_analyzed_bar = {"AUDUSD": [Juan()]}, {}
+    engine._check_cooldown, engine._get_market_data, engine._log_signal = (lambda symbol: True), market, log
+
+    run(engine._check_signals())
+    assert seen == [] and engine._last_analyzed_bar == {}   # not analysed, and asked again next cycle
+    lost.clear()
+    run(engine._check_signals())
+    assert seen == [["df_d1", "df_h1", "df_h4"]]
+
+
+def test_paper_does_not_analyse_a_bar_without_the_timeframes_it_needs():
+    import inspect
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+    from strategies.strategy_factory import StrategyFactory
+
+    assert StrategyFactory.missing_runtime_timeframes("JUAN_SWING_FIB", {"df_h1": 1, "df_d1": 1}) == ["H4"]
+    assert StrategyFactory.missing_runtime_timeframes("JUAN_SWING_FIB", {"df_h1": 1, "df_d1": 1, "df_h4": 1}) == []
+    source = inspect.getsource(M._check_signals)
+    assert source.index("missing_runtime_timeframes(strategy_name, extra_kwargs)") < source.index("strategy.analyze(")
+    assert "self._last_analyzed_bar.pop(bar_key, None)" in source
+
+
+def test_bridge_client_never_reuses_an_idle_connection():
+    """The bridge drops idle connections after 5 s: reused ones failed 120 times on 2026-11-18."""
+    from mt5.bridge_client import MT5BridgeClient
+
+    async def force_close():
+        session = await MT5BridgeClient(base_url="http://bridge.invalid", timeout=5)._get_session()
+        try:
+            return session.connector.force_close
+        finally:
+            await session.close()
+
+    assert run(force_close()) is True
+
+
+def test_live_sizes_on_mt5_specs_with_no_fixed_lot_cap(risk):
+    """Owner, 2026-11-18: the risk alone sizes the lot. BTC was held at 0.1 lot, oil at 0.2."""
+    class Mt5Specs(FakeBridge):
+        async def symbol_info(self, symbol):   # BTCUSD as FTMO's MT5 gives it: $1 a point a lot
+            return SimpleNamespace(trade_tick_value=0.01, trade_tick_size=0.01, volume_min=0.01,
+                                   volume_max=5.0, volume_step=0.01, point=0.01, digits=2)
+
+    on_mt5 = rm.RiskManager(conn(Mt5Specs(account=ACCOUNT)))
+    assert run(on_mt5.calculate_position_size("BTCUSD", 250.0)) == pytest.approx(0.40)   # $100 / $250
+    assert run(risk(account=ACCOUNT).calculate_position_size("BTCUSD", 250.0)) <= 0.10     # fallback specs: capped
 
 
 def test_tjr_h4_sweep_reads_the_last_closed_candle():
@@ -2025,7 +2103,7 @@ def test_paper_size_rounds_down():
     from paper_trading.paper_monitor import PaperPositionMonitor as M
     # 510 pips at $10: 0.0196 lot, rounded up to 0.02 it risked 1.02 %
     sig = SimpleNamespace(symbol="EURUSD", entry_price=1.10, stop_loss=1.049)
-    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    me = SimpleNamespace()
     account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
     assert M._calc_volume(me, account, sig, None, current_symbol="EURUSD", actual_entry=1.10) == pytest.approx(0.01)
 
@@ -2065,7 +2143,7 @@ def test_diagnostic_route_does_not_disconnect_the_paper_monitor():
 def test_paper_risk_is_capped_whatever_the_account_says():
     from paper_trading.paper_monitor import PaperPositionMonitor as M
     sig = SimpleNamespace(symbol="EURUSD", entry_price=1.10, stop_loss=1.09)
-    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    me = SimpleNamespace()
     account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 5.0}
     assert M._calc_volume(me, account, sig, None, current_symbol="EURUSD", actual_entry=1.10) == pytest.approx(0.10)
 
@@ -2262,7 +2340,7 @@ def test_d1_refuses_without_price_or_past_the_stop(monkeypatch, quote):
 def test_paper_tight_stop_is_sized_like_live(symbol, entry, stop, lots):
     from paper_trading.paper_monitor import PaperPositionMonitor as M
     sig = SimpleNamespace(symbol=symbol, entry_price=entry, stop_loss=stop)
-    me = SimpleNamespace(_MAX_LOTS_BY_SYMBOL=M._MAX_LOTS_BY_SYMBOL, _MAX_LOTS_FOREX=1.0, _MAX_LOTS_GLOBAL=2.0)
+    me = SimpleNamespace()
     account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
     assert M._calc_volume(me, account, sig, None, current_symbol=symbol, actual_entry=entry) == pytest.approx(lots)
 

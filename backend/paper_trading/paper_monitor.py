@@ -707,6 +707,11 @@ class PaperPositionMonitor:
                         candle_cache=runtime_candle_cache,
                         news_events=normalized_news_events,
                     )
+                    missing = StrategyFactory.missing_runtime_timeframes(strategy_name, extra_kwargs)
+                    if missing:   # without them the strategy reads M15 bars instead: other trades (live JUAN, 2026-11-17/18)
+                        self._last_analyzed_bar.pop(bar_key, None)   # asked again next cycle
+                        logger.warning(f"[PAPER] {strategy_name}/{symbol}: {'/'.join(missing)} bars unreadable, not analysed")
+                        continue
 
                     # BB_SQUEEZE daily cap: count today's executed trades for this symbol
                     if strategy_name == "BB_SQUEEZE_SCALPING":
@@ -1012,50 +1017,6 @@ class PaperPositionMonitor:
                         timeframes=_sig_tfs,  # toujours lié (ligne ~549), contrairement à sig_timeframes
                     )
 
-    # Per-symbol hard caps on max lot size (risk management safety net).
-    # These caps exist to prevent runaway sizing from pathological SL distances.
-    # Cap = lots needed to risk $100 at 1% with MINIMUM realistic SL for that symbol.
-    # Cap = risk_usd / (min_sl_pips × pip_value). With risk_usd = $100 (1% of $10k).
-    # ───────────────────────────────────────────────────────────────────────
-    # EURUSD/GBPUSD/AUDUSD/NZDUSD: min SL ~10 pips → 100/(10×$10) = 1.0 lot cap
-    # USDJPY/GBPJPY: min SL ~12 pips → 100/(12×$6.5) = 1.28 lots → cap 1.3
-    # USDCAD/USDCHF: min SL ~10 pips → 100/(10×$10) = 1.0 lot cap
-    # XAUUSD: min SL ~50 pips (FTMO) → 100/(50×$1) = 2.0 lots cap
-    # XAGUSD: min SL ~30 pips → 100/(30×$5) = 0.67 lot cap
-    # USOIL.cash/UKOIL.cash: min SL ~60 pips → 100/(60×$10) = 0.17 lot cap
-    # Indices (US30/US100/US500): min SL ~50 pts → 100/(50×$1) = 2.0 lots cap
-    # BTCUSD: min SL ~200 pts → 100/(200×$1) = 0.5 lot cap
-    # ───────────────────────────────────────────────────────────────────────
-    _MAX_LOTS_BY_SYMBOL: Dict[str, float] = {
-        # ── Forex ────────────────────────────────────────────────
-        "EURUSD":     1.0,
-        "GBPUSD":     1.0,
-        "AUDUSD":     1.0,
-        "NZDUSD":     1.0,
-        "USDCAD":     1.0,
-        "USDCHF":     1.0,
-        "USDJPY":     1.3,
-        "GBPJPY":     1.3,
-        "EURJPY":     1.3,
-        "AUDJPY":     1.3,
-        # ── Commodities ─────────────────────────────────────────
-        "XAUUSD":    2.0,
-        "XAGUSD":    0.7,
-        "USOIL.cash": 0.2,
-        "UKOIL.cash": 0.2,
-        # ── Indices ──────────────────────────────────────────
-        "US30.cash":  2.0,
-        "US30":       2.0,
-        "US100.cash": 2.0,
-        "US100":      2.0,
-        "US500.cash": 2.0,
-        "US500":      2.0,
-        # ── Crypto ──────────────────────────────────────────
-        "BTCUSD":     0.5,
-    }
-    _MAX_LOTS_FOREX  = 1.0   # default cap for unknown forex pairs
-    _MAX_LOTS_GLOBAL = 2.0   # absolute hard ceiling across all symbols
-
     def _calc_volume(
         self,
         account:        Dict,
@@ -1082,7 +1043,8 @@ class PaperPositionMonitor:
             risk_pct  = min(account.get("risk_pct", 1.0), M15_MAX_RISK_PCT) / 100  # owner cap, whatever the form sent
             if balance < initial_balance:  # owner policy: 0.5 % in drawdown, same as live
                 risk_pct = min(risk_pct, M15_RISK_DRAWDOWN_PCT / 100)
-            risk_usd  = balance * risk_pct
+            # On the capital, not on gains, like live since 2026-11-06: above it paper sized 6-9 % bigger
+            risk_usd  = min(balance, initial_balance) * risk_pct
 
             # Use actual fill price for sl_dist when provided, else signal entry
             entry = actual_entry if actual_entry > 0 else (signal.entry_price or 0)
@@ -1145,14 +1107,9 @@ class PaperPositionMonitor:
             except Exception:
                 pass
 
-            # Per-symbol max lot cap
-            sym_upper = symbol.upper().replace(" ", "")
-            caps      = {k.upper(): v for k, v in self._MAX_LOTS_BY_SYMBOL.items()}
-            max_lots  = caps.get(sym_upper, self._MAX_LOTS_FOREX)
-            max_lots  = min(max_lots, self._MAX_LOTS_GLOBAL)
-
+            # No fixed lot cap, like live: the risk alone sizes the lot (owner, 2026-11-18).
             # Down, never up: rounding up put the risk above the owner's cap (1.11 % measured).
-            final_vol = max(0.01, min(math.floor(round(raw_vol * 100, 8)) / 100, max_lots))
+            final_vol = max(0.01, math.floor(round(raw_vol * 100, 8)) / 100)
 
             # Same rule as live: the minimum lot must not override the risk limit.
             if final_vol * sl_pips * pip_val > risk_usd * (1 + 1e-6):
@@ -1168,7 +1125,7 @@ class PaperPositionMonitor:
                 f"entry={entry} sl_dist={sl_dist:.5g} sl_src={sl_source}"
                 f" sl_pips={sl_pips:.1f} pip_val=${pip_val:.3f}"
                 f" risk_usd=${risk_usd:.2f} raw_vol={raw_vol:.4f}"
-                f" regime_mult={regime_mult} max_lots={max_lots} → final={final_vol}"
+                f" regime_mult={regime_mult} → final={final_vol}"
             )
             return final_vol
         except Exception as e:

@@ -623,6 +623,14 @@ class LiveTradingEngine:
                             ),
                             candle_time=candle_time_for_kwargs,
                         )
+                        missing = StrategyFactory.missing_runtime_timeframes(strategy.get_name(), extra_kwargs)
+                        if missing:
+                            # Without them the strategy reads M15 bars instead and trades another setup (JUAN
+                            # GBPUSD 2026-11-17, AUDUSD 2026-11-18 without H4). The bar is asked again next cycle.
+                            self._last_analyzed_bar.pop(bar_key, None)
+                            logger.warning(f"{symbol} [{strategy.get_name()}] {'/'.join(missing)} bars unreadable: "
+                                           f"not analysed, retried next cycle")
+                            continue
 
                         signal = strategy.analyze(
                             df=df_main.iloc[:-1],      # closed bars only (anti look-ahead B3)

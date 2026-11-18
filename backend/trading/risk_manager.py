@@ -13,7 +13,7 @@ FIX 3: Volatility Regime Filter applied to ALL strategies:
 FTMO 10K SAFETY:
   - Max 1% risk per trade (never exceed)
   - Min SL distance enforced per symbol
-  - Lots capped by MT5 volume_max + safety cap
+  - Lots capped by MT5 volume_max (safety caps only on fallback specs)
   - Max 3 trades per hour, 8 per day
   - Max 2 simultaneous positions
 """
@@ -57,7 +57,7 @@ RISK_DRAWDOWN_PCT = M15_RISK_DRAWDOWN_PCT    # 0.5 % of balance when account is 
 MAX_RISK_PCT      = M15_MAX_RISK_PCT         # hard cap: NEVER risk more than 1 %
 
 # ── Safety lot caps (absolute max to prevent catastrophic errors) ────
-# These are last-resort caps, NOT the primary limiter.
+# Used only when MT5 gives no symbol specs (owner, 2026-11-18: the risk alone sizes the lot).
 # Primary limiter = risk formula + MT5 volume_max.
 SAFETY_LOT_CAP = {
     "FOREX": 2.0,     # Max 2.0 lots for forex (=$20/pip, $300 risk at 15pip SL)
@@ -633,7 +633,7 @@ class RiskManager:
         • Normal (balance >= initial): risk = 1.0 % per trade
         • Drawdown (balance < initial): risk = 0.5 % per trade
         • Min SL distance enforced per symbol
-        • Lots clamped to [volume_min, min(volume_max, safety_cap)]
+        • Lots clamped to [volume_min, volume_max] (safety caps only on fallback specs)
         • Final verification: actual risk MUST be <= MAX_RISK_PCT
         
         FIX 3 — Volatility Regime Filter:
@@ -729,12 +729,10 @@ class RiskManager:
         lot_size = max(vol_min, lot_size)
         lot_size = min(lot_size, vol_max)
         
-        # 2. Safety cap (last resort, per instrument type)
-        safety_cap = self._get_safety_lot_cap(symbol)
-        lot_size = min(lot_size, safety_cap)
-        
-        # 3. Global safety cap
-        lot_size = min(lot_size, SAFETY_LOT_CAP["GLOBAL"])
+        # 2. No fixed cap on MT5's own tick value: the risk alone sizes the lot, paper the same (owner,
+        #    2026-11-18). On the hardcoded fallback specs the formula may be wrong: the caps stay there.
+        if source == "FALLBACK":
+            lot_size = min(lot_size, self._get_safety_lot_cap(symbol), SAFETY_LOT_CAP["GLOBAL"])
         
         # 4. Round to volume_step
         if vol_step > 0:

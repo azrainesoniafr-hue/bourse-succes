@@ -351,6 +351,11 @@ class StrategyFactory:
         }
 
     @classmethod
+    def missing_runtime_timeframes(cls, strategy_name: str, kwargs: Dict[str, Any]) -> List[str]:
+        """Timeframes the strategy needs that kwargs lacks: live and paper must not analyse without them."""
+        return [tf for kwarg, tf in cls.get_runtime_spec(strategy_name)["timeframes"].items() if kwarg not in kwargs]
+
+    @classmethod
     def get_smt_pair(cls, strategy_name: str, symbol: str) -> Optional[str]:
         """Return the correlated SMT pair for a strategy/symbol, if configured."""
         smt = cls.get_runtime_spec(strategy_name).get("smt")
