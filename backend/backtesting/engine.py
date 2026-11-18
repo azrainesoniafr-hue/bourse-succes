@@ -433,7 +433,11 @@ class BacktestEngine:
             "H4": timedelta(days=60),
             "D1": timedelta(days=400),
         }
-        tf_start = start_date - lookbacks.get(timeframe, timedelta(days=30))
+        # At least the bars live reads before the first day (H4: 60 days gave about 260 of 499), or every bar
+        # until then is skipped by missing_runtime_inputs. Bars run 5 days of 7: x 1.4, plus holidays: x 1.5.
+        minutes = {"M1": 1, "M5": 5, "M15": 15, "H1": 60, "H4": 240, "D1": 1440}.get(timeframe, 60)
+        needed = timedelta(minutes=minutes * StrategyFactory.get_runtime_bar_count(timeframe) * 1.5 * 1.4)
+        tf_start = start_date - max(lookbacks.get(timeframe, timedelta(days=30)), needed)
 
         try:
             tf_df = await self.data_provider.get_data(
@@ -691,6 +695,9 @@ class BacktestEngine:
                 basket_data=basket_data or {},
                 smt_data=smt_data,
             )
+            # Same rule as live, paper and the validation: no analysis without the bars live reads.
+            if StrategyFactory.missing_runtime_inputs(config.strategy_name, strategy.symbol, kwargs):
+                continue
 
             try:
                 signal_result = strategy.analyze(

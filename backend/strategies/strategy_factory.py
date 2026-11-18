@@ -211,7 +211,8 @@ class StrategyFactory:
             "timeframes": {"df_h1": "H1", "df_m5": "M5", "df_h4": "H4"},
         },
         "MACRO_NEWS_SNIPER": {
-            "timeframes": {"df_h1": "H1", "df_m5": "M5"},
+            # H4: its fallback when H1 is short. Undeclared, live and paper never fetched it.
+            "timeframes": {"df_h1": "H1", "df_m5": "M5", "df_h4": "H4"},
             "requires_news_events": True,
         },
         "STATISTICAL_ARBITRAGE": {
@@ -293,7 +294,7 @@ class StrategyFactory:
             "JUAN_SWING_FIB":      ["M15", "H1", "D1", "H4"],
             "PEPIJN_PYRAMID":      ["M15", "H4", "H1", "M5"],
             "PAUL_COT_FUNDAMENTAL": ["M15", "H4", "H1"],
-            "MACRO_NEWS_SNIPER":   ["M15", "H1", "M5"],
+            "MACRO_NEWS_SNIPER":   ["M15", "H1", "M5", "H4"],
             "STATISTICAL_ARBITRAGE": ["M15", "H1"],
             "MOMENTUM_CROSS_ASSET": ["M15", "D1"],
             "ASIAN_RANGE_BREAKOUT": ["M15", "H4"],
@@ -353,15 +354,24 @@ class StrategyFactory:
     @classmethod
     def missing_runtime_inputs(cls, strategy_name: str, symbol: str, kwargs: Dict[str, Any]) -> List[str]:
         """Bars the strategy needs that kwargs lacks. Live and paper must not analyse without them: the strategy
-        reads other bars, a smaller basket or no SMT pair instead (JUAN traded on M15 without H4, 2026-11-17/18)."""
+        reads other bars, a smaller basket or no SMT pair instead (JUAN traded on M15 without H4, 2026-11-17/18).
+        Fewer closed bars than live and paper read counts as missing too: at the start of a validation history
+        JUAN took its 200-day average on H4 bars."""
         spec = cls.get_runtime_spec(strategy_name)
-        missing = [tf for kwarg, tf in spec["timeframes"].items() if kwarg not in kwargs]
+
+        def lacks(frame, tf: str) -> bool:
+            if frame is None:
+                return True
+            return hasattr(frame, "__len__") and len(frame) < cls.get_runtime_bar_count(tf) - 1   # minus the forming bar
+
+        missing = [tf for kwarg, tf in spec["timeframes"].items() if lacks(kwargs.get(kwarg), tf)]
         basket = spec["basket"]
         if basket:
             have = kwargs.get(basket["kwarg"]) or {}
-            missing += [f"{s} {basket['timeframe']}" for s in basket["symbols"] if s != symbol and s not in have]
+            missing += [f"{s} {basket['timeframe']}" for s in basket["symbols"]
+                        if s != symbol and lacks(have.get(s), basket["timeframe"])]
         pair = cls.get_smt_pair(strategy_name, symbol) if spec["smt"] else None
-        if pair and spec["smt"]["kwarg"] not in kwargs:
+        if pair and lacks(kwargs.get(spec["smt"]["kwarg"]), spec["smt"]["timeframe"]):
             missing.append(f"{pair} {spec['smt']['timeframe']}")
         return missing
 

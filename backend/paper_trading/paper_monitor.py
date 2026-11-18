@@ -713,7 +713,7 @@ class PaperPositionMonitor:
                     missing = StrategyFactory.missing_runtime_inputs(strategy_name, symbol, extra_kwargs)
                     if missing:   # without them the strategy reads M15 bars instead: other trades (live JUAN, 2026-11-17/18)
                         self._last_analyzed_bar.pop(bar_key, None)   # asked again next cycle
-                        logger.warning(f"[PAPER] {strategy_name}/{symbol}: {'/'.join(missing)} bars unreadable, not analysed")
+                        logger.warning(f"[PAPER] {strategy_name}/{symbol}: {'/'.join(missing)} bars missing or short, not analysed")
                         continue
 
                     # BB_SQUEEZE daily cap: count today's executed trades for this symbol

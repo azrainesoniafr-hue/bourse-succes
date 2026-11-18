@@ -1431,7 +1431,7 @@ def test_live_does_not_analyse_a_bar_without_the_timeframes_it_needs():
     from trading.live_trading_engine import LiveTradingEngine
 
     bars = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0},
-                        index=pd.date_range("2026-11-18 10:00", periods=300, freq="15min", tz="UTC"))
+                        index=pd.date_range("2026-11-18 10:00", periods=600, freq="15min", tz="UTC"))
     lost = {16388}   # H4
     seen = []
 
@@ -1476,9 +1476,51 @@ def test_paper_does_not_analyse_a_bar_without_the_timeframes_it_needs():
     assert need("MOMENTUM_CROSS_ASSET", "EURUSD", {"df_d1": 1, "df_basket": {**partial, "XAGUSD": 1}}) == []
     assert need("TJR", "EURUSD", {"df_h4": 1, "df_m5": 1}) == ["GBPUSD H4"]   # SMT bonus missing: other trades
     assert need("TJR", "US500.cash", {"df_h4": 1, "df_m5": 1}) == []          # no SMT pair for it
+    # fewer closed bars than live reads (309 D1): JUAN took its 200-day average on H4 instead
+    assert need("JUAN_SWING_FIB", "EURUSD", {"df_h1": [0] * 259, "df_d1": [0] * 100, "df_h4": [0] * 499}) == ["D1"]
+    assert need("JUAN_SWING_FIB", "EURUSD", {"df_h1": [0] * 259, "df_d1": [0] * 309, "df_h4": [0] * 499}) == []
     source = inspect.getsource(M._check_signals)
     assert source.index("missing_runtime_inputs(strategy_name, symbol, extra_kwargs)") < source.index("strategy.analyze(")
     assert "self._last_analyzed_bar.pop(bar_key, None)" in source
+
+
+def test_validation_skips_bars_without_the_bars_live_reads():
+    """Live reads 499 closed H4 bars: the validation analyses no bar before it has as many."""
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategies.strategy_factory import StrategyFactory
+    from strategy_validation.validator import StrategyValidator
+
+    idx = pd.date_range("2023-02-01", "2023-08-15", freq="15min", tz="UTC")
+    close = 1.10 + 0.0005 * np.sin(np.arange(len(idx)) / 50)
+    df = pd.DataFrame({"open": close, "high": close + 0.0002, "low": close - 0.0002, "close": close, "volume": 1.0}, index=idx)
+    h4 = df.resample("4h").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+    h4 = h4[h4.index >= "2023-03-01"]   # H4 history starts a month after M15
+    seen = []
+
+    class AlwaysBuy:
+        symbol = "EURUSD"
+
+        def analyze(self, df, **kwargs):
+            seen.append((df.index[-1], len(kwargs["df_h4"])))
+            c = float(df["close"].iloc[-1])
+            return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=c, stop_loss=c - 0.05, take_profit=c + 0.05)
+
+    context = {"runtime_spec": StrategyFactory.get_runtime_spec("RSI"), "timeframes": {"H4": h4}, "basket": {}, "smt": None}
+    trades = StrategyValidator()._simulate(strategy=AlwaysBuy(), df_m15=df, strategy_name="RSI",
+                                           runtime_context=context, symbol="EURUSD")
+    assert trades and seen and min(n for _, n in seen) >= 499
+    assert seen[0][0] >= h4.index[0] + pd.Timedelta(hours=4 * 499)
+
+
+def test_validation_says_which_backtest_data_is_missing():
+    """AUDUSD and US30.cash have no backtest files: MOMENTUM_CROSS_ASSET ranked a smaller basket than live."""
+    from strategy_validation.validator import StrategyValidator
+
+    idx = pd.date_range("2023-01-01", "2023-06-01", freq="15min", tz="UTC")
+    df = pd.DataFrame({"open": 1.1, "high": 1.101, "low": 1.099, "close": 1.1, "volume": 1.0}, index=idx)
+    loader = SimpleNamespace(load=lambda symbol, timeframe, **kw: None if symbol in ("AUDUSD", "US30.cash") else df)
+    result = StrategyValidator(data_loader=loader).validate("MOMENTUM_CROSS_ASSET", "EURUSD")
+    assert result["error"] == "No backtest data for AUDUSD D1, US30.cash D1"
 
 
 def test_bridge_client_never_reuses_an_idle_connection():
@@ -2383,11 +2425,23 @@ def test_runtime_h4_bars_feed_the_ema200_filters():
     assert silver_bullet_strategy._h4_bias(closed) == "BULL"
 
 
-def test_live_reads_as_many_h4_bars_as_paper():
-    import inspect
+def test_live_reads_as_many_bars_as_paper():
+    """Every timeframe at paper's count, the one missing_runtime_inputs expects (only H4 was shared before)."""
+    from strategies.strategy_factory import StrategyFactory
     from trading.live_trading_engine import LiveTradingEngine
 
-    assert 'get_runtime_bar_count("H4")' in inspect.getsource(LiveTradingEngine._get_market_data)
+    asked = {}
+
+    class Bridge:
+        async def copy_rates_from_pos(self, symbol, timeframe, start, count):
+            asked[timeframe] = count
+            return None
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine.mt5_conn = SimpleNamespace(is_bridge_mode=True, mt5=Bridge())
+    for name, const in StrategyFactory._MT5_TIMEFRAME_CONSTANTS.items():
+        run(engine._get_market_data("EURUSD", const))
+        assert asked[const] == StrategyFactory.get_runtime_bar_count(name), name
 
 
 def test_gemini_report_cannot_break_telegram_html():

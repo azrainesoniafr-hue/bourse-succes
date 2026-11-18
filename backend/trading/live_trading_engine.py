@@ -628,7 +628,7 @@ class LiveTradingEngine:
                             # Without them the strategy reads M15 bars instead and trades another setup (JUAN
                             # GBPUSD 2026-11-17, AUDUSD 2026-11-18 without H4). The bar is asked again next cycle.
                             self._last_analyzed_bar.pop(bar_key, None)
-                            logger.warning(f"{symbol} [{strategy.get_name()}] {'/'.join(missing)} bars unreadable: "
+                            logger.warning(f"{symbol} [{strategy.get_name()}] {'/'.join(missing)} bars missing or short: "
                                            f"not analysed, retried next cycle")
                             continue
 
@@ -1336,20 +1336,10 @@ class LiveTradingEngine:
             Dictionary with market data or None
         """
         try:
-            # Bar counts by timeframe — match paper trading bar counts:
-            # H4 (16388): same count as paper, see StrategyFactory._RUNTIME_BAR_COUNTS
-            # M15 (15):   300 bars ≈ 3 days  (main analysis TF)
-            # M5  (5):    300 bars ≈ 25 hours (confirmation TF)
-            # D1  (16408):310 bars ≈ 1.2 years (momentum/SMA200)
-            # H1  (16385):260 bars ≈ 11 days
-            _BAR_COUNTS = {
-                16408: 310,   # D1
-                16388: StrategyFactory.get_runtime_bar_count("H4"),
-                16385: 260,   # H1
-                15:    300,   # M15
-                5:     300,   # M5
-            }
-            n_bars = _BAR_COUNTS.get(timeframe, 300)
+            # The counts paper reads and missing_runtime_inputs expects (StrategyFactory._RUNTIME_BAR_COUNTS):
+            # a count changed there for paper alone would have live skip every bar as "short".
+            names = {const: name for name, const in StrategyFactory._MT5_TIMEFRAME_CONSTANTS.items()}
+            n_bars = StrategyFactory.get_runtime_bar_count(names.get(timeframe, ""), 300)
 
             # Get historical data
             if self.mt5_conn.is_bridge_mode:

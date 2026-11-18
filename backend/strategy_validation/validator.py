@@ -151,6 +151,16 @@ class StrategyValidator:
             df_m15 = self._ensure_qnn_columns(df_m15, "M15")
 
         runtime_context = self._load_runtime_context(strategy_name, symbol)
+        spec = runtime_context.get("runtime_spec")
+        if spec:
+            full = {kwarg: runtime_context["timeframes"].get(tf) for kwarg, tf in spec["timeframes"].items()}
+            if spec["basket"]:
+                full[spec["basket"]["kwarg"]] = runtime_context["basket"]
+            if spec["smt"]:
+                full[spec["smt"]["kwarg"]] = runtime_context["smt"]
+            absent = StrategyFactory.missing_runtime_inputs(strategy_name, symbol, full)
+            if absent:   # every bar would be skipped: say why instead of reporting no trades
+                return self._error_result(strategy_name, symbol, f"No backtest data for {', '.join(absent)}")
 
         strategy = StrategyFactory.create(
             strategy_name=strategy_name,
@@ -797,6 +807,10 @@ class StrategyValidator:
                 basket_lengths=basket_lengths,
                 smt_state=smt_state,
             )
+            # Live and paper never analyse without these bars: no fallback on other ones here either
+            # (start of the history, a basket member's data ending earlier).
+            if StrategyFactory.missing_runtime_inputs(strategy_name, symbol, kwargs):
+                continue
 
             try:
                 sig = strategy.analyze(

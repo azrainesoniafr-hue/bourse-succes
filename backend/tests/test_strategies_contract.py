@@ -110,6 +110,20 @@ def news_of(name, when):
     return {"news_events": [event], "wall_clock_utc": (released + pd.Timedelta(minutes=15)).to_pydatetime()}
 
 
+@pytest.fixture(autouse=True)
+def basket_with_data(monkeypatch):
+    """AUDUSD and US30.cash have no backtest files, so the validation skips every bar of the basket strategies
+    and reports it ("No backtest data for AUDUSD D1, US30.cash D1"). Their signal mechanics are checked here on
+    the part of the basket that has data."""
+    for raw in StrategyFactory._RUNTIME_SPECS.values():
+        basket = raw.get("basket")
+        if basket:
+            have = [s for s in basket["symbols"]
+                    if isinstance(VALIDATOR.loader.load(s, basket["timeframe"]), pd.DataFrame)
+                    and not VALIDATOR.loader.load(s, basket["timeframe"]).empty]
+            monkeypatch.setitem(raw, "basket", {**basket, "symbols": have})
+
+
 def replay(name, symbol=None, when=None):
     """The signal at the strategy's bar, and the answer when asked again: daily counters only exist inside a simulation."""
     from_bar = when is not None or name == "MACRO_NEWS_SNIPER"  # macro reads the clock of its one bar only
@@ -232,3 +246,61 @@ def test_momentum_also_rebalances_on_daily_bars():
         df=daily, symbol="EURUSD", index=len(daily) - 1, indicators={}, df_d1=daily, df_basket=basket, current_time=day,
     )
     assert signal.signal == Signal.SELL, signal.reasons  # same side as on the 01:00 M15 bar of that day
+
+
+# -- Bars a strategy reads: live and paper fetch only the declared ones (2026-11-18) --------------
+
+import inspect  # noqa: E402
+import re  # noqa: E402
+import sys  # noqa: E402
+from datetime import datetime  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+FRAME = re.compile(r"\b(df_(?:h4|h1|d1|m5|m1|w1|basket|smt))\b")
+
+
+@pytest.mark.parametrize("name", sorted(StrategyFactory.list_strategies()))
+def test_strategy_declares_every_bar_frame_it_reads(name):
+    """An undeclared frame is always None in live and paper: the strategy then decides on its fallback
+    (MACRO_NEWS_SNIPER's H4 until 2026-11-18), and missing_runtime_inputs can only guard declared ones."""
+    from strategies.implementations.research_rules_strategy import M1_RULES
+
+    cls = StrategyFactory._strategy_registry[StrategyFactory.resolve_name(name)]
+    spec = StrategyFactory.get_runtime_spec(name)
+    declared = set(spec["timeframes"]) | {cfg["kwarg"] for cfg in (spec["basket"], spec["smt"]) if cfg}
+    read = set(FRAME.findall(inspect.getsource(sys.modules[cls.__module__])))
+    read |= {p for p in inspect.signature(cls.analyze).parameters if FRAME.fullmatch(p)}
+    if getattr(cls, "RULE_NAME", "") and name not in M1_RULES:
+        read.discard("df_m1")   # the adapter module reads it for its M1 rules only
+    assert read <= declared, f"{name} reads {sorted(read - declared)}: declare it in StrategyFactory._RUNTIME_SPECS"
+
+
+def test_every_declared_timeframe_can_be_fetched():
+    """A timeframe without an MT5 constant or a bar count would be missing forever: no analysis at all."""
+    for name in StrategyFactory.list_strategies():
+        spec = StrategyFactory.get_runtime_spec(name)
+        tfs = set(spec["timeframes"].values()) | {cfg["timeframe"] for cfg in (spec["basket"], spec["smt"]) if cfg}
+        for tf in tfs:
+            assert StrategyFactory.get_mt5_timeframe_constant(tf) is not None, (name, tf)
+            assert StrategyFactory.get_runtime_bar_count(tf, None), (name, tf)
+
+
+@pytest.mark.parametrize("timeframe, minutes", [("H4", 240), ("D1", 1440), ("H1", 60), ("M5", 5)])
+def test_backtest_loads_the_bars_live_reads_before_the_first_day(timeframe, minutes):
+    """60 days gave about 260 of the 499 H4 bars: the first months of a backtest were skipped."""
+    from backtesting.engine import BacktestEngine
+
+    asked = {}
+
+    async def get_data(symbol, timeframe, start_date, end_date):
+        asked["start"] = start_date
+        return None
+
+    engine = BacktestEngine.__new__(BacktestEngine)
+    engine.data_provider = SimpleNamespace(get_data=get_data)
+    engine.logger = SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)
+    first = datetime(2025, 1, 1)
+    config = SimpleNamespace(start_date="2025-01-01", end_date="2025-12-31", strategy_name="JUAN_SWING_FIB")
+    run(engine._load_context_dataframe(config, "EURUSD", timeframe, first, datetime(2025, 12, 31)))
+    trading_minutes = (first - asked["start"]).total_seconds() / 60 * 5 / 7 / 1.15   # weekends, then holidays
+    assert trading_minutes / minutes >= StrategyFactory.get_runtime_bar_count(timeframe) - 1
