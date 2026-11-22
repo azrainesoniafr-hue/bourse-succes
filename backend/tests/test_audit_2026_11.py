@@ -1494,8 +1494,53 @@ def test_paper_does_not_analyse_a_bar_without_the_timeframes_it_needs():
     assert need("JUAN_SWING_FIB", "EURUSD", {"df_h1": [0] * 259, "df_d1": [0] * 100, "df_h4": [0] * 499}) == ["D1"]
     assert need("JUAN_SWING_FIB", "EURUSD", {"df_h1": [0] * 259, "df_d1": [0] * 309, "df_h4": [0] * 499}) == []
     source = inspect.getsource(M._check_signals)
-    assert source.index("missing_runtime_inputs(strategy_name, symbol, extra_kwargs)") < source.index("strategy.analyze(")
+    assert source.index("missing_runtime_inputs(strategy_name, symbol, extra_kwargs)") < source.index("_analyze_as_paper")
     assert "self._last_analyzed_bar.pop(bar_key, None)" in source
+
+
+def test_paper_analyses_off_the_event_loop_with_its_own_caps():
+    """Each paper analysis held the event loop live shares: live took 2.6 s a symbol at the M15 close (2026-11-22)."""
+    import inspect
+    import threading
+    import time
+    import strategies.implementations.vwap_reversal_strategy as vwap
+    from paper_trading.paper_monitor import PaperPositionMonitor as M, _analyze_as_paper
+    from strategies.strategy_factory import StrategyFactory, paper_caps
+
+    class Busy:
+        def analyze(self, **kw):
+            end = time.perf_counter() + 0.3   # CPU-bound, like a research rule on 24 000 bars
+            while time.perf_counter() < end:
+                pass
+            vwap._daily_increment()           # from the worker thread: must count on paper's caps
+            return threading.current_thread()
+
+    async def cycle():
+        ticks = 0
+
+        async def live():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        task = asyncio.create_task(live())
+        await asyncio.sleep(0)
+        worker = await asyncio.to_thread(_analyze_as_paper, Busy(), {}, {})
+        task.cancel()
+        return worker, ticks
+
+    StrategyFactory._scope_daily_state()
+    saved, live_count = dict(vwap._daily_signals), vwap._daily_count()
+    worker, ticks = run(cycle())
+    assert worker is not threading.main_thread() and ticks >= 5   # live kept its turns during the analysis
+    assert vwap._daily_count() == live_count                      # paper's signal left live's cap alone
+    with paper_caps():
+        vwap._daily_signals.clear()
+    vwap._daily_signals.clear()
+    vwap._daily_signals.update(saved)
+    assert "asyncio.to_thread(_analyze_as_paper" in inspect.getsource(M._check_signals)
+    assert "asyncio.to_thread(" in inspect.getsource(M._research_exit_due)
 
 
 def test_validation_skips_bars_without_the_bars_live_reads():
@@ -2552,6 +2597,29 @@ def test_live_reads_as_many_bars_as_paper():
     for name, const in StrategyFactory._MT5_TIMEFRAME_CONSTANTS.items():
         run(engine._get_market_data("EURUSD", const))
         assert asked[const] == StrategyFactory.get_runtime_bar_count(name), name
+
+
+def test_live_prepares_bars_without_holding_the_event_loop():
+    """Unused SMC lists, built row by row, took ~0.6 s a frame on the event loop: 2.6 s a symbol (2026-11-22)."""
+    import time
+    from trading.live_trading_engine import LiveTradingEngine
+
+    rng = np.random.default_rng(1)
+    close = 1.10 + np.cumsum(rng.normal(0, 0.001, 500))
+    rates = [{"time": 1_700_000_000 + 14_400 * i, "open": c, "high": c + 0.002, "low": c - 0.002, "close": c,
+              "tick_volume": 1} for i, c in enumerate(close)]
+
+    class Bridge:
+        async def copy_rates_from_pos(self, symbol, timeframe, start, count):
+            return rates
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine.mt5_conn = SimpleNamespace(is_bridge_mode=True, mt5=Bridge())
+    t = time.perf_counter()
+    data = run(engine._get_market_data("EURUSD", 16388))
+    assert time.perf_counter() - t < 0.3
+    assert len(data["df"]) == 500 and data["indicators"]["atr"] > 0   # strategies read atr, the closed bar's
+    assert data["indicators"]["atr"] == data["df"]["atr"].iloc[-2]
 
 
 def test_gemini_report_cannot_break_telegram_html():

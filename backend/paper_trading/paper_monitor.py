@@ -74,6 +74,14 @@ def from_server_time(stamp) -> datetime:
     return ny.tz_convert("UTC").to_pydatetime()
 
 
+def _analyze_as_paper(strategy, market_data: Dict, extra_kwargs: Dict):
+    """Run in a worker thread: on the event loop each paper analysis (~0.5 s for the research rules) held up
+    every live await, live took 2.6 s a symbol at the bar close (2026-11-22). Paper's caps flag is set here."""
+    from strategies.strategy_factory import paper_caps
+    with paper_caps():   # paper's own daily caps: its signals used up live's (2026-11-16)
+        return strategy.analyze(**market_data, **extra_kwargs)
+
+
 def replay_exit(pos: Dict, bars: "pd.DataFrame", spread: float):
     """First exit of an open position over bid bars indexed on the server clock: (reason, price, bar time) or None.
     Same order as the live check: stop before target in one bar, a bar opening beyond a level fills at its open,
@@ -515,7 +523,7 @@ class PaperPositionMonitor:
             return
 
         try:
-            from strategies.strategy_factory import StrategyFactory, paper_caps
+            from strategies.strategy_factory import StrategyFactory
             from strategies.base_strategy import Signal
         except Exception as _imp_err:
             logger.error(
@@ -753,8 +761,7 @@ class PaperPositionMonitor:
                     # Bar stamp like live and validation. True UTC here cut 2 h of M5 bars
                     # from strategies filtering on current_time (bars are broker server time).
                     extra_kwargs["current_time"] = df_m15.index[-1]
-                    with paper_caps():   # paper's own daily caps: its signals used up live's (2026-11-16)
-                        signal = strategy.analyze(**market_data, **extra_kwargs)
+                    signal = await asyncio.to_thread(_analyze_as_paper, strategy, market_data, extra_kwargs)
 
                     # Ensure signal.symbol is set for correct _calc_volume() pip lookup
                     if not getattr(signal, "symbol", None):
@@ -1505,7 +1512,8 @@ class PaperPositionMonitor:
                 return False
         self._research_exit_seen[pos["ticket"]] = bars.index[-1]
         meta = pos.get("signal_metadata") or {}
-        return research.exit_due(name, symbol, pos.get("action", "BUY"), meta.get("entry_bar"), df_m15, df_m1)
+        return await asyncio.to_thread(   # off the event loop, like the paper analyses
+            research.exit_due, name, symbol, pos.get("action", "BUY"), meta.get("entry_bar"), df_m15, df_m1)
 
     CATCH_UP_AFTER = 180   # seconds since the last price check: beyond, the monitor was off
 
