@@ -638,10 +638,11 @@ class PaperPositionMonitor:
 
                     # Pre-compute timeframes once per symbol (needed for all signal log calls)
                     _sig_tfs = StrategyFactory.get_strategy_timeframes(strategy_name)
-                    if strategy_name in _RESEARCH:   # 22 accounts on the same symbols: one fetch per cycle
-                        df_m15 = await self._get_cached_candles_for_runtime(symbol, "M15", runtime_candle_cache)
-                    else:
-                        df_m15 = await self._get_candles(symbol, 15, 300)
+                    # One read per symbol and cycle for every account, as live: 31 accounts read the same 300 bars
+                    # each minute, about 540 bridge requests, and the bridge timed out ~3 000 times a day.
+                    df_m15 = await self._get_cached_candles_for_runtime(symbol, "M15", runtime_candle_cache)
+                    if df_m15 is not None:
+                        df_m15 = df_m15.copy()   # a strategy adding a column must not change the next one's bars
                     if df_m15 is None or df_m15.empty:
                         msg = (
                             f"No M15 candle data for {symbol}. "
@@ -1154,11 +1155,13 @@ class PaperPositionMonitor:
         Falls back to bridge HTTP URL from settings if no connection is available.
         """
         rates = None
+        asked = False
 
         # ── Path 1: use the MT5ConnectionManager (preferred) ─────────────────
         if self._mt5_conn is not None:
             mt5_mod = getattr(self._mt5_conn, "mt5", None)
             if mt5_mod is not None:
+                asked = True
                 try:
                     if getattr(self._mt5_conn, "is_bridge_mode", False):
                         rates = await mt5_mod.copy_rates_from_pos(symbol, timeframe, start_pos, count)
@@ -1167,8 +1170,9 @@ class PaperPositionMonitor:
                 except Exception as e:
                     logger.warning(f"[PAPER] MT5 candle fetch error {symbol}/tf={timeframe}: {e}")
 
-        # ── Path 2: direct HTTP to bridge (fallback) ──────────────────────────
-        if rates is None or (isinstance(rates, list) and len(rates) == 0):
+        # ── Path 2: direct HTTP to bridge, only without a connection manager ──
+        # With one it is the same bridge: asking again right after its timeout only queued more work on it.
+        if not asked and (rates is None or (isinstance(rates, list) and len(rates) == 0)):
             bridge_url = _settings.bridge_url
 
             try:
@@ -1470,9 +1474,16 @@ class PaperPositionMonitor:
         last = df_m15.index[-1]
         held = self._research_long.get(symbol)
         if held is None or held[0] != last:
-            df = await self._get_candles_long(symbol, 15, M15_BARS)
-            if df is None or df.empty or df.index[-1] != last:
-                return None
+            prev = held[1] if held is not None else None
+            if prev is not None and prev.index[-1] in df_m15.index:
+                # Closed bars do not change: append the new ones. Reading the 24 000 again took 90 requests of
+                # 5 000 bars at every M15 close, about 12 s of bridge time.
+                new = df_m15[df_m15.index > prev.index[-1]]
+                df = pd.concat([prev, new[prev.columns.intersection(new.columns)]]).iloc[-M15_BARS:]
+            else:
+                df = await self._get_candles_long(symbol, 15, M15_BARS)
+                if df is None or df.empty or df.index[-1] != last:
+                    return None
             held = self._research_long[symbol] = (last, df)
         return held[1]
 
@@ -1753,6 +1764,7 @@ class PaperPositionMonitor:
         import asyncio
 
         last_error: Optional[Exception] = None
+        unanswered = False   # the bridge failed or timed out: asking again at once only queues more work on it
 
         def _extract_bid_ask(tick_or_data: Any) -> tuple[Optional[float], Optional[float]]:
             if tick_or_data is None:
@@ -1783,6 +1795,9 @@ class PaperPositionMonitor:
                 for attempt in range(retries):
                     try:
                         tick = await mt5_mod.symbol_info_tick(symbol)
+                        if tick is None:
+                            unanswered = True
+                            break
                         bid, ask = _extract_bid_ask(tick)
 
                         if _is_valid(bid, ask):
@@ -1798,9 +1813,13 @@ class PaperPositionMonitor:
                             await asyncio.sleep(delay * (attempt + 1))
                         logger.debug(f"[PAPER] MT5 tick retry {attempt+1}/{retries} {symbol}: {e}")
 
-        # ── Path 2: direct HTTP to bridge (fallback) with retries ─────────────
+        if unanswered:   # the position is checked next cycle, and the M1 replay catches any level touched meanwhile
+            logger.warning(f"[PAPER] No tick for {symbol}: the bridge did not answer")
+            return None
+
+        # ── Path 2: direct HTTP to bridge, only without a connection manager ──
         bridge_url = _settings.bridge_url
-        for attempt in range(retries):
+        for attempt in range(retries if self._mt5_conn is None or getattr(self._mt5_conn, "mt5", None) is None else 0):
             try:
                 async with aiohttp.ClientSession() as s:
                     async with s.post(

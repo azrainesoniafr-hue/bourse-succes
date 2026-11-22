@@ -26,46 +26,57 @@ class MT5BridgeClient:
         self._connected: bool = False
         self._session_lock = asyncio.Lock()
     
+    # Idle connections are kept 3 s, under the 5 s after which the bridge (uvicorn) closes them: a connection the
+    # bridge already closed gave "Can not write request body" (120 on 2026-11-18). A new connection per request
+    # instead made Docker's link to the host stall 20-60 s (about 3 000 timeouts a day, 2026-11-19..22), while
+    # the bridge itself answered Windows in milliseconds.
+    KEEPALIVE_S = 3
+    # Sent again once if the connection broke before any answer. Never an order: it could be executed twice.
+    _NOT_RESENT = ("/mt5/order_send", "/mt5/trade", "/mt5/close_position", "/mt5/modify_position")
+
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create aiohttp session."""
         async with self._session_lock:
             if self._session is None or self._session.closed:
-                # A new connection per request: the bridge (uvicorn) drops idle ones after 5 s, aiohttp reused
-                # them up to 15 s. 120 "Can not write request body"/"Server disconnected" on 2026-11-18: lost
-                # H4 bars made JUAN trade another setup, and arming failed.
-                self._session = aiohttp.ClientSession(timeout=self.timeout,
-                                                      connector=aiohttp.TCPConnector(force_close=True))
+                self._session = aiohttp.ClientSession(
+                    timeout=self.timeout, connector=aiohttp.TCPConnector(keepalive_timeout=self.KEEPALIVE_S))
         return self._session
-    
+
     async def _post(self, endpoint: str, data: Dict[str, Any]) -> Dict[str, Any]:
         """Make POST request to bridge API."""
-        try:
-            session = await self._get_session()
-            url = f"{self.base_url}/{endpoint.lstrip('/')}"
-            
-            async with session.post(url, json=data) as response:
-                if response.status != 200:
-                    detail = f"HTTP {response.status}"
-                    try:
-                        err_body = await response.json()
-                        detail = err_body.get("detail", detail)
-                    except Exception:
-                        pass
-                    sym = data.get("symbol", "?")
-                    logger.error(f"Bridge API error: {detail} (endpoint={endpoint}, symbol={sym})")
-                    return {"success": False, "error": detail}
-                
-                return await response.json()
-                
-        except aiohttp.ClientError as e:
-            sym = data.get("symbol", "?")
-            logger.error(f"Bridge connection error ({sym}, {endpoint}): {type(e).__name__} {e}")
-            return {"success": False, "error": str(e) or type(e).__name__}
-        except Exception as e:   # a timeout has an empty message: the type says what failed
-            sym = data.get("symbol", "?")
-            logger.error(f"Unexpected bridge error ({sym}, {endpoint}): {type(e).__name__} {e}")
-            return {"success": False, "error": str(e) or type(e).__name__}
-    
+        sym = data.get("symbol", "?")
+        attempts = 1 if endpoint in self._NOT_RESENT else 2
+        for attempt in range(attempts):
+            try:
+                session = await self._get_session()
+                url = f"{self.base_url}/{endpoint.lstrip('/')}"
+
+                async with session.post(url, json=data) as response:
+                    if response.status != 200:
+                        detail = f"HTTP {response.status}"
+                        try:
+                            err_body = await response.json()
+                            detail = err_body.get("detail", detail)
+                        except Exception:
+                            pass
+                        logger.error(f"Bridge API error: {detail} (endpoint={endpoint}, symbol={sym})")
+                        return {"success": False, "error": detail}
+
+                    return await response.json()
+
+            except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as e:
+                if attempt + 1 < attempts:   # a connection closed under us: the request never got an answer
+                    continue
+                logger.error(f"Bridge connection error ({sym}, {endpoint}): {type(e).__name__} {e}")
+                return {"success": False, "error": str(e) or type(e).__name__}
+            except aiohttp.ClientError as e:
+                logger.error(f"Bridge connection error ({sym}, {endpoint}): {type(e).__name__} {e}")
+                return {"success": False, "error": str(e) or type(e).__name__}
+            except Exception as e:   # a timeout has an empty message: the type says what failed
+                logger.error(f"Unexpected bridge error ({sym}, {endpoint}): {type(e).__name__} {e}")
+                return {"success": False, "error": str(e) or type(e).__name__}
+        return {"success": False, "error": "unreachable"}
+
     async def connect(self, login: str, password: str, server: str) -> bool:
         """
         Connect and login to MT5 via bridge.

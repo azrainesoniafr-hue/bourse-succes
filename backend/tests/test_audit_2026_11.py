@@ -1523,18 +1523,114 @@ def test_validation_says_which_backtest_data_is_missing():
     assert result["error"] == "No backtest data for AUDUSD D1, US30.cash D1"
 
 
-def test_bridge_client_never_reuses_an_idle_connection():
-    """The bridge drops idle connections after 5 s: reused ones failed 120 times on 2026-11-18."""
+def _paper_on_a_mute_bridge():
+    """A paper monitor whose bridge never answers, counting what it asks."""
+    from paper_trading.paper_monitor import PaperPositionMonitor
+
+    asked = []
+
+    class Mute:
+        async def symbol_info_tick(self, symbol):
+            asked.append("tick")
+            return None
+
+        async def copy_rates_from_pos(self, symbol, timeframe, start, count):
+            asked.append(("rates", timeframe))
+            return None
+
+    monitor = PaperPositionMonitor()
+    monitor._mt5_conn = SimpleNamespace(mt5=Mute(), is_bridge_mode=True)
+    return monitor, asked
+
+
+def test_paper_asks_a_silent_bridge_once(monkeypatch):
+    """Bridge timeouts, 2026-11-22: each failed tick became up to 8 requests (2 retries at once, 3 through
+    another path to the same bridge, then M5 bars for a synthetic price), each failed candle read 2."""
+    import aiohttp
+
+    monkeypatch.setattr(aiohttp, "ClientSession", lambda *a, **k: (_ for _ in ()).throw(AssertionError("second path")))
+    monitor, asked = _paper_on_a_mute_bridge()
+    assert run(monitor._get_tick("EURUSD")) is None and asked == ["tick"]
+    asked.clear()
+    assert run(monitor._get_candles("EURUSD", 15, 300)) is None and asked == [("rates", 15)]
+
+
+def test_paper_reads_each_symbol_once_per_signal_cycle():
+    import inspect
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+
+    source = inspect.getsource(M._check_signals)
+    assert "_get_candles(symbol, 15, 300)" not in source   # 31 accounts read the same bars: ~540 requests a minute
+    assert 'self._get_cached_candles_for_runtime(symbol, "M15", runtime_candle_cache)' in source
+
+
+def test_research_history_grows_by_the_new_bars_without_reading_it_again():
+    """Reading the 24 000 bars again was 90 requests of 5 000 bars at each M15 close."""
+    from paper_trading.paper_monitor import PaperPositionMonitor
+    from strategies.implementations.research_rules_strategy import M15_BARS
+
+    t = pd.date_range("2025-01-01", periods=M15_BARS + 1, freq="15min", tz="UTC")
+    full = pd.DataFrame({"open": np.arange(len(t), dtype=float), "high": 0.0, "low": 0.0, "close": 0.0}, index=t)
+    monitor = PaperPositionMonitor()
+    monitor._research_long["EURUSD"] = (t[-2], full.iloc[:-1])
+
+    async def no_long_read(*a, **k):
+        raise AssertionError("read again")
+
+    monitor._get_candles_long = no_long_read
+    df = run(monitor._research_m15("EURUSD", full.iloc[-300:]))
+    assert len(df) == M15_BARS and df.index[-1] == t[-1] and df["open"].iloc[0] == 1.0   # oldest bar dropped
+    assert df.index.is_monotonic_increasing and not df.index.duplicated().any()
+
+
+def test_bridge_client_keeps_connections_less_long_than_the_bridge():
+    """Reusing a connection the bridge closed after 5 s failed ("Can not write request body"); a new connection per
+    request made Docker's link to the host stall 20-60 s (one kept connection: no stall in 1 185 requests)."""
     from mt5.bridge_client import MT5BridgeClient
 
-    async def force_close():
+    async def connector():
         session = await MT5BridgeClient(base_url="http://bridge.invalid", timeout=5)._get_session()
         try:
-            return session.connector.force_close
+            return session.connector.force_close, session.connector._keepalive_timeout
         finally:
             await session.close()
 
-    assert run(force_close()) is True
+    force_close, keepalive = run(connector())
+    assert force_close is False and 0 < keepalive < 5
+
+
+@pytest.mark.parametrize("endpoint, sends", [("/mt5/copy_rates_from_pos", 2), ("/mt5/arming", 2), ("/mt5/order_send", 1)])
+def test_bridge_client_sends_a_read_again_once_never_an_order(endpoint, sends):
+    import aiohttp
+    from mt5.bridge_client import MT5BridgeClient
+
+    sent = []
+
+    class Answer:
+        async def __aenter__(self):
+            if len(sent) == 1:
+                raise aiohttp.ServerDisconnectedError()
+            return SimpleNamespace(status=200, json=self.json)
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def json(self):
+            return {"success": True}
+
+    class Session:
+        def post(self, url, json=None):
+            sent.append(url)
+            return Answer()
+
+    client = MT5BridgeClient(base_url="http://bridge.invalid", timeout=5)
+
+    async def session():
+        return Session()
+
+    client._get_session = session
+    result = run(client._post(endpoint, {"symbol": "EURUSD"}))
+    assert len(sent) == sends and result["success"] is (sends == 2)
 
 
 def test_live_sizes_on_mt5_specs_with_no_fixed_lot_cap(risk):
