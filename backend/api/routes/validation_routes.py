@@ -74,7 +74,7 @@ async def run_validations(
 @router.post("/stop", summary="Force-stop an in-progress validation run")
 async def stop_validations():
     """
-    Stop the running validation: the current test aborts at its next bar.
+    Stop the running validation: the current test is killed.
     """
     prog = ValidationEngine.get_progress()
     if not prog["running"]:
@@ -82,7 +82,7 @@ async def stop_validations():
     # Signal stop by setting running=False — engine checks this between tests
     ValidationEngine._progress["running"] = False
     ValidationEngine._progress["current"] = "Stopping…"
-    get_validation_engine()._validator.request_abort()
+    get_validation_engine().stop_current()
     return {"status": "stopping", "message": "Stop signal sent"}
 
 

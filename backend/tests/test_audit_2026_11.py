@@ -751,22 +751,36 @@ def test_trial_count_matches_the_validation_universe():
 def test_default_run_skips_the_slow_strategies_and_a_named_run_gets_them():
     from strategy_validation import validation_engine as ve
     seen, waits = [], []
-    real_wait_for = asyncio.wait_for
 
-    async def wait_for(fut, timeout):
-        waits.append(timeout)
-        return await real_wait_for(fut, timeout)
+    async def run(name, symbol, timeout, on_progress=None):
+        seen.append(name), waits.append(timeout)
+        return {}
 
     engine = ve.ValidationEngine.__new__(ve.ValidationEngine)
-    engine._validator = SimpleNamespace(validate=lambda name, symbol, cb: seen.append(name) or {})
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ve.asyncio, "wait_for", wait_for)
-        asyncio.run(engine.run_all(None, symbols=["EURUSD"]))
-        assert seen == [s for s in ve.STRATEGIES if s not in ve.SLOW_STRATEGIES]
-        assert set(waits) == {ve.PER_TEST_TIMEOUT}
-        seen.clear(), waits.clear()
-        asyncio.run(engine.run_all(None, strategies=["CHOON_SCALP"], symbols=["EURUSD"]))
+    engine._runner = SimpleNamespace(run=run, stop=lambda: None)
+    asyncio.run(engine.run_all(None, symbols=["EURUSD"]))
+    assert seen == [s for s in ve.STRATEGIES if s not in ve.SLOW_STRATEGIES]
+    assert set(waits) == {ve.PER_TEST_TIMEOUT}
+    seen.clear(), waits.clear()
+    asyncio.run(engine.run_all(None, strategies=["CHOON_SCALP"], symbols=["EURUSD"]))
     assert seen == ["CHOON_SCALP"] and waits == [ve.SLOW_TEST_TIMEOUT]
+
+
+def test_validation_runs_in_its_own_process_and_is_killed_at_the_limit():
+    """In the backend's process the tests shared the GIL with paper and live: 387-422 s alone, timeouts at night."""
+    from strategy_validation.validation_engine import _ValidationProcess
+
+    runner = _ValidationProcess()
+    try:
+        result = asyncio.run(runner.run("RSI_STRATEGY", "NOSUCHSYMBOL", 300))   # no data: answers at once
+        assert result["error"] == "Insufficient M15 data" and runner._proc.is_alive()
+        child = runner._proc
+        with pytest.raises(asyncio.TimeoutError):
+            asyncio.run(runner.run("JUAN_SWING_FIB", "EURUSD", 1))   # minutes of work: killed after 1 s
+        child.join(5)
+        assert runner._proc is None and not child.is_alive()
+    finally:
+        runner.stop()
 
 
 def test_validation_applies_the_exits_a_signal_asks_for():

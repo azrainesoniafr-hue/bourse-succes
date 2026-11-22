@@ -8,11 +8,13 @@ from typing import List, Dict, Any, Optional, Callable
 from datetime import datetime, timezone
 import asyncio
 import logging
+import multiprocessing
+import queue
 
 from strategies import StrategyFactory
 
 # Max seconds to wait for a single strategy×symbol validation before skipping
-PER_TEST_TIMEOUT = 600  # 10 minutes
+PER_TEST_TIMEOUT = 900  # JUAN_SWING_FIB x EURUSD takes 613 s alone (2026-11-18): never a result at 600
 SLOW_TEST_TIMEOUT = 3600  # SLOW_STRATEGIES, run by name only
 
 logger = logging.getLogger("validation_engine")
@@ -103,6 +105,77 @@ def get_validation_strategy_options() -> List[Dict[str, Any]]:
     return options
 
 
+def _validation_worker(tasks, results, progress) -> None:
+    """Child process: validations one after the other, keeping its loaded bars between tests."""
+    from strategy_validation.validator import StrategyValidator
+
+    validator = StrategyValidator()
+
+    def on_progress(pct: int) -> None:
+        progress.value = int(pct)
+
+    while True:
+        job = tasks.get()
+        if job is None:
+            return
+        try:
+            results.put(("ok", validator.validate(job[0], job[1], on_progress)))
+        except Exception as exc:
+            results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+
+class _ValidationProcess:
+    """Validations in a child process. In the backend's own process they shared the GIL with the paper and live
+    loops: JUDAS, LIQUIDITY_SWEEP and KILLZONE_OB ran in 387-422 s alone and timed out at 600 s at night
+    (2026-11-21), and the API answered in 14 s. A child is also killed at the time limit, where a thread could
+    only be asked to stop."""
+
+    def __init__(self) -> None:
+        self._ctx = multiprocessing.get_context("spawn")   # no fork of a process running threads and an event loop
+        self._proc = None
+
+    def _start(self) -> None:
+        self._tasks, self._results = self._ctx.Queue(), self._ctx.Queue()
+        self._progress = self._ctx.Value("i", 0)
+        self._proc = self._ctx.Process(target=_validation_worker, args=(self._tasks, self._results, self._progress),
+                                       daemon=True, name="validation")
+        self._proc.start()
+
+    async def run(self, strategy_name: str, symbol: str, timeout: float,
+                  on_progress: Optional[Callable[[int], None]] = None) -> Dict[str, Any]:
+        if self._proc is None or not self._proc.is_alive():
+            self._start()
+        self._progress.value = 0
+        self._tasks.put((strategy_name, symbol))
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            try:
+                kind, payload = self._results.get_nowait()
+                break
+            except queue.Empty:
+                pass
+            if not self._proc.is_alive():
+                self._proc = None
+                raise RuntimeError("validation process stopped")
+            if loop.time() >= deadline:
+                self.stop()
+                raise asyncio.TimeoutError()
+            if on_progress is not None:
+                on_progress(self._progress.value)
+            await asyncio.sleep(0.5)
+        if kind == "error":
+            raise RuntimeError(payload)
+        return payload
+
+    def stop(self) -> None:
+        if self._proc is not None:
+            if self._proc.is_alive():
+                self._proc.terminate()
+                self._proc.join(5)
+            self._proc = None
+
+
 class ValidationEngine:
     """
     Orchestrator for all validation runs.
@@ -120,10 +193,11 @@ class ValidationEngine:
     }
 
     def __init__(self):
-        from .data_loader import CSVDataLoader
-        from .validator import StrategyValidator
-        self._loader    = CSVDataLoader()
-        self._validator = StrategyValidator(self._loader)
+        self._runner = _ValidationProcess()
+
+    def stop_current(self) -> None:
+        """Kill the test in progress (the run itself stops between tests)."""
+        self._runner.stop()
 
     # ── Public API ───────────────────────────────────────────────────────────
 
@@ -157,7 +231,6 @@ class ValidationEngine:
         })
 
         results: List[Dict[str, Any]] = []
-        loop = asyncio.get_event_loop()
 
         # Callback injected into validator to update sub-test progress
         def _bar_progress(pct: int) -> None:
@@ -177,30 +250,13 @@ class ValidationEngine:
                 ValidationEngine._progress["current_pct"] = 0
                 timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
                 try:
-                    # Run CPU-bound validation in thread pool with per-test timeout
-                    fut = loop.run_in_executor(
-                        None,
-                        self._validator.validate,
-                        strategy_name,
-                        symbol,
-                        _bar_progress,
-                    )
-                    result = await asyncio.wait_for(fut, timeout=timeout)
+                    result = await self._runner.run(strategy_name, symbol, timeout, _bar_progress)
                     results.append(result)
                     if repo is not None:
                         await repo.save(result)
                 except asyncio.TimeoutError:
                     err_msg = f"{strategy_name}×{symbol}: timeout after {timeout}s"
-                    logger.error(f"[Engine] {err_msg}")
-                    # wait_for ne tue PAS le thread sous-jacent : sans abort
-                    # coopératif, il continuerait à brûler du CPU (threads
-                    # zombies → saturation du conteneur → timeouts Mongo/API).
-                    self._validator.request_abort()
-                    # Avale l'exception _ValidationAborted du futur abandonné
-                    # (évite le warning "Future exception was never retrieved").
-                    fut.add_done_callback(
-                        lambda f: f.exception() if not f.cancelled() else None
-                    )
+                    logger.error(f"[Engine] {err_msg}")   # the runner has killed its process
                     ValidationEngine._progress["errors"].append(err_msg)
                     if repo is not None:
                         await repo.save({
@@ -224,6 +280,7 @@ class ValidationEngine:
         finally:
             ValidationEngine._progress["running"] = False
             ValidationEngine._progress["current"] = ""
+            self._runner.stop()   # its loaded bars would stay in memory until the next night
 
         logger.info(
             f"[Engine] Validation complete — "
@@ -238,15 +295,12 @@ class ValidationEngine:
         symbol: str,
         db,
     ) -> Dict[str, Any]:
-        """Run validation for a single strategy × symbol pair."""
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            self._validator.validate,
-            strategy_name,
-            symbol,
-            None,  # no progress callback for single run
-        )
+        """Run validation for a single strategy × symbol pair, in a process of its own (a full run may be going)."""
+        runner = _ValidationProcess()
+        try:
+            result = await runner.run(strategy_name, symbol, SLOW_TEST_TIMEOUT)
+        finally:
+            runner.stop()
         if db is not None:
             try:
                 from database.repositories.validation_repository import ValidationRepository
