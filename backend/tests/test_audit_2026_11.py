@@ -830,10 +830,7 @@ def test_paper_applies_the_exits_a_signal_asks_for():
     async def tick(symbol):
         return {"bid": 85.0, "ask": 85.0}
 
-    async def gaps(db, open_positions):
-        return None
-
-    self._get_tick, self._check_weekend_gaps, self._close_and_notify = tick, gaps, record
+    self._get_tick, self._close_and_notify = tick, record
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(paper_engine, "get_all_open_positions", positions)
         mp.setattr(paper_engine, "update_unrealized_pnl", record)
@@ -923,15 +920,12 @@ def test_paper_closes_ichimoku_when_tenkan_goes_back_across_kijun():
     async def tick(symbol):
         return {"bid": 100.0, "ask": 100.0}
 
-    async def gaps(db, open_positions):
-        return None
-
     async def candles(symbol, timeframe, count=300):
         return frames["h1"]
 
     self = monitor.__new__(monitor)
     self._db = object()
-    self._get_tick, self._check_weekend_gaps, self._close_and_notify, self._get_candles = tick, gaps, record, candles
+    self._get_tick, self._close_and_notify, self._get_candles = tick, record, candles
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(paper_engine, "get_all_open_positions", positions)
         mp.setattr(paper_engine, "update_unrealized_pnl", record)

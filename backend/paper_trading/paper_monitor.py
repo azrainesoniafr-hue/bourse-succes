@@ -1325,9 +1325,6 @@ class PaperPositionMonitor:
         if not positions:
             return
 
-        # ── Weekend gap check (before normal SL/TP check) ─────────────────────
-        await self._check_weekend_gaps(db, positions)
-
         # Gather unique symbols
         symbols = list({p["symbol"] for p in positions})
 
@@ -1618,52 +1615,6 @@ class PaperPositionMonitor:
             return False
 
     # ── Weekend gap protection ─────────────────────────────────────────────────
-
-    async def _check_weekend_gaps(
-        self,
-        db,
-        positions: List[Dict],
-    ) -> None:
-        """
-        On Monday (weekday==0) between 02:00–04:00 UTC, re-check all open positions
-        against the new opening prices. If the market gapped through the SL without
-        triggering it over the weekend, close at market (worse of bid/ask at open).
-        """
-        now = datetime.now(timezone.utc)
-        # Only run once per Monday, between 02:00–04:00 UTC (before London open)
-        if now.weekday() != 0 or now.hour < 2 or now.hour >= 4:
-            return
-
-        logger.info("[PAPER] Running weekend gap check")
-        for pos in positions:
-            sl = float(pos.get("stop_loss") or 0)
-            if sl <= 0:
-                continue
-
-            tick = await self._get_tick(pos["symbol"])
-            if not tick:
-                continue
-
-            bid, ask = tick["bid"], tick["ask"]
-            action = pos.get("action", "BUY").upper()
-
-            # Check if price gapped through the SL
-            sl_hit = False
-            if action == "BUY" and bid <= sl:
-                sl_hit = True
-            elif action == "SELL" and ask >= sl:
-                sl_hit = True
-
-            if sl_hit:
-                logger.warning(
-                    f"[PAPER] Weekend gap through SL: {pos['symbol']} "
-                    f"#{pos.get('ticket')} — bid={bid}, ask={ask}, SL={sl}"
-                )
-                exit_price = bid if action == "BUY" else ask
-                async with aiohttp.ClientSession() as session:
-                    await self._close_and_notify(
-                        session, db, pos, exit_price, "WEEKEND_GAP", bid, ask
-                    )
 
     async def _close_and_notify(
         self,
