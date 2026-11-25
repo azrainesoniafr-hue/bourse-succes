@@ -2618,6 +2618,91 @@ def test_stop_plus_commission_stays_inside_the_risk_and_paper_equals_live(symbol
     assert 100.0 - 0.01 * per_lot < live * per_lot <= 100.0 * (1 + 1e-6)  # the largest lot inside 1 %
 
 
+@pytest.mark.parametrize("symbol, entry, distance, usd_per_price", [
+    ("EURUSD", 1.10, 0.0004, 100_000.0),   # 4 pips, under the 15 pip floor: the backtests took 2 lots, live 0.64
+    ("EURUSD", 1.10, 0.0100, 100_000.0),
+    ("AUDUSD", 0.66, 0.0200, 100_000.0),
+    ("XAUUSD", 4000.0, 2.0, 100.0),
+    ("XAGUSD", 38.0, 0.8, 5000.0),
+    ("BTCUSD", 63_700.0, 300.0, 1.0),
+    ("US500.cash", 7000.0, 16.0, 1.0),     # 6.25 lots: the validator stopped at 2
+    ("US100.cash", 25_000.0, 400.0, 1.0),
+    ("EURUSD", 1.10, 0.3000, 100_000.0),   # 3 000 pips: 0.01 lot would risk 3 %, live refuses
+])
+def test_backtests_size_like_live(symbol, entry, distance, usd_per_price):
+    """Owner, 2026-11-25: the validator and the BacktestEngine take the lot live takes."""
+    from backtesting.sizing import live_lots
+
+    tick = {100_000.0: 0.00001, 100.0: 0.01, 5000.0: 0.001, 1.0: 0.01}[usd_per_price]
+
+    class Mt5Specs(FakeBridge):
+        async def symbol_info(self, name):
+            return SimpleNamespace(trade_tick_value=usd_per_price * tick, trade_tick_size=tick, volume_min=0.01,
+                                   volume_max=50.0, volume_step=0.01, point=tick, digits=5)
+
+    live = run(rm.RiskManager(conn(Mt5Specs(account=ACCOUNT))).calculate_position_size(symbol, distance, price=entry))
+    assert live_lots(symbol, entry, entry - distance, 100.0, usd_per_price) == pytest.approx(live)
+
+
+def test_backtest_size_halves_in_high_volatility_and_never_grows():
+    from backtesting.sizing import live_lots
+
+    def h4(last):
+        rng = [0.010] * 140 + [last] * 20
+        return pd.DataFrame({"open": [1.1] * 160, "close": [1.1] * 160,
+                             "high": [1.1 + r / 2 for r in rng], "low": [1.1 - r / 2 for r in rng]})
+
+    def lots(df):
+        return live_lots("EURUSD", 1.10, 1.09, 100.0, 100_000.0, df)
+
+    assert lots(None) == pytest.approx(0.09)
+    assert lots(h4(0.040)) == pytest.approx(0.04)   # half of 0.0994, floored
+    assert lots(h4(0.001)) == pytest.approx(0.09)   # the filter says 1.25: ignored, like live
+
+
+def test_backtest_engine_opens_the_live_lot_and_refuses_what_live_refuses():
+    from strategies.base_strategy import Signal
+
+    cfg = config(enable_spread=False, enable_slippage=False, initial_capital=10_000.0)
+
+    def opened(stop, capital=10_000.0, risk=1.0):
+        signal = SimpleNamespace(signal=Signal.BUY, stop_loss=stop, take_profit=1.20)
+        return engine()._open_position_realistic(signal, 1.10, pd.Timestamp("2024-01-08"), capital, risk, "EURUSD", cfg)
+
+    assert opened(1.0996)["lot_size"] == pytest.approx(0.64)           # 4 pips, sized on the 15 pip floor
+    assert opened(1.09, capital=9_000.0)["lot_size"] == pytest.approx(0.04)   # 0.5 % of 9 000 in drawdown
+    assert opened(1.09, risk=5.0)["lot_size"] == pytest.approx(0.09)   # never above 1 %, whatever the form sent
+    assert opened(0.80) is None
+
+
+def test_validator_opens_the_live_lot():
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation.validator import StrategyValidator, WARMUP_BARS
+
+    idx = pd.date_range("2025-03-03", periods=WARMUP_BARS + 6, freq="15min", tz="UTC")
+    df = pd.DataFrame({"open": 1.1, "high": 1.1002, "low": 1.0998, "close": 1.1, "volume": 0.0}, index=idx)
+    df.iloc[-2, df.columns.get_loc("low")] = 1.05
+
+    def lots(stop):
+        class BuyOnce:
+            symbol = "EURUSD"
+            done = False
+
+            def analyze(self, df, **kwargs):
+                if BuyOnce.done:
+                    return StrategySignal(signal=Signal.HOLD, confidence=0)
+                BuyOnce.done = True
+                return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=1.1, stop_loss=stop, take_profit=1.2)
+
+        context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+        trades = StrategyValidator()._simulate(strategy=BuyOnce(), df_m15=df, strategy_name="TEST",
+                                               runtime_context=context, symbol="EURUSD")
+        return [t["lot_size"] for t in trades]
+
+    assert lots(1.0990) == [pytest.approx(0.64)]   # 10 pips, sized on the floor: it took 1.0 lot
+    assert lots(0.80) == []                        # 0.01 lot would risk 3 %: refused, like live
+
+
 def test_paper_refuses_a_minimum_lot_above_the_limit():
     assert _paper_volume(2_100.0) == pytest.approx(0.01)  # 0.5 % = $10.50, 0.01 lot risks $10
     assert _paper_volume(1_474.43) == 0.0  # 0.5 % = $7.37, 0.01 lot risks $10

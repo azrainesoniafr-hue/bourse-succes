@@ -25,10 +25,12 @@ from dataclasses import dataclass, asdict
 
 from config.ftmo_rules import pre_close_block, server_time  # noqa: F401  server_time is imported from here too
 from config.logging_config import get_logger
+from config.risk_config import M15_MAX_RISK_PCT, M15_RISK_DRAWDOWN_PCT
 from strategies.strategy_factory import StrategyFactory, in_simulation
 from strategies.base_strategy import Signal
 from .metrics import BacktestMetrics
 from .data_provider import DataProvider
+from .sizing import live_lots
 
 logger = get_logger("backtest_engine")
 
@@ -740,7 +742,10 @@ class BacktestEngine:
                 risk_per_trade=config.risk_per_trade,
                 symbol=config.symbol,
                 config=config,
+                df_h4=kwargs.get("df_h4"),
             )
+            if position is None:
+                continue
             position["active_from"] = exec_bar_index
 
         if position is not None:
@@ -903,9 +908,9 @@ class BacktestEngine:
     def _open_position_realistic(
         self, signal, execution_price: float, current_time,
         capital: float, risk_per_trade: float, symbol: str,
-        config: BacktestConfig
-    ) -> Dict[str, Any]:
-        """Open position with spread + slippage applied."""
+        config: BacktestConfig, df_h4: Optional[pd.DataFrame] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Open position with spread + slippage applied. None when live would refuse the size."""
         direction = signal.signal.value.lower()
 
         # Apply spread
@@ -918,35 +923,23 @@ class BacktestEngine:
             config.slippage_mode if config.enable_slippage else "none"
         )
 
-        # Position sizing
+        # Same rule as trading/risk_manager.py: 1 % at most, 0.5 % once below the starting capital, on the
+        # initial capital and never on the gains.
         params = self._get_execution_params(symbol)
-        pip_value = params["pip_size"]
-        pip_value_per_lot = params["pip_value_per_lot"]
-
-        # Same base as trading/risk_manager.py: FTMO's limits are on the initial capital, never on the gains.
-        risk_amount = min(capital, config.initial_capital) * (risk_per_trade / 100.0)
-        stop_loss_distance = abs(entry_price - signal.stop_loss)
-        stop_loss_pips = stop_loss_distance / pip_value
-
-        if stop_loss_pips > 0:
-            lot_size = risk_amount / (stop_loss_pips * pip_value_per_lot)
-            # Safety caps: min 0.01, max based on capital AND absolute max 10 lots
-            max_lots = min(capital / 1000, 10.0)
-            lot_size = max(0.01, min(lot_size, max_lots))
-        else:
-            lot_size = 0.01
-
-        # Safety: cap risk_amount to prevent >5% loss on a single trade
-        max_potential_loss = stop_loss_pips * lot_size * pip_value_per_lot
-        if max_potential_loss > capital * 0.05:
-            lot_size = (capital * 0.05) / (stop_loss_pips * pip_value_per_lot) if stop_loss_pips > 0 else 0.01
-            lot_size = max(0.01, round(lot_size, 2))
+        risk_pct = min(risk_per_trade, M15_MAX_RISK_PCT)
+        if capital < config.initial_capital:
+            risk_pct = min(risk_pct, M15_RISK_DRAWDOWN_PCT)
+        risk_amount = min(capital, config.initial_capital) * (risk_pct / 100.0)
+        lot_size = live_lots(symbol, entry_price, signal.stop_loss, risk_amount,
+                             params["pip_value_per_lot"] / params["pip_size"], df_h4)
+        if lot_size <= 0:
+            return None
 
         position = {
             "type": direction,
             "entry_price": entry_price,
             "entry_time": current_time,
-            "lot_size": round(lot_size, 2),
+            "lot_size": lot_size,
             "stop_loss": signal.stop_loss,
             "take_profit": signal.take_profit,
             "risk_amount": risk_amount,

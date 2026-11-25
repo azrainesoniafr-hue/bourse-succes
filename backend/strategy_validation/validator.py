@@ -34,6 +34,7 @@ from backtesting.engine import (
     swap_amount,
 )
 
+from backtesting.sizing import live_lots
 from .data_loader import CSVDataLoader
 from .forward_test import FORWARD_START
 from .ftmo_simulation import challenge_attempts
@@ -859,9 +860,9 @@ class StrategyValidator:
             # Same policy as trading/risk_manager.py: 1 %, 0.5 % once below the starting capital.
             risk_pct = M15_RISK_NORMAL_PCT if capital >= INITIAL_CAPITAL else M15_RISK_DRAWDOWN_PCT
             risk_amount = min(capital, INITIAL_CAPITAL) * (risk_pct / 100.0)
-            sl_pips = sl_dist / pip
-            lots = risk_amount / max(sl_pips * pv, 1e-10)
-            lots = max(0.01, min(lots, 2.0))
+            lots = live_lots(symbol, entry, sig.stop_loss, risk_amount, pv / pip, kwargs.get("df_h4"))
+            if lots <= 0:
+                continue
 
             position = {
                 "direction": direction,
