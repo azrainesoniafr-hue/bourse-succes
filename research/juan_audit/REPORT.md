@@ -44,3 +44,9 @@ Challenge phase 1 (un départ par mois, P&L réalisé seulement, 46 départs, ri
 - H1 et H4 refaits à partir du M15 FTMO, identiques à ceux de MT5 (écart 0) ; D1 lu chez MT5.
 - JUAN est gelé, rien n'a été choisi à partir de ces résultats. Les trois semaines du Paper font partie des 4 ans.
 - `fetch_bars.py` lit les bougies par le pont ; `longrun.py` tourne dans l'image du bot (réseau coupé) avec les montages indiqués dedans.
+
+## 6. Correction (même jour, « Oui, corrige »)
+`backtesting/sizing.py` donne au validateur et au BacktestEngine le lot du Live. JUAN, 4 ans, 18 symboles, comptes séparés de 10 000 $ :
+somme −12 218 $ au lieu de −31 595 $, 3 876 trades au lieu de 3 850 (un refus libère la place d'un signal suivant). Signes qui changent : US500 (+),
+USDJPY (−) ; l'or passe de −1 218 $ à −208 $. Toujours perdant. Les 10 meilleures paires de la validation : aucune approuvée avant ni après
+(la plus proche, EMA_PULLBACK sur l'or : Sharpe hors échantillon 0,41 → 0,62, Deflated Sharpe 0,05 → 0,40, 0,95 exigé).
