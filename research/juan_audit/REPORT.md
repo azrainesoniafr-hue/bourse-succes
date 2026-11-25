@@ -50,3 +50,29 @@ Challenge phase 1 (un départ par mois, P&L réalisé seulement, 46 départs, ri
 somme −12 218 $ au lieu de −31 595 $, 3 876 trades au lieu de 3 850 (un refus libère la place d'un signal suivant). Signes qui changent : US500 (+),
 USDJPY (−) ; l'or passe de −1 218 $ à −208 $. Toujours perdant. Les 10 meilleures paires de la validation : aucune approuvée avant ni après
 (la plus proche, EMA_PULLBACK sur l'or : Sharpe hors échantillon 0,41 → 0,62, Deflated Sharpe 0,05 → 0,40, 0,95 exigé).
+
+## 7. Validation complète rejouée avec le lot du Live (25/11, soir ; `val_symbol.py`, `val_compare.py`)
+8 symboles avec données × 22 stratégies = 176 tests, comparés aux 220 de la nuit (44 n'ont pas de données, 8 sont MOMENTUM_CROSS_ASSET sans
+ses symboles D1) : 168 paires comparables.
+
+| 168 paires | Avant | Après |
+|---|---|---|
+| Approuvées | 0 | 0 |
+| Sharpe in-sample > 0 | 21 | 16 |
+| Sharpe walk-forward > 0 | 27 | 28 |
+| Sharpe in-sample moyen | −0,713 | −0,715 |
+| Sharpe walk-forward moyen | −0,790 | −0,701 |
+| Drawdown moyen (médiane) | 34,5 % (20,4) | 26,2 % (17,5) |
+| Sharpe ≥ 0,5 / p ≤ 0,05 / p WF ≤ 0,15 / pass rate ≥ 0,5 | 5 / 3 / 6 / 0 | 4 / 3 / 5 / 0 |
+
+- Le drawdown baisse sur 149 paires sur 168. L'ancien validateur forçait 0,01 lot même quand ce lot dépassait le risque : SMC_ICT_BEST
+  sur l'argent descendait à −144 % de drawdown, c'est-à-dire sous zéro ; −70 % maintenant.
+- Les nombres de trades ne changent que sur l'or et l'argent (refus du lot minimum, qui libèrent la place d'un autre signal), et de 2 trades
+  sur 3 paires GBPJPY. TREND_BREAKOUT_D1 sur l'argent : 31 → 1.
+- Passent négatives : JUAN EURJPY et USDJPY, PAUL_COT EURUSD et XAGUSD, SILVER_BULLET USDJPY, TREND_BREAKOUT_D1 XAGUSD. ASIAN_RANGE
+  sur l'or : 0,55 → 0,00.
+- Les plus proches de l'approbation restent EMA_PULLBACK XAUUSD (DSR 0,40) et ORB_LONDON_OPEN GBPUSD (0,19), très loin de 0,95, et aucune
+  ne passe le taux de réussite des fenêtres (0,29 et 0,08 pour 0,50 exigé). Rien n'a été choisi à partir de ces résultats.
+
+Erreur de ma part corrigée : le premier passage des deux SMC_ICT donnait 0 trade, parce que je n'avais pas monté `FTMO_SMC_ICT_BEST.py`
+dans le conteneur isolé (échec d'import muet). Les 16 tests ont été refaits avec le fichier, en lecture seule.
