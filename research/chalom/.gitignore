@@ -1,0 +1,5 @@
+data/
+results/*.log
+results/DRY*
+results/*dry*
+__pycache__/

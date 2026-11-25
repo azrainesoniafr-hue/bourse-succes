@@ -1,0 +1,33 @@
+{
+ "frozen_at": "2026-11-25T14:43:30.722573+00:00",
+ "pairs": [
+  {
+   "rule": "CHALOM_CREUX",
+   "symbol": "US100",
+   "IS_t": 1.86,
+   "IS_exp": 0.065,
+   "VAL_exp": 0.089
+  },
+  {
+   "rule": "CHALOM_CREUX",
+   "symbol": "US500",
+   "IS_t": 2.03,
+   "IS_exp": 0.073,
+   "VAL_exp": 0.058
+  },
+  {
+   "rule": "CHALOM_CREUX_KER",
+   "symbol": "US100",
+   "IS_t": 1.79,
+   "IS_exp": 0.1,
+   "VAL_exp": 0.045
+  },
+  {
+   "rule": "CHALOM_CREUX_KER",
+   "symbol": "US500",
+   "IS_t": 3.2,
+   "IS_exp": 0.15,
+   "VAL_exp": 0.048
+  }
+ ]
+}
