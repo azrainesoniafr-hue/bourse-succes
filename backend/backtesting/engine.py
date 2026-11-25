@@ -69,7 +69,14 @@ DEFAULT_EXECUTION = {"spread_pips": 1.5, "slippage_pips": 0.5, "pip_size": 0.000
 COMMISSION_PER_LOT = 6.0
 
 
-def commission_per_lot(symbol: str) -> float:
+# Bitcoin is charged on the price, 0.0325 % a side (deals of the account, 2026-11-25): $41 at 63 700.
+BTC_COMMISSION_RATE = 0.00065
+
+
+def commission_per_lot(symbol: str, price: float = 0.0) -> float:
+    """Round trip, dollars. Only the sizing passes the price: without it BTC keeps the flat figure."""
+    if price > 0 and symbol.upper().startswith("BTC"):
+        return price * BTC_COMMISSION_RATE
     return 0.0 if symbol.endswith(".cash") and "OIL" not in symbol else COMMISSION_PER_LOT
 
 

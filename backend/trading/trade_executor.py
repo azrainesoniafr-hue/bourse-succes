@@ -103,6 +103,7 @@ class TradeExecutor:
                     symbol=symbol,
                     stop_loss_distance=sl_distance,
                     df_h4=df_h4,
+                    price=market,
                 )
             except Exception as e:
                 logger.error(f"Position sizing failed for {symbol}: {e}")

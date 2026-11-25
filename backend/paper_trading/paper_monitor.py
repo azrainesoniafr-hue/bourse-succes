@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Set
 import aiohttp
 import pandas as pd
 
+from backtesting.engine import commission_per_lot
 from config.ftmo_rules import pre_close_block, server_time
 from config.settings import get_settings
 
@@ -1039,7 +1040,7 @@ class PaperPositionMonitor:
         """
         Volume calculation using proper per-symbol pip specs.
 
-        Formula: volume = risk_usd / (sl_pips × pip_value_per_lot)
+        Formula: volume = risk_usd / (sl_pips × pip_value_per_lot + round-trip commission)
         With optional VolatilityRegimeFilter multiplier.
         actual_entry: the real fill price (may differ from signal.entry_price);
                       used so sl_dist matches the true executed price.
@@ -1104,7 +1105,11 @@ class PaperPositionMonitor:
             sl_pips  = sl_dist / ps
             pip_val  = _pip_value_per_lot(symbol, entry)
 
-            raw_vol  = risk_usd / (sl_pips * pip_val) if (sl_pips * pip_val) > 0 else 0.01
+            stop_usd = sl_pips * pip_val
+            # The round-trip commission is lost with the stop, so inside the limit, like live
+            per_lot  = stop_usd + commission_per_lot(symbol, entry)
+
+            raw_vol  = risk_usd / per_lot if stop_usd > 0 else 0.01
 
             # Apply volatility regime multiplier
             regime_mult = 1.0
@@ -1123,9 +1128,9 @@ class PaperPositionMonitor:
             final_vol = max(0.01, math.floor(round(raw_vol * 100, 8)) / 100)
 
             # Same rule as live: the minimum lot must not override the risk limit.
-            if final_vol * sl_pips * pip_val > risk_usd * (1 + 1e-6):
+            if final_vol * per_lot > risk_usd * (1 + 1e-6):
                 logger.warning(
-                    f"[PAPER] {symbol}: {final_vol} lot would risk ${final_vol * sl_pips * pip_val:.2f}, "
+                    f"[PAPER] {symbol}: {final_vol} lot would risk ${final_vol * per_lot:.2f}, "
                     f"limit ${risk_usd:.2f}: trade refused"
                 )
                 return 0.0

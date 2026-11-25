@@ -239,7 +239,7 @@ def test_risk_is_never_on_the_gains(risk):
     above = run(risk(balance=12_000.0).calculate_position_size("EURUSD", 0.0100))
     rm.RISK_STATE_PATH.unlink()
     at_capital = run(risk(balance=10_000.0).calculate_position_size("EURUSD", 0.0100))
-    assert above == at_capital == 0.1  # 1 % of 10 000 on a 100 pip stop
+    assert above == at_capital == 0.09  # 1 % of 10 000 on a 100 pip stop and its commission
 
 
 # -- Hedging and correlation ------------------------------------------------------

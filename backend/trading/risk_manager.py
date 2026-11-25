@@ -25,6 +25,7 @@ from datetime import datetime, timezone, timedelta
 
 import pandas as pd
 
+from backtesting.engine import commission_per_lot  # single source for costs, paper sizes with it too
 from config.logging_config import get_logger
 from config.settings import get_settings
 from config.ftmo_rules import FtmoRules, build_rules, cest_day, pre_close_block, server_time
@@ -618,13 +619,14 @@ class RiskManager:
         symbol: str,
         stop_loss_distance: float,
         df_h4: Optional[pd.DataFrame] = None,
+        price: float = 0.0,
     ) -> float:
         """
         Calculate position size using REAL MT5 tick_value/tick_size.
         
         Formula (MT5-accurate):
             sl_ticks = stop_loss_distance / tick_size
-            risk_per_lot = sl_ticks * tick_value
+            risk_per_lot = sl_ticks * tick_value + round-trip commission
             lot_size = risk_amount / risk_per_lot
         
         Falls back to hardcoded specs if MT5 is unavailable.
@@ -645,6 +647,7 @@ class RiskManager:
             symbol: Trading symbol
             stop_loss_distance: Distance to stop loss in PRICE UNITS
             df_h4: Optional H4 DataFrame for volatility regime calculation
+            price: Market price (Bitcoin's commission is a share of it)
             
         Returns:
             Lot size (FTMO-safe, accurately calculated)
@@ -703,12 +706,14 @@ class RiskManager:
         # Never above the % of the capital: FTMO's per-idea guidance is on the capital, not on gains.
         risk_amount = min(balance, self.rules.initial_capital) * (risk_pct / 100.0)
         
-        # ── Calculate lot size: lots = risk$ / (sl_ticks × tick_value) ──
+        # ── Calculate lot size: lots = risk$ / (sl_ticks × tick_value + commission) ──
         risk_per_lot = sl_ticks * tick_value
         
         if risk_per_lot <= 0:
             logger.error(f"🚫 risk_per_lot=0 for {symbol}: size refused")
             return 0.0
+        # Lost with the stop, so inside the limit (owner, 2026-11-25)
+        risk_per_lot += commission_per_lot(symbol, price)
         lot_size = risk_amount / risk_per_lot
         
         # ── FIX 3: Apply Volatility Regime Multiplier ──
@@ -741,7 +746,7 @@ class RiskManager:
         lot_size = round(max(vol_min, lot_size), 2)
         
         # ── FINAL SAFETY: verify actual risk does not exceed MAX_RISK_PCT ──
-        actual_risk_usd = sl_ticks * tick_value * lot_size
+        actual_risk_usd = risk_per_lot * lot_size
         actual_risk_pct = (actual_risk_usd / balance) * 100 if balance > 0 else 999
         
         # Reduce lots if risk exceeds cap
@@ -750,13 +755,13 @@ class RiskManager:
             if lot_size < vol_min:
                 lot_size = vol_min
                 break
-            actual_risk_usd = sl_ticks * tick_value * lot_size
+            actual_risk_usd = risk_per_lot * lot_size
             actual_risk_pct = (actual_risk_usd / balance) * 100 if balance > 0 else 999
         
         lot_size = round(max(vol_min, lot_size), 2)
         
         # Recalculate final actual risk for logging
-        actual_risk_usd = sl_ticks * tick_value * lot_size
+        actual_risk_usd = risk_per_lot * lot_size
         actual_risk_pct = (actual_risk_usd / balance) * 100 if balance > 0 else 0
 
         # Minimum lot still above the cap: the broker's minimum must not override the risk limit.

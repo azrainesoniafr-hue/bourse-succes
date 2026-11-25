@@ -205,8 +205,8 @@ def test_correlation_failure_blocks(risk, monkeypatch):
 # ── Sizing ────────────────────────────────────────────────────────────────────
 
 def test_size_is_one_percent_of_balance(risk):
-    # 100 pips on EURUSD = $1000 per lot; 1 % of 10k = $100 -> 0.10 lot
-    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0100)) == pytest.approx(0.10)
+    # 100 pips on EURUSD = $1000 per lot plus $6 of commission; 1 % of 10k = $100 -> 0.0994 lot, floored
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0100)) == pytest.approx(0.09)
 
 
 @pytest.mark.parametrize("distance", [0.0, -0.01, float("nan"), float("inf")])
@@ -1243,14 +1243,14 @@ def _paper_volume(balance, atr_ratio_low=False):
 
 
 def test_paper_risk_is_on_the_capital_and_half_in_drawdown():
-    assert _paper_volume(10_000.0) == pytest.approx(0.10)
-    assert _paper_volume(12_000.0) == pytest.approx(0.10)  # on the capital, not on gains, like live
+    assert _paper_volume(10_000.0) == pytest.approx(0.09)  # $100 / ($1000 + $6 of commission), floored
+    assert _paper_volume(12_000.0) == pytest.approx(0.09)  # on the capital, not on gains, like live
     assert _paper_volume(9_000.0) == pytest.approx(0.04)   # 0.5 % of 9 000 = 45 $, 0.045 lot floored
 
 
 def test_low_volatility_never_raises_the_risk():
     from strategies.implementations.volatility_regime_filter import get_regime_multiplier
-    assert _paper_volume(10_000.0, atr_ratio_low=True) == pytest.approx(0.10)
+    assert _paper_volume(10_000.0, atr_ratio_low=True) == pytest.approx(0.09)
     n = 130
     rng = [0.010] * (n - 20) + [0.001] * 20
     h4 = pd.DataFrame({"open": [1.1] * n, "close": [1.1] * n,
@@ -1694,7 +1694,9 @@ def test_live_sizes_on_mt5_specs_with_no_fixed_lot_cap(risk):
                                    volume_max=5.0, volume_step=0.01, point=0.01, digits=2)
 
     on_mt5 = rm.RiskManager(conn(Mt5Specs(account=ACCOUNT)))
-    assert run(on_mt5.calculate_position_size("BTCUSD", 250.0)) == pytest.approx(0.40)   # $100 / $250
+    assert run(on_mt5.calculate_position_size("BTCUSD", 250.0)) == pytest.approx(0.39)   # $100 / ($250 + $6)
+    # With the price the real commission counts, 0.065 % of $63 700 = $41.4: $100 / $291.4
+    assert run(on_mt5.calculate_position_size("BTCUSD", 250.0, price=63_700.0)) == pytest.approx(0.34)
     assert run(risk(account=ACCOUNT).calculate_position_size("BTCUSD", 250.0)) <= 0.10     # fallback specs: capped
 
 
@@ -2271,7 +2273,8 @@ def _executor_distance(tick):
     async def symbol_info_tick(symbol):
         return tick
 
-    async def sizing(symbol, stop_loss_distance, df_h4=None):
+    async def sizing(symbol, stop_loss_distance, df_h4=None, price=0.0):
+        assert price == tick.ask  # Bitcoin's commission is a share of it
         seen.append(stop_loss_distance)
         return 0.1
 
@@ -2343,7 +2346,7 @@ def test_paper_risk_is_capped_whatever_the_account_says():
     sig = SimpleNamespace(symbol="EURUSD", entry_price=1.10, stop_loss=1.09)
     me = SimpleNamespace()
     account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 5.0}
-    assert M._calc_volume(me, account, sig, None, current_symbol="EURUSD", actual_entry=1.10) == pytest.approx(0.10)
+    assert M._calc_volume(me, account, sig, None, current_symbol="EURUSD", actual_entry=1.10) == pytest.approx(0.09)
 
 
 class _RouteEngine:
@@ -2529,10 +2532,10 @@ def test_d1_refuses_without_price_or_past_the_stop(monkeypatch, quote):
 # ── Paper sizing follows the live rules (owner's decision, 2026-11-05) ────────
 
 @pytest.mark.parametrize("symbol, entry, stop, lots", [
-    ("EURUSD", 1.10, 1.099, 0.66),       # 10 pips, sized on the 15 pip minimum: $100 / $150 per lot
-    ("EURUSD", 1.10, 1.08, 0.05),        # 200 pips, wider than the minimum: the real stop
-    ("XAUUSD", 2700.0, 2698.0, 0.20),    # $2, sized on the $5 minimum: $100 / $500 per lot
-    ("US100.cash", 20000.0, 19990.0, 2.0),  # 10 points, sized on the 50 point minimum: $100 / $50 per lot
+    ("EURUSD", 1.10, 1.099, 0.64),       # 10 pips, sized on the 15 pip minimum: $100 / ($150 + $6) per lot
+    ("EURUSD", 1.10, 1.08, 0.04),        # 200 pips, wider than the minimum: the real stop, $100 / $2006
+    ("XAUUSD", 2700.0, 2698.0, 0.19),    # $2, sized on the $5 minimum: $100 / ($500 + $6) per lot
+    ("US100.cash", 20000.0, 19990.0, 2.0),  # 10 points, sized on the 50 point minimum: $100 / $50, no commission
     ("EURUSD", 1.10, 0.80, 0.0),         # 3 000 pips: the minimum lot would risk 3 %, refused like live
 ])
 def test_paper_tight_stop_is_sized_like_live(symbol, entry, stop, lots):
@@ -2541,6 +2544,29 @@ def test_paper_tight_stop_is_sized_like_live(symbol, entry, stop, lots):
     me = SimpleNamespace()
     account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
     assert M._calc_volume(me, account, sig, None, current_symbol=symbol, actual_entry=entry) == pytest.approx(lots)
+
+
+@pytest.mark.parametrize("symbol, entry, distance, tick_value, tick_size", [
+    ("EURUSD", 1.10, 0.0020, 1.0, 0.00001),
+    ("XAUUSD", 4000.0, 12.0, 1.0, 0.01),
+    ("BTCUSD", 63_700.0, 300.0, 0.01, 0.01),
+    ("US100.cash", 25_000.0, 80.0, 0.01, 0.01),
+])
+def test_stop_plus_commission_stays_inside_the_risk_and_paper_equals_live(symbol, entry, distance, tick_value, tick_size):
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+
+    class Mt5Specs(FakeBridge):
+        async def symbol_info(self, name):
+            return SimpleNamespace(trade_tick_value=tick_value, trade_tick_size=tick_size, volume_min=0.01,
+                                   volume_max=50.0, volume_step=0.01, point=tick_size, digits=5)
+
+    live = run(rm.RiskManager(conn(Mt5Specs(account=ACCOUNT))).calculate_position_size(symbol, distance, price=entry))
+    sig = SimpleNamespace(symbol=symbol, entry_price=entry, stop_loss=entry - distance)
+    account = {"initial_balance": 10_000.0, "balance": 10_000.0, "risk_pct": 1.0}
+    paper = M._calc_volume(SimpleNamespace(), account, sig, None, current_symbol=symbol, actual_entry=entry)
+    assert paper == pytest.approx(live)
+    per_lot = distance / tick_size * tick_value + commission_per_lot(symbol, entry)
+    assert 100.0 - 0.01 * per_lot < live * per_lot <= 100.0 * (1 + 1e-6)  # the largest lot inside 1 %
 
 
 def test_paper_refuses_a_minimum_lot_above_the_limit():
