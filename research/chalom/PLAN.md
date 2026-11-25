@@ -110,3 +110,6 @@ fixed-point costs in old years; weak statistics of many rules at once (Bonferron
   result: no evidence that a close-based stop helps these rules.
 - The frozen basket (4 pairs, R2 and R3 on US100 and US500) was simulated with the bot's position rule: one index position at a
   time (correlation 0.95), so 72 trades and +1.0 R over the test, against +8.9 R for R2 pooled.
+- Correction (2026-11-25): that +1.0 R came from the order of the frames (US100 served before US500 on the same day). US500 first gives
+  +3.0 R, a random order +2.0 R on average (0.85 to 3.44): the sentence stays "too small", the figure was not robust. Hand recomputation of
+  R2 in plain pandas matched the engine on 57 of 60 and 59 of 60 trades (max 0.009 R): units are right, see `../juan_audit/`.

@@ -45,7 +45,7 @@ Conditions écrites à l'avance : 100 trades, p < 0,05 / 11 avec trades groupés
 3. **Concentration** : 2024 = +0,135 R sur 47 trades (R2) ; 2025 et 2026 ≈ +0,01 et +0,03 R. 2022 est négatif (−0,32 R) : elles perdent en marché baissier.
 4. **Sans les 10 meilleurs trades** : +0,032 R et +0,026 R (toujours positif, mais mince).
 5. **Deflated Sharpe** : avec 11 essais (ceux de cette étude seule) 0,13 ; avec 2 essais 0,83. Il faut donc 1 ou 2 essais au total pour qu'il passe, or nous en avons fait plus de 5 000.
-6. **Dans l'esprit du bot** : sous la règle des positions du bot (une position à la fois sur des indices corrélés), le panier gelé donne **+1,0 R sur 72 trades** en 3 ans, pas +8,9 R. Aucun challenge FTMO n'aurait été réussi à 0,5 % ou 1 % de risque (0 % des départs, 100 % « non terminés » : trop peu de trades).
+6. **Dans l'esprit du bot** : sous la règle des positions du bot (une position à la fois sur des indices corrélés), le panier gelé donne **+1,0 R sur 72 trades** en 3 ans, pas +8,9 R. **Correction du 25/11/2026 : ce +1,0 R dépend de l'ordre du fichier (US100 servi avant US500 le même jour). US500 d'abord : +3,0 R ; tirage au sort : +2,0 R en moyenne (0,85 à 3,44), voir `../juan_audit/REPORT.md`. Reste trop petit.** Aucun challenge FTMO n'aurait été réussi à 0,5 % ou 1 % de risque (0 % des départs, 100 % « non terminés » : trop peu de trades).
 7. **Le risque FTMO** : stop à 3 ATR (4,9 % du prix sur US100, 3,3 % sur US500), soit une position de 20 à 30 % du compte à 1 % de risque, environ 40 trades par an au total : on ne peut pas atteindre +10 % en un challenge avec cet effet.
 
 ## Test S : stop sur clôture de bougie (15 règles existantes, lues, jamais modifiées)

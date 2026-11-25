@@ -1,0 +1,46 @@
+# Unités des backtests et JUAN_SWING_FIB (25/11/2026)
+
+Lecture seule : aucune stratégie, aucun fichier du bot modifié. Demande : vérifier les unités (« tu te trompes sur tes unités »).
+
+## 1. Unités : dollars par point et par lot (18 symboles, MT5 en direct, `units.py`)
+Moteur, validateur et Paper : même valeur que MT5 à 0 % près sur 12 symboles, jusqu'à +1,6 % (USDCAD) ; Paper +2,7 % sur EURJPY,
+GBPJPY, AUDJPY. Aucune erreur de facteur 10 ou 100. (Les valeurs de secours du Live diffèrent pour BTCUSD ×100 et USDCAD +42 %, mais ne
+servent que si MT5 ne répond pas, et réduisent le lot.)
+
+## 2. Chalom refait à la main (`hand_chalom.py`, pandas seul, sans le moteur)
+US100 : 57 jours communs sur 60, écart max 0,004 R. US500 : 59 sur 60, 0,009 R. L'unité est juste, mais **1 R Chalom = 3 ATR = 1 126 points
+de Nasdaq** (213 sur US500) : un gain moyen de 264 points ne vaut que 0,25 R. Pour JUAN, 1 R sur US100 vaut quelques centaines de points.
+
+**Le « +1,0 R en 3 ans » de mon rapport était fragile** : quand US100 et US500 donnent un signal le même jour, une seule position est prise ;
+j'avais pris US100 (ordre du fichier). US500 d'abord : +3,0 R ; tirage au sort : +2,0 R en moyenne (0,85 à 3,44) (`tie_chalom.py`). Toujours trop
+petit pour un challenge.
+
+## 3. Le vrai écart d'unité trouvé : la taille du lot dans le validateur et le BacktestEngine
+Le Live et le Paper calculent le lot sur un stop d'au moins `MIN_SL_PIPS` (15 pips sur EURUSD, 5 $ sur l'or…) et sans plafond de lot. Le
+validateur divise par le stop réel, sans plancher, avec un maximum de 2 lots, et sans la commission. Sur JUAN, **44 % des trades ont un stop
+plus serré que ce plancher**. Exemple : AUDJPY du 04/11/2026, stop de 3,5 pips : +51,6 R et +2 254 $ dans le validateur, +8,6 R du compte en
+Live. Le signe du résultat change pour US500, USDJPY (+31 R brut, −17 R du compte) et l'or (−7 brut, +28 R du compte).
+
+## 4. JUAN_SWING_FIB
+| | Trades | Gagnants | Résultat |
+|---|---|---|---|
+| Live (fermés, depuis le 16/11) | 7 | 2 | −25 $, −0,12 R |
+| Live (3 ouverts le 25/11, 16:05 UTC) | 3 | | +6,2 R latents (BTC +5,1) |
+| Paper (06/11 au 25/11) | 13 | 5 | **+1 361 $, +30,3 R** (or +14,7, argent +9,4, GBPJPY +6,8, EURUSD +6,0) |
+| Rejeu du validateur, mêmes bougies FTMO | | | retrouve les trades : or +13,98 R (réel +14,67), EURUSD +5,81 (+5,99), UKOIL −1,06 (−1,03) |
+| **Backtest 4,3 ans, bougies FTMO, 18 symboles** | 3 850 | 16 % | **−300 R du compte** (−0,078 R par trade ; aucune preuve d'un gain, p = 0,98) |
+| Même chose avec la règle du compte (3 positions, corrélation, 1 par symbole, ordre du Live) | 1 295 | 15 % | **−128 R** (−0,10 R par trade) ; 40 ordres au hasard : 0 % positifs (−206 à −34) |
+
+Par année (R du compte, toutes les positions) : 2022 −4, 2023 −191, 2024 −44, 2025 **+34**, 2026 −96. Sans les 10 meilleurs trades : −484 R.
+
+Une journée à +3 R arrive **71 à 76 fois en 4 ans** (sur ~650 jours de trading) : c'est vrai, et cela ne rend pas la stratégie gagnante, car
+84 % des trades perdent environ 1 R. Une fenêtre de 19 jours à +13,6 % (le Paper) arrive dans 5 % des cas, une à −5 % ou pire dans 35 %.
+Challenge phase 1 (un départ par mois, P&L réalisé seulement, 46 départs, risque divisé par deux sous le capital) : 10 réussis à 1 %, 7 à 0,5 %, le reste échoue.
+
+## 5. Limites
+- Par symbole, le validateur attend 4 h après une sortie et ne prend pas un second signal tant qu'il est en position ; le compte est
+  simulé après coup. Ni filtre de sentiment, ni news, ni limite de trades par heure.
+- Coûts : spread fixe du moteur, commission 6 $, swaps. Stop et objectif dans la même bougie : stop.
+- H1 et H4 refaits à partir du M15 FTMO, identiques à ceux de MT5 (écart 0) ; D1 lu chez MT5.
+- JUAN est gelé, rien n'a été choisi à partir de ces résultats. Les trois semaines du Paper font partie des 4 ans.
+- `fetch_bars.py` lit les bougies par le pont ; `longrun.py` tourne dans l'image du bot (réseau coupé) avec les montages indiqués dedans.
