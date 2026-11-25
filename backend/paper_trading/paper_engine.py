@@ -425,7 +425,7 @@ class PaperTradingEngine:
         metadata = signal.get("signal_metadata", {}) or {}
         reasons  = signal.get("signal_reasons", []) or []
 
-        commission_open = round(commission_per_lot(symbol) * volume / 2, 2)
+        commission_open = round(commission_per_lot(symbol, entry) * volume / 2, 2)
         now_iso = datetime.now(timezone.utc).isoformat()
 
         doc = {
@@ -506,7 +506,7 @@ class PaperTradingEngine:
         volume   = pos["volume"]
         strategy = pos.get("strategy", "UNKNOWN")
 
-        commission_close = round(commission_per_lot(symbol) * volume / 2, 2)
+        commission_close = round(commission_per_lot(symbol, exit_price) * volume / 2, 2)
         gross_profit     = _calc_profit(entry, exit_price, action, volume, symbol)
         pips             = _calc_pips(entry, exit_price, action, symbol)
         # The opening half already left the balance when the position opened.

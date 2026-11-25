@@ -663,7 +663,6 @@ class StrategyValidator:
         half_spread = spec["spread"] * pip / 2.0
         # Expected value of the engine's uniform(0, max) slippage; deterministic on purpose.
         slippage = spec["slippage"] * pip / 2.0
-        commission = commission_per_lot(symbol)
 
         trades: List[Dict[str, Any]] = []
         capital = INITIAL_CAPITAL
@@ -875,7 +874,7 @@ class StrategyValidator:
                 "pip": pip,
                 # Exit costs: the other half of the spread, slippage, round-trip commission.
                 "exit_cost": half_spread + slippage,
-                "commission": commission * lots,
+                "commission": commission_per_lot(symbol, entry) * lots,
                 # Exits a signal may ask for: LONDON_BREAKOUT_XAU, the only one so far.
                 "breakeven_r": sig.metadata.get("breakeven_r"),
                 "exit_server_time": sig.metadata.get("exit_server_time"),

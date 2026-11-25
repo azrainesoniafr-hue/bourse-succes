@@ -2214,6 +2214,55 @@ def test_paper_trade_profit_matches_the_balance_change(monkeypatch):
     assert balance - 10_000.0 == pytest.approx(trade["profit"])
 
 
+def test_bitcoin_pays_its_commission_on_the_price_in_paper_and_backtests(monkeypatch):
+    """Account deals, 2026-11-25: 0.0325 % of the price a side. Paper and the backtests charged $6 a lot."""
+    from paper_trading import paper_engine
+    from paper_trading.paper_engine import PaperTradingEngine as Engine
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation import validator
+
+    cfg = config(enable_spread=False, enable_slippage=False, enable_swap=False)
+    position = long_position(symbol="BTCUSD", entry_price=60_000.0, stop_loss=59_000.0, take_profit=61_200.0)
+    trade, _ = engine()._close_position_realistic(position, 61_200.0, pd.Timestamp("2024-01-09"), "take_profit", cfg)
+    assert trade.commission_cost == pytest.approx(39.0)
+
+    monkeypatch.setattr(paper_engine, "_ticket_initialized", True)
+    eng = Engine()
+    db = {
+        eng.COL_ACCOUNTS: _PaperColl([{"account_id": "a", "balance": 10_000.0}]),
+        eng.COL_POSITIONS: _PaperColl(),
+        eng.COL_TRADES: _PaperColl(),
+    }
+    signal = {"symbol": "BTCUSD", "action": "BUY", "entry_price": 60_000.0, "stop_loss": 59_000.0,
+              "take_profit": 61_200.0, "volume": 1.0, "strategy": "T"}
+    pos = run(eng.open_position(db, "a", signal))
+    closed = run(eng.close_position(db, pos["ticket"], 61_200.0, "TP", account_id_hint="a"))
+    assert closed["commission"] == pytest.approx(19.50 + 19.89)  # half on the entry price, half on the exit price
+    assert closed["profit"] == pytest.approx(1_200.0 - 39.39)
+
+    asked = []
+    monkeypatch.setattr(validator, "commission_per_lot", lambda s, price=0.0: asked.append((s, price)) or 40.0)
+    idx = pd.date_range("2025-03-03", periods=validator.WARMUP_BARS + 6, freq="15min", tz="UTC")
+    df = pd.DataFrame({"open": 60_000.0, "high": 60_001.0, "low": 59_999.0, "close": 60_000.0, "volume": 0.0}, index=idx)
+    df.iloc[-2, df.columns.get_loc("low")] = 58_000.0
+
+    class BuyOnce:
+        symbol = "BTCUSD"
+        done = False
+
+        def analyze(self, df, **kwargs):
+            if BuyOnce.done:
+                return StrategySignal(signal=Signal.HOLD, confidence=0)
+            BuyOnce.done = True
+            return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=60_000.0, stop_loss=59_000.0,
+                                  take_profit=63_000.0)
+
+    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+    trades = validator.StrategyValidator()._simulate(strategy=BuyOnce(), df_m15=df, strategy_name="TEST",
+                                                     runtime_context=context, symbol="BTCUSD")
+    assert len(trades) == 1 and asked == [("BTCUSD", pytest.approx(60_000.0, abs=10.0))]
+
+
 def test_usdchf_fallback_pip_value_is_not_undersized():
     from trading.risk_manager import FALLBACK_SYMBOL_SPECS
 

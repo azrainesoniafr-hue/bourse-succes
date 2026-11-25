@@ -63,9 +63,8 @@ SYMBOL_EXECUTION: Dict[str, Dict[str, float]] = {
 
 DEFAULT_EXECUTION = {"spread_pips": 1.5, "slippage_pips": 0.5, "pip_size": 0.0001, "pip_value_per_lot": 10.0}
 
-# Round-trip commission. Measured on one real forex deal (0.01 lot: -0.03 per side, rounded).
-# Metals, oil and crypto have no deal on the account yet: same figure assumed.
-# Cash indices assumed free (third-party sources agree, no deal to confirm).
+# Round-trip commission, against the account's deals of August to November 2026: forex about $5 (6 is kept),
+# US100, US500 and UKOIL free (oil keeps 6). Metals, USOIL and US30 have no deal yet: assumed.
 COMMISSION_PER_LOT = 6.0
 
 
@@ -74,7 +73,7 @@ BTC_COMMISSION_RATE = 0.00065
 
 
 def commission_per_lot(symbol: str, price: float = 0.0) -> float:
-    """Round trip, dollars. Only the sizing passes the price: without it BTC keeps the flat figure."""
+    """Round trip, dollars. Without the price (closed studies in research/) BTC keeps the flat figure."""
     if price > 0 and symbol.upper().startswith("BTC"):
         return price * BTC_COMMISSION_RATE
     return 0.0 if symbol.endswith(".cash") and "OIL" not in symbol else COMMISSION_PER_LOT
@@ -1015,7 +1014,8 @@ class BacktestEngine:
 
         pips = price_diff / pip_value
         pnl = pips * position["lot_size"] * pip_value_per_lot
-        commission = commission_per_lot(symbol) * position["lot_size"] if config.enable_commission else 0.0
+        commission = (commission_per_lot(symbol, position["entry_price"]) * position["lot_size"]
+                      if config.enable_commission else 0.0)
         pnl -= commission
         swap = swap_amount(
             symbol, direction, position["lot_size"], position["entry_time"], exit_time, position["entry_price"]
