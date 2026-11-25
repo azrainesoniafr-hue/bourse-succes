@@ -1,0 +1,21 @@
+{
+ "IS": {
+  "pairs": 101,
+  "mean_diff": 0.015901178954429822,
+  "share_soft_better": 0.6633663366336634,
+  "t": 3.46584804295398,
+  "p_two_sided": 0.0007802505090677857
+ },
+ "VAL": {
+  "pairs": 97,
+  "mean_diff": 0.01735356614212379,
+  "share_soft_better": 0.6494845360824743,
+  "t": 3.232399738944144,
+  "p_two_sided": 0.001682788724830085
+ },
+ "pairs_positive_both": 51,
+ "pairs": 105,
+ "sign_test_IS_p": 0.0016104949343992638,
+ "sign_test_VAL_p": 0.005408952812909313,
+ "global_yes": false
+}

@@ -1,0 +1,250 @@
+{
+ "test_window": [
+  "2023-11-12",
+  "2026-10-31"
+ ],
+ "n_trials": 5560,
+ "rules": [
+  {
+   "name": "R2 CHALOM_CREUX",
+   "n": 120,
+   "exp": 0.07432245563694752,
+   "p": 0.019778055107672363,
+   "t": 2.088057005644647,
+   "win": 0.7333333333333333,
+   "max_dd_r": 2.335242914314784,
+   "sharpe": 1.1463153161323303,
+   "pf": 1.7215834054773729,
+   "net_r": 8.918694676433702,
+   "sr_daily": 0.07221107739406032,
+   "n_days": 775,
+   "skew": -0.18064644106770109,
+   "kurt": 27.27884999742164,
+   "dsr_test": 1.3557261460612383e-07,
+   "dsr_all": 5.419851346714381e-32,
+   "replication": {
+    "symbols": [
+     "US30"
+    ],
+    "n": 77,
+    "exp": 0.03839585213788115,
+    "p": 0.20667429224556058
+   },
+   "cross_source_same_symbols": {
+    "n": 149,
+    "exp": 0.0659770299950041
+   },
+   "after_publication": {
+    "n": 57,
+    "exp": 0.04283188063135854
+   },
+   "T1": true,
+   "T2": true,
+   "T2_applicable": true,
+   "T3_dsr": false,
+   "by_symbol_test": {
+    "US100": {
+     "n": 60,
+     "exp": 0.02381498933071524
+    },
+    "US500": {
+     "n": 60,
+     "exp": 0.12482992194317981
+    }
+   },
+   "by_year_test": {
+    "2023": {
+     "n": 4,
+     "exp": 0.275
+    },
+    "2024": {
+     "n": 47,
+     "exp": 0.135
+    },
+    "2025": {
+     "n": 31,
+     "exp": 0.014
+    },
+    "2026": {
+     "n": 38,
+     "exp": 0.027
+    }
+   },
+   "verdict": "candidate",
+   "challenge": [
+    {
+     "risk": 0.5,
+     "p_phase1": 0.0,
+     "p_passed": 0.0,
+     "median_days_to_pass": null,
+     "p_daily_loss": 0.0,
+     "p_max_loss": 0.0,
+     "p_kill_global": 0.0,
+     "p_unfinished": 1.0
+    },
+    {
+     "risk": 1.0,
+     "p_phase1": 0.0,
+     "p_passed": 0.0,
+     "median_days_to_pass": null,
+     "p_daily_loss": 0.0,
+     "p_max_loss": 0.0,
+     "p_kill_global": 0.0,
+     "p_unfinished": 1.0
+    }
+   ]
+  },
+  {
+   "name": "R3 CHALOM_CREUX_KER",
+   "n": 67,
+   "exp": 0.10455687629807069,
+   "p": 0.029042734698419028,
+   "t": 1.936985386801638,
+   "win": 0.7014925373134329,
+   "max_dd_r": 3.484252076977007,
+   "sharpe": 1.1203774808207445,
+   "pf": 1.9674133279522237,
+   "net_r": 7.005310711970736,
+   "sr_daily": 0.07057714735163638,
+   "n_days": 775,
+   "skew": 0.5137030906797535,
+   "kurt": 39.303102700812914,
+   "dsr_test": 6.528689861660754e-08,
+   "dsr_all": 1.9017380586303262e-30,
+   "replication": {
+    "symbols": [
+     "US30"
+    ],
+    "n": 41,
+    "exp": 0.0233372465852831,
+    "p": 0.359793349906509
+   },
+   "cross_source_same_symbols": {
+    "n": 69,
+    "exp": 0.0989851467857041
+   },
+   "after_publication": {
+    "n": 35,
+    "exp": 0.11960971601999637
+   },
+   "T1": true,
+   "T2": true,
+   "T2_applicable": false,
+   "T3_dsr": false,
+   "by_symbol_test": {
+    "US100": {
+     "n": 34,
+     "exp": 0.06769106211977968
+    },
+    "US500": {
+     "n": 33,
+     "exp": 0.14253983636055234
+    }
+   },
+   "by_year_test": {
+    "2023": {
+     "n": 2,
+     "exp": 0.275
+    },
+    "2024": {
+     "n": 23,
+     "exp": 0.166
+    },
+    "2025": {
+     "n": 17,
+     "exp": -0.047
+    },
+    "2026": {
+     "n": 25,
+     "exp": 0.137
+    }
+   },
+   "verdict": "candidate (replication not applicable)",
+   "challenge": [
+    {
+     "risk": 0.5,
+     "p_phase1": 0.0,
+     "p_passed": 0.0,
+     "median_days_to_pass": null,
+     "p_daily_loss": 0.0,
+     "p_max_loss": 0.0,
+     "p_kill_global": 0.0,
+     "p_unfinished": 1.0
+    },
+    {
+     "risk": 1.0,
+     "p_phase1": 0.0,
+     "p_passed": 0.0,
+     "median_days_to_pass": null,
+     "p_daily_loss": 0.0,
+     "p_max_loss": 0.0,
+     "p_kill_global": 0.0,
+     "p_unfinished": 1.0
+    }
+   ]
+  }
+ ],
+ "basket": {
+  "0.5": {
+   "taken": 72,
+   "status": "ok",
+   "end_pct": 0.5,
+   "net_r": 1.0,
+   "refused": {
+    "correlated symbol open": 76,
+    "symbol already held": 39
+   },
+   "months": 33,
+   "months_up_pct": 60.6,
+   "worst_month_r": -1.03
+  },
+  "1.0": {
+   "taken": 72,
+   "status": "ok",
+   "end_pct": 1.0,
+   "net_r": 1.0,
+   "refused": {
+    "correlated symbol open": 76,
+    "symbol already held": 39
+   },
+   "months": 33,
+   "months_up_pct": 60.6,
+   "worst_month_r": -1.03
+  },
+  "position_rule_only_1pct": {
+   "trades": 72,
+   "exp": 0.013860268318650677,
+   "p": 0.3852289784754476
+  }
+ },
+ "frozen_pairs": [
+  {
+   "rule": "CHALOM_CREUX",
+   "symbol": "US100",
+   "IS_t": 1.86,
+   "IS_exp": 0.065,
+   "VAL_exp": 0.089
+  },
+  {
+   "rule": "CHALOM_CREUX",
+   "symbol": "US500",
+   "IS_t": 2.03,
+   "IS_exp": 0.073,
+   "VAL_exp": 0.058
+  },
+  {
+   "rule": "CHALOM_CREUX_KER",
+   "symbol": "US100",
+   "IS_t": 1.79,
+   "IS_exp": 0.1,
+   "VAL_exp": 0.045
+  },
+  {
+   "rule": "CHALOM_CREUX_KER",
+   "symbol": "US500",
+   "IS_t": 3.2,
+   "IS_exp": 0.15,
+   "VAL_exp": 0.048
+  }
+ ]
+}

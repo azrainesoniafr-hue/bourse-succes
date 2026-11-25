@@ -1,0 +1,12 @@
+{
+ "opened_at": "2026-11-25T14:44:20.527739+00:00",
+ "rules_passing_stage1": [
+  "R2 CHALOM_CREUX",
+  "R3 CHALOM_CREUX_KER"
+ ],
+ "test_window": [
+  "2023-11-12",
+  "2026-10-31"
+ ],
+ "n_trials_dsr": 5560
+}

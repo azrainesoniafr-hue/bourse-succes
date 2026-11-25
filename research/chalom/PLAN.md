@@ -95,3 +95,18 @@ consistency of entry times where both exist. No result file is opened before `te
 Members chose their rules after seeing 2024-2026; FTMO replication symbols were in earlier screens (with other rules);
 fixed-point costs in old years; weak statistics of many rules at once (Bonferroni); one position per symbol; HistData
 2023 has gaps.
+
+## Deviations and corrections (written 2026-11-25, after the runs)
+- Before the checks, a smoke test on a short IS slice (2016 to 2018) printed expectancies of R1, R2, R3, R5, R7, R8, R9 on
+  US100 and EURUSD. No rule was changed because of those numbers; two bugs found by it were fixed (R7 required 09:30 to be
+  the first bar of the New York date, never true; the same condition in R4). No other rule changed after.
+- R4 placebo: 300 draws instead of 1 000 (one-minute bars, 1.4 to 5 M per symbol).
+- R7 disabled the news block at 10:00 New York, which the engine applies to entries near 10:00, otherwise the rule
+  never trades. R4 keeps the engine's block.
+- **Test S was mis-measured as pre-registered.** R of the soft-stop version was taken in units of the hard stop, twice as far,
+  so sizes are halved: a losing rule loses half as much per trade and "improves" mechanically. In the rule's own stop unit
+  (2 x soft R), the mean difference is -0.004 R (IS, p 0.14) and -0.004 R (VAL, p 0.20), and 33 % and 43 % of pairs do
+  better. The pre-registered gate also failed (VAL sign test p 0.0054 against 0.0045). The +0.016 R first measured is not a
+  result: no evidence that a close-based stop helps these rules.
+- The frozen basket (4 pairs, R2 and R3 on US100 and US500) was simulated with the bot's position rule: one index position at a
+  time (correlation 0.95), so 72 trades and +1.0 R over the test, against +8.9 R for R2 pooled.
