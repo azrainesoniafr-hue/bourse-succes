@@ -242,6 +242,8 @@ class PaperPositionMonitor:
         self._research_exit_seen: Dict[Any, Any]         = {}   # ticket -> last bar the rule exit was read on
         self._gap_tries:          Dict[Any, int]         = {}   # ticket -> failed reads of the gap's bars
         self._executed_at:        Dict[Any, datetime]    = {}   # (account, strategy, symbol, side) -> last execution
+        self._followed_at:        Dict[Any, datetime]    = {}   # (account, strategy, symbol, side, gate) -> last followed
+        self._followed_checked:   float                  = 0.0  # monotonic time of the last _resolve_followed
 
     def set_dependencies(self, db, mt5_conn) -> None:
         # None keeps the current value: losing the db stops every stop-loss check, silently.
@@ -290,6 +292,7 @@ class PaperPositionMonitor:
         while self._running:
             try:
                 await self._check_all_positions()
+                await self._resolve_followed(self._db)
 
                 now = time.monotonic()
                 if now - self._last_signal_check >= self.SIGNAL_INTERVAL:
@@ -305,6 +308,8 @@ class PaperPositionMonitor:
 
     # ── Dedicated paper signal log collection ────────────────────────────────
     PAPER_SIGNAL_COL = "paper_signal_logs"
+    SIGNAL_OUTCOMES_COL = "paper_signal_outcomes"   # read by forward_test.signal_outcomes
+    FOLLOW_EVERY = 300   # seconds between two passes of _resolve_followed
     MOMENTUM_REBALANCE_COL = "paper_momentum_rebalance"  # FIX 4: track rebalance dates
 
     async def _log_paper_signal(
@@ -814,6 +819,7 @@ class PaperPositionMonitor:
                             f"Rejected: {entry_block}", reasons,
                             timeframes=sig_timeframes,
                         )
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "news")
                         continue
 
                     # ── BUY / SELL: duplicates as live (signal_validator.duplicate_window): the same strategy,
@@ -838,6 +844,7 @@ class PaperPositionMonitor:
                             False, f"Position already open on {symbol} (DB check)", reasons,
                             timeframes=sig_timeframes,
                         )
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "position_open")
                         continue
                     # The live rule, applied to each account on its own (owner, 2026-11-11): at most
                     # 3 positions open, 2 JPY pairs, 1 GBP pair, no symbol correlated above 0.70.
@@ -849,6 +856,7 @@ class PaperPositionMonitor:
                             False, f"Rejected by the position rule: {rule['reason']}", reasons,
                             timeframes=sig_timeframes,
                         )
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "position_rule")
                         continue
 
 
@@ -927,6 +935,7 @@ class PaperPositionMonitor:
                                 reasons,
                                 timeframes=sig_timeframes,
                             )
+                            await self._follow_signal(db, account_id, strategy_name, symbol, signal, "sentiment", tick)
                             continue
                         volume_multiplier = sentiment["volume_multiplier"]
                     except Exception as e:
@@ -971,6 +980,7 @@ class PaperPositionMonitor:
                     position = await paper_engine.open_position(db, account_id, sig_data)
                     if position:
                         self._executed_at[sig_key] = datetime.now(timezone.utc)
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "taken", tick)
                         position.pop("_id", None)
                         acc_data = await paper_engine.get_account(db, account_id)
                         balance  = acc_data.get("balance", 0) if acc_data else 0
@@ -1561,6 +1571,97 @@ class PaperPositionMonitor:
         await self._close_and_notify(session, db, pos, price, f"{reason}_GAP" if late else reason, bid, ask,
                                      closed_at=from_server_time(at))
         return "closed"
+
+    async def _follow_signal(self, db, account_id: str, strategy_name: str, symbol: str, signal, gate: str,
+                             tick: Optional[Dict[str, float]] = None) -> None:
+        """Follow a BUY/SELL to its exit, taken or refused by a gate (news, position open, position rule, sentiment),
+        so the refused ones can be held against the taken ones (forward_test.signal_outcomes). Filled at the price of
+        the moment like a paper order; its exit is found later on M1 bars (_resolve_followed). Never stops the scan."""
+        try:
+            side = signal.signal.value
+            key = (account_id, strategy_name, symbol, side, gate)
+            now = datetime.now(timezone.utc)
+            last = self._followed_at.get(key)
+            if last and (now - last).total_seconds() < self.DUPLICATE_WINDOW:
+                return   # an M1 rule repeats a refused signal every minute: one trade, not fifteen
+            tick = tick or await self._get_tick(symbol, retries=1)
+            if not tick:
+                return
+            sign = 1 if side == "BUY" else -1
+            entry = float(tick["ask"] if sign > 0 else tick["bid"])
+            stop, target = float(signal.stop_loss or 0.0), float(signal.take_profit or 0.0)
+            if not stop or not target or (entry - stop) * sign <= 0 or (target - entry) * sign <= 0:
+                return   # the price is already past a level: paper would not open it either
+            self._followed_at[key] = now
+            meta = getattr(signal, "metadata", None) or {}
+            await db[self.SIGNAL_OUTCOMES_COL].insert_one({
+                "account_id": account_id, "strategy": strategy_name, "symbol": symbol, "action": side, "gate": gate,
+                "entry_price": entry, "stop_loss": stop, "initial_stop": stop, "take_profit": target,
+                "spread": max(float(tick["ask"]) - float(tick["bid"]), 0.0),
+                "signal_metadata": {k: meta[k] for k in ("breakeven_r", "exit_server_time") if meta.get(k)},
+                "opened_at": now.isoformat(),
+                # replayed from the next server-clock minute, as the gap replay does for positions
+                "next_bar": (pd.Timestamp(server_time(now)).floor("min") + pd.Timedelta(minutes=1)).isoformat(),
+                "closed_at": None,
+            })
+        except Exception as e:
+            logger.warning(f"[PAPER] Signal not followed ({strategy_name}/{symbol}/{gate}): {e}")
+
+    @staticmethod
+    def _followed_updates(docs: List[Dict], bars: "pd.DataFrame") -> List[tuple]:
+        """(id, fields to set) of followed signals over the symbol's closed M1 bars: replay_exit as the gap replay
+        (stop, target, breakeven, time exit; a rule's own exit is not replayed, for taken and refused alike).
+        R on the initial stop, spread paid, commission not."""
+        index = bars.index.tz_localize(None) if bars.index.tz is not None else bars.index
+        out = []
+        for d in docs:
+            mine = bars[index >= pd.Timestamp(d["next_bar"])]
+            if mine.empty:
+                continue
+            entry, sign = float(d["entry_price"]), (1 if d["action"] == "BUY" else -1)
+            risk = abs(entry - float(d["initial_stop"]))
+            hit = replay_exit(d, mine, float(d.get("spread", 0.0)))
+            if hit:
+                reason, price, at = hit
+                out.append((d["_id"], {"closed_at": from_server_time(at).isoformat(), "exit_price": float(price),
+                                       "exit_reason": reason, "r": round(sign * (float(price) - entry) / risk, 4)}))
+                continue
+            last = mine.index[-1].tz_localize(None) if mine.index.tz is not None else mine.index[-1]
+            fields: Dict[str, Any] = {"next_bar": (last + pd.Timedelta(minutes=1)).isoformat()}
+            be = (d.get("signal_metadata") or {}).get("breakeven_r")
+            best = mine["high"].max() - entry if sign > 0 else entry - (mine["low"].min() + float(d.get("spread", 0.0)))
+            if be and float(d["stop_loss"]) != entry and best >= be * risk:
+                fields["stop_loss"] = entry   # as replay_exit moves it: from the bar after the one that reached it
+            out.append((d["_id"], fields))
+        return out
+
+    async def _resolve_followed(self, db) -> None:
+        """Every FOLLOW_EVERY seconds: exits of the open followed signals, symbol by symbol, on the M1 bars closed
+        since their last pass."""
+        import time
+        from pymongo import UpdateOne
+
+        if db is None or time.monotonic() - self._followed_checked < self.FOLLOW_EVERY:
+            return
+        self._followed_checked = time.monotonic()
+        try:
+            col = db[self.SIGNAL_OUTCOMES_COL]
+            by_symbol: Dict[str, List[Dict]] = {}
+            for d in await col.find({"closed_at": None}).to_list(None):
+                by_symbol.setdefault(d["symbol"], []).append(d)
+            now = pd.Timestamp(server_time(datetime.now(timezone.utc)))
+            for symbol, docs in by_symbol.items():
+                first = min(pd.Timestamp(d["next_bar"]) for d in docs)
+                # shortcut: MT5 keeps about 70 days of M1; a signal open longer is replayed from what is left
+                count = min(int((now - first).total_seconds() // 60) + 3, 99_000)
+                df = await self._get_candles_long(symbol, 1, count)
+                if df is None or df.empty:
+                    continue   # next pass
+                updates = await asyncio.to_thread(self._followed_updates, docs, df)
+                if updates:
+                    await col.bulk_write([UpdateOne({"_id": i}, {"$set": f}) for i, f in updates], ordered=False)
+        except Exception as e:
+            logger.warning(f"[PAPER] Followed signals not resolved: {e}")
 
     @staticmethod
     def _bars_fresh(m1_cache: Dict[str, Any], symbol: str) -> bool:

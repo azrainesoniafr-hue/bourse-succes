@@ -2026,10 +2026,12 @@ def test_forward_report_ignores_trades_opened_before_the_freeze():
             return Cursor(self.rows)
 
     db = {"paper_accounts": Collection([{"strategy": "RSI", "initial_balance": 10000.0}]),
-          "paper_trades": Collection([{"strategy": "RSI", "profit": 10.0}])}
+          "paper_trades": Collection([{"strategy": "RSI", "symbol": "EURUSD", "profit": 10.0}]),
+          "strategy_validations": Collection([]), "paper_signal_outcomes": Collection([])}
     report = run(forward_report(db, now=datetime(2026, 12, 1, tzinfo=timezone.utc)))
     assert db["paper_trades"].query == {"opened_at": {"$gte": FORWARD_START}}
     assert report["strategies"][0]["trades"] == 1 and report["started"] is True
+    assert report["strategies"][0]["drift"] == {"trades": 0, "status": "no_backtest"} and report["signals"] == []
 
 
 def test_validation_never_reads_the_forward_period():
@@ -3097,3 +3099,106 @@ def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothin
     assert not run_with(passing, 0.01)["approved"]          # gains on shuffled prices: something looks ahead
     assert run_with(passing, None)["shuffled_prices_p_value"] is None
     assert not run_with(passing, None)["approved"]          # not run: not approved
+
+
+def test_validation_keeps_the_return_a_trade_for_the_drift_check():
+    t = pd.Timestamp("2024-03-01", tz="UTC")
+    trades = [{"entry_time": t, "exit_time": t, "return_pct": r, "pnl": r * 100, "entry_price": 1.1,
+               "stop_loss": 1.1, "take_profit": 1.2, "direction": "buy"} for r in (1.0, -1.0, 2.0)]
+    n, mean, sd = StrategyValidator._trade_controls(trades, _random_walk(days=10), "EURUSD")["return_per_trade"]
+    assert (n, mean, sd) == (3, pytest.approx(2 / 3, abs=1e-4), pytest.approx(np.std([1, -1, 2], ddof=1), abs=1e-4))
+
+
+def test_drift_holds_each_trade_against_its_own_pairs_backtest():
+    from strategy_validation.forward_test import drift
+
+    ref = {"EURUSD": (0.1, 1.0), "GBPUSD": (-0.2, 1.0)}
+    trades = lambda sym, ret, n: [{"symbol": sym, "profit": ret * 100.0}] * n   # % of a 10 000 $ account
+    assert drift(trades("EURUSD", 0.1, 10), 10_000.0, ref)["status"] == "waiting"
+    assert drift(trades("EURUSD", 0.1, 30), 10_000.0, ref)["status"] == "in_line"
+    worse = drift(trades("EURUSD", -0.5, 30), 10_000.0, ref)
+    assert worse["status"] == "worse" and worse["z"] == pytest.approx((-15 - 3) / np.sqrt(30), abs=0.01)
+    assert drift(trades("EURUSD", 0.5, 30), 10_000.0, ref)["status"] == "better"
+    mixed = drift(trades("EURUSD", 0.1, 15) + trades("GBPUSD", -0.2, 15) + trades("USDJPY", 9.0, 50), 10_000.0, ref)
+    assert (mixed["trades"], mixed["status"], mixed["z"]) == (30, "in_line", 0.0)   # USDJPY: no backtest, left out
+    assert mixed["expected"] == pytest.approx(-0.05)
+    assert drift(trades("USDJPY", 1.0, 40), 10_000.0, ref) == {"trades": 0, "status": "no_backtest"}
+
+
+def test_backtest_references_take_the_latest_usable_validation_under_the_registered_name():
+    from strategy_validation.forward_test import backtest_references
+
+    v = lambda name, sym, at, rpt: {"strategy_name": name, "symbol": sym, "validated_at": at,
+                                    "controls": {"return_per_trade": rpt}}
+    refs = backtest_references([
+        v("RSI_STRATEGY", "EURUSD", "2026-11-28", [200, 0.05, 1.1]),
+        v("RSI_STRATEGY", "EURUSD", "2026-11-27", [200, -0.3, 1.0]),
+        v("RSI_STRATEGY", "GBPUSD", "2026-11-27", [5, 0.2, 1.0]),      # too few trades
+        v("TJR_STRATEGY", "EURUSD", "2026-11-27", [100, 0.1, None]),   # no spread
+    ])
+    assert refs == {"RSI": {"EURUSD": (0.05, 1.1)}}
+
+
+def test_signal_outcomes_put_taken_first_and_refused_groups_after():
+    from strategy_validation.forward_test import signal_outcomes
+
+    docs = ([{"gate": "position_rule", "closed_at": "x", "r": r} for r in (2.0, -1.0, -1.0)]
+            + [{"gate": "taken", "closed_at": "x", "r": -1.0}, {"gate": "taken", "closed_at": None}]
+            + [{"gate": "sentiment", "closed_at": None}])
+    rows = signal_outcomes(docs)
+    assert [r["gate"] for r in rows] == ["taken", "position_rule", "sentiment"]
+    assert rows[0] == {"gate": "taken", "signals": 2, "open": 1, "closed": 1, "mean_r": -1.0, "win_rate": 0.0,
+                       "total_r": -1.0}
+    assert rows[1]["mean_r"] == 0.0 and rows[1]["win_rate"] == pytest.approx(33.3) and rows[1]["total_r"] == 0.0
+    assert rows[2]["closed"] == 0 and rows[2]["mean_r"] is None
+
+
+def test_followed_signals_exit_like_the_gap_replay():
+    from paper_trading.paper_monitor import PaperPositionMonitor as M, from_server_time
+
+    def m1(rows, start="2026-11-27 10:00"):
+        idx = pd.date_range(start, periods=len(rows), freq="1min", tz="UTC")   # bridge bars: server clock labelled UTC
+        return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+
+    buy = {"_id": 1, "action": "BUY", "entry_price": 1.1000, "stop_loss": 1.0990, "initial_stop": 1.0990,
+           "take_profit": 1.1020, "spread": 0.0001, "next_bar": "2026-11-27T10:01:00"}
+    sell = {"_id": 2, "action": "SELL", "entry_price": 1.1000, "stop_loss": 1.1030, "initial_stop": 1.1030,
+            "take_profit": 1.0980, "spread": 0.0002, "next_bar": "2026-11-27T10:01:00"}
+    bars = m1([(1.1, 1.1, 1.0980, 1.1),            # 10:00, before the signal: its low is not a stop
+               (1.1, 1.1005, 1.0995, 1.1), (1.1, 1.1021, 1.1000, 1.1)])
+    out = dict(M._followed_updates([buy, sell], bars))
+    assert out[1]["exit_reason"] == "TP" and out[1]["r"] == pytest.approx(2.0)
+    assert out[1]["closed_at"] == from_server_time(pd.Timestamp("2026-11-27 10:02")).isoformat()
+    assert out[2] == {"next_bar": "2026-11-27T10:03:00"}   # nothing hit: next pass from the next minute
+
+    sell_hit = m1([(1.0990, 1.0995, 1.0975, 1.0980)], "2026-11-27 10:03")
+    assert dict(M._followed_updates([{**sell, "next_bar": "2026-11-27T10:03:00"}], sell_hit))[2]["r"] == pytest.approx(2 / 3, abs=1e-4)
+
+    be = {**buy, "_id": 3, "take_profit": 1.1050, "signal_metadata": {"breakeven_r": 1.0}}
+    first = dict(M._followed_updates([be], m1([(1.1, 1.1012, 1.1001, 1.1010)], "2026-11-27 10:01")))
+    assert first[3] == {"next_bar": "2026-11-27T10:02:00", "stop_loss": 1.1000}
+    second = dict(M._followed_updates([{**be, **first[3]}], m1([(1.1005, 1.1006, 1.0999, 1.1)], "2026-11-27 10:02")))
+    assert second[3]["exit_reason"] == "SL" and second[3]["r"] == pytest.approx(0.0)   # out at the entry, R on the first stop
+
+
+def test_follow_signal_records_a_trade_once_per_window_and_not_past_its_levels():
+    from paper_trading.paper_monitor import PaperPositionMonitor
+
+    stored = []
+
+    class Coll:
+        async def insert_one(self, doc):
+            stored.append(doc)
+
+    db = {"paper_signal_outcomes": Coll()}
+    monitor = PaperPositionMonitor()
+    tick = {"bid": 1.1000, "ask": 1.1002}
+    sig = lambda side, sl, tp: SimpleNamespace(signal=SimpleNamespace(value=side), stop_loss=sl, take_profit=tp,
+                                               metadata={"breakeven_r": 1.0, "other": [1]})
+    asyncio.run(monitor._follow_signal(db, "A", "RSI", "EURUSD", sig("BUY", 1.0990, 1.1020), "position_rule", tick))
+    asyncio.run(monitor._follow_signal(db, "A", "RSI", "EURUSD", sig("BUY", 1.0990, 1.1020), "position_rule", tick))
+    asyncio.run(monitor._follow_signal(db, "A", "RSI", "EURUSD", sig("SELL", 1.0990, 1.0980), "sentiment", tick))  # stop below a sell
+    assert len(stored) == 1
+    doc = stored[0]
+    assert (doc["entry_price"], doc["spread"], doc["gate"], doc["closed_at"]) == (1.1002, pytest.approx(0.0002), "position_rule", None)
+    assert doc["signal_metadata"] == {"breakeven_r": 1.0} and doc["initial_stop"] == 1.0990

@@ -6,15 +6,19 @@ Only paper trades opened after that date count, and the rule below was written b
 existed. A strategy whose code changes is marked "modified": its count must restart with a new freeze.
 
 Refreeze, only after a deliberate strategy change:  python -m strategy_validation.forward_test --freeze
+
+Also reported: each strategy's drift against its backtest (drift), and what the paper signals refused by a gate
+became next to the taken ones (signal_outcomes).
 """
 import asyncio
 import hashlib
 import inspect
 import json
+import math
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from strategies.strategy_factory import StrategyFactory
 from .performance_calculator import compute_metrics, deflated_sharpe, run_permutation_test
@@ -26,6 +30,11 @@ MIN_TRADES = 30
 MAX_P_VALUE = 0.05
 MIN_DEFLATED_SHARPE = 0.95
 MIN_TRADES_FOR_SHARPE = 10
+
+# Drift (Discord list, point 7): paper held against the backtest of the same pairs, judged from 25 trades on.
+DRIFT_MIN_TRADES = 25
+DRIFT_Z = 1.96   # two-sided 5 %: about 1 strategy in 20 is flagged by chance
+SIGNAL_OUTCOMES = "paper_signal_outcomes"   # written by paper_monitor._follow_signal
 
 MANIFEST = Path(__file__).with_name("frozen_strategies.json")
 _FTMO_FILE = Path(__file__).resolve().parents[1] / "FTMO_SMC_ICT_BEST.py"
@@ -91,14 +100,71 @@ def strategy_report(name: str, trades: List[Dict[str, Any]], initial: float, n_t
     }
 
 
+def drift(trades: List[Dict[str, Any]], initial: float, reference: Dict[str, Tuple[float, float]]) -> Dict[str, Any]:
+    """Forward paper trades against what the backtest of the same pairs expects of them.
+
+    reference: symbol -> (mean, standard deviation) of the backtest's return a trade, in % of the capital with live's
+    lot, as paper sizes. Each trade is held against its own symbol's backtest, summed: z = (sum - expected) / sd.
+    Trades on a symbol without a backtest are left out."""
+    used = [(float(t.get("profit", 0.0)) / initial * 100.0, reference[t["symbol"]])
+            for t in trades if t.get("symbol") in reference]
+    if not used:
+        return {"trades": 0, "status": "no_backtest"}
+    n = len(used)
+    observed = sum(r for r, _ in used)
+    expected = sum(mean for _, (mean, _sd) in used)
+    sd = math.sqrt(sum(s * s for _, (_mean, s) in used))
+    z = (observed - expected) / sd if sd > 0 else 0.0
+    if n < DRIFT_MIN_TRADES:
+        status = "waiting"
+    else:
+        status = "worse" if z < -DRIFT_Z else "better" if z > DRIFT_Z else "in_line"
+    return {"trades": n, "mean": round(observed / n, 4), "expected": round(expected / n, 4), "z": round(z, 2),
+            "status": status}
+
+
+def backtest_references(validations: List[Dict[str, Any]]) -> Dict[str, Dict[str, Tuple[float, float]]]:
+    """Registered strategy name -> symbol -> (mean, sd) of the latest validation that has them."""
+    refs: Dict[str, Dict[str, Tuple[float, float]]] = {}
+    for v in sorted(validations, key=lambda v: str(v.get("validated_at", ""))):
+        n, mean, sd = ((v.get("controls") or {}).get("return_per_trade") or [0, None, None])
+        if n >= MIN_TRADES_FOR_SHARPE and mean is not None and sd:
+            refs.setdefault(StrategyFactory.resolve_name(v["strategy_name"]), {})[v["symbol"]] = (mean, sd)
+    return refs
+
+
+def signal_outcomes(docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Followed paper signals by gate: the taken ones against each reason paper refused the others for."""
+    groups: Dict[str, Dict[str, Any]] = {}
+    for d in docs:
+        g = groups.setdefault(d.get("gate", "?"), {"gate": d.get("gate", "?"), "signals": 0, "open": 0, "r": []})
+        g["signals"] += 1
+        if d.get("closed_at") is None:
+            g["open"] += 1
+        elif d.get("r") is not None:
+            g["r"].append(float(d["r"]))
+    rows = []
+    for g in groups.values():
+        r = g.pop("r")
+        g.update(closed=len(r), mean_r=round(sum(r) / len(r), 3) if r else None,
+                 win_rate=round(100.0 * sum(x > 0 for x in r) / len(r), 1) if r else None, total_r=round(sum(r), 2))
+        rows.append(g)
+    return sorted(rows, key=lambda g: (g["gate"] != "taken", -g["signals"]))
+
+
 async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     years = max((now - datetime.fromisoformat(FORWARD_START)).days / 365.25, 1 / 52)
     accounts = await db["paper_accounts"].find({}, {"strategy": 1, "initial_balance": 1}).to_list(None)
     trades = await db["paper_trades"].find(
         {"opened_at": {"$gte": FORWARD_START}},
-        {"strategy": 1, "profit": 1, "closed_at": 1},
+        {"strategy": 1, "symbol": 1, "profit": 1, "closed_at": 1},
     ).sort("closed_at", 1).to_list(None)
+    refs = backtest_references(await db["strategy_validations"].find(
+        {"controls.return_per_trade": {"$exists": True}},
+        {"strategy_name": 1, "symbol": 1, "validated_at": 1, "controls.return_per_trade": 1},
+    ).to_list(None))
+    followed = await db[SIGNAL_OUTCOMES].find({}, {"gate": 1, "closed_at": 1, "r": 1, "_id": 0}).to_list(None)
 
     by_strategy: Dict[str, List[Dict[str, Any]]] = {a.get("strategy", ""): [] for a in accounts}
     for t in trades:
@@ -107,17 +173,20 @@ async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
     frozen = load_manifest()
 
     def build() -> List[Dict[str, Any]]:  # bootstrap and file hashes: keep the event loop free
-        rows = [
-            strategy_report(name, rows_, initial.get(name, 10_000.0), max(len(by_strategy), 2), years, frozen)
-            for name, rows_ in by_strategy.items()
-        ]
+        rows = []
+        for name, rows_ in by_strategy.items():
+            row = strategy_report(name, rows_, initial.get(name, 10_000.0), max(len(by_strategy), 2), years, frozen)
+            row["drift"] = drift(rows_, initial.get(name, 10_000.0), refs.get(name, {}))
+            rows.append(row)
         return sorted(rows, key=lambda r: (-r["trades"], r["strategy"]))
 
     return {
         "forward_start": FORWARD_START,
         "started": now >= datetime.fromisoformat(FORWARD_START),
         "rule": {"min_trades": MIN_TRADES, "max_p_value": MAX_P_VALUE, "min_deflated_sharpe": MIN_DEFLATED_SHARPE},
+        "drift_rule": {"min_trades": DRIFT_MIN_TRADES, "z": DRIFT_Z},
         "strategies": await asyncio.to_thread(build),
+        "signals": signal_outcomes(followed),
     }
 
 

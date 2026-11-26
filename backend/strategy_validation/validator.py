@@ -1062,7 +1062,11 @@ class StrategyValidator:
             by_year.setdefault(pd.Timestamp(trade["entry_time"]).year, []).append(float(trade["return_pct"]))
         year_means = [np.mean(v) for v in by_year.values() if len(v) >= 10]
         pnl = sorted(float(trade["pnl"]) for trade in trades)
+        returns = np.array([float(trade["return_pct"]) for trade in trades])
         out: Dict[str, Any] = {
+            # What the forward trades are held against (forward_test.drift): % of the capital a trade, live's lot.
+            "return_per_trade": [len(returns), _finite(returns.mean()) if len(returns) else None,
+                                 _finite(returns.std(ddof=1)) if len(returns) > 1 else None],
             "years": {str(y): [len(v), round(float(np.mean(v)), 6)] for y, v in sorted(by_year.items())},
             "years_positive_share": round(float(np.mean([m > 0 for m in year_means])), 4) if year_means else 0.0,
             "without_best5_pnl": round(sum(pnl[:-5]), 2) if len(pnl) > 5 else 0.0,

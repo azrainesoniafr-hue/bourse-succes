@@ -64,6 +64,14 @@ import {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+const GATE_LABELS = {
+  taken: "Taken",
+  news: "Refused: news",
+  position_open: "Refused: position already open",
+  position_rule: "Refused: position rule (max 3, JPY, GBP, correlation)",
+  sentiment: "Refused: sentiment",
+};
+
 function fmt(val, digits = 2, fallback = "—") {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
@@ -530,6 +538,11 @@ export default function StrategyValidation() {
               Paper trades opened since {new Date(forward.forward_start).toLocaleDateString()}, strategies frozen.
               Passes with at least {forward.rule.min_trades} trades, a profit, p &lt; {forward.rule.max_p_value} and
               Deflated Sharpe ≥ {forward.rule.min_deflated_sharpe}. Changing a strategy or resetting its account restarts its count.
+              {forward.drift_rule && (
+                <> &quot;vs backtest&quot; holds each trade against its own pair&apos;s backtest (% of the capital a trade, same lot rule),
+                  judged from {forward.drift_rule.min_trades} trades: beyond z = ±{forward.drift_rule.z}, paper does not trade like
+                  the backtest (about 1 strategy in 20 by chance).</>
+              )}
             </p>
           </CardHeader>
           <CardContent>
@@ -545,6 +558,7 @@ export default function StrategyValidation() {
                     <TableHead className="text-slate-400 text-right">p</TableHead>
                     <TableHead className="text-slate-400 text-right">Deflated</TableHead>
                     <TableHead className="text-slate-400 text-center">Status</TableHead>
+                    <TableHead className="text-slate-400 text-center">vs backtest</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -565,11 +579,59 @@ export default function StrategyValidation() {
                         {row.status === "not_proven" && <span className="text-amber-400">Not proven</span>}
                         {row.status === "modified" && <span className="text-red-400">Modified since freeze</span>}
                       </TableCell>
+                      <TableCell
+                        className="text-center text-xs"
+                        title={row.drift?.mean != null
+                          ? `${row.drift.trades} trades: ${fmt(row.drift.mean, 3)} % a trade, backtest expects ${fmt(row.drift.expected, 3)} %`
+                          : undefined}
+                      >
+                        {!row.drift && <span className="text-slate-500">—</span>}
+                        {row.drift?.status === "no_backtest" && <span className="text-slate-500">no backtest</span>}
+                        {row.drift?.status === "waiting" && <span className="text-slate-400">{row.drift.trades}/{forward.drift_rule.min_trades}</span>}
+                        {row.drift?.status === "in_line" && <span className="text-emerald-400">In line (z {fmt(row.drift.z)})</span>}
+                        {row.drift?.status === "worse" && <span className="text-red-400">Worse (z {fmt(row.drift.z)})</span>}
+                        {row.drift?.status === "better" && <span className="text-amber-400">Better (z {fmt(row.drift.z)})</span>}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
             </div>
+            {forward.signals?.length > 0 && (
+              <div className="mt-4">
+                <p className="text-xs text-slate-400 mb-2">
+                  Paper signals followed to their exit on M1 bars: taken, or refused by a gate. R on the initial stop,
+                  spread paid, commission not; stop, target, breakeven and time exits only, for both. A refused group
+                  that does better than the taken one means that gate costs money.
+                </p>
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-slate-700">
+                      <TableHead className="text-slate-400">Signals</TableHead>
+                      <TableHead className="text-slate-400 text-right">Followed</TableHead>
+                      <TableHead className="text-slate-400 text-right">Closed</TableHead>
+                      <TableHead className="text-slate-400 text-right">Mean R</TableHead>
+                      <TableHead className="text-slate-400 text-right">Win %</TableHead>
+                      <TableHead className="text-slate-400 text-right">Total R</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {forward.signals.map((g) => (
+                      <TableRow key={g.gate} className="border-slate-700">
+                        <TableCell className="text-slate-200 text-sm">{GATE_LABELS[g.gate] || g.gate}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{g.signals}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{g.closed}</TableCell>
+                        <TableCell className={`text-right text-sm ${(g.mean_r ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                          {g.closed ? fmt(g.mean_r, 3) : "—"}
+                        </TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{g.closed ? fmt(g.win_rate, 1) : "—"}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{g.closed ? fmt(g.total_r) : "—"}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
