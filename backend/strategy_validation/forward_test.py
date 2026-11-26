@@ -8,7 +8,7 @@ existed. A strategy whose code changes is marked "modified": its count must rest
 Refreeze, only after a deliberate strategy change:  python -m strategy_validation.forward_test --freeze
 
 Also reported: each strategy's drift against its backtest (drift), and what the paper signals refused by a gate
-became next to the taken ones (signal_outcomes).
+became next to the taken ones (signal_outcomes), and the MAE/MFE of paper and live trades (excursion_summary).
 """
 import asyncio
 import hashlib
@@ -35,6 +35,7 @@ MIN_TRADES_FOR_SHARPE = 10
 DRIFT_MIN_TRADES = 25
 DRIFT_Z = 1.96   # two-sided 5 %: about 1 strategy in 20 is flagged by chance
 SIGNAL_OUTCOMES = "paper_signal_outcomes"   # written by paper_monitor._follow_signal
+EXCURSIONS = "trade_excursions"   # written by paper_monitor._record_excursions
 
 MANIFEST = Path(__file__).with_name("frozen_strategies.json")
 _FTMO_FILE = Path(__file__).resolve().parents[1] / "FTMO_SMC_ICT_BEST.py"
@@ -152,6 +153,18 @@ def signal_outcomes(docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(rows, key=lambda g: (g["gate"] != "taken", -g["signals"]))
 
 
+def excursion_summary(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """MAE/MFE of a strategy's closed trades, in R of the first stop: how deep the winners went against them (a
+    tighter stop?) and how many losers had stood at +1 R first (a breakeven or a nearer target?)."""
+    rows = [d for d in docs if d.get("mae_r") is not None]
+    mean = lambda xs: round(sum(xs) / len(xs), 2) if xs else None
+    winners, losers = [d for d in rows if d["r"] > 0], [d for d in rows if d["r"] < 0]
+    return {"trades": len(rows), "missing": len(docs) - len(rows),
+            "mae": mean([d["mae_r"] for d in rows]), "mfe": mean([d["mfe_r"] for d in rows]),
+            "winners_mae": mean([d["mae_r"] for d in winners]),
+            "losers_past_1r": round(100 * sum(d["mfe_r"] >= 1 for d in losers) / len(losers), 1) if losers else None}
+
+
 async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     years = max((now - datetime.fromisoformat(FORWARD_START)).days / 365.25, 1 / 52)
@@ -165,6 +178,10 @@ async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
         {"strategy_name": 1, "symbol": 1, "validated_at": 1, "controls.return_per_trade": 1},
     ).to_list(None))
     followed = await db[SIGNAL_OUTCOMES].find({}, {"gate": 1, "closed_at": 1, "r": 1, "_id": 0}).to_list(None)
+    excursion_docs: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for d in await db[EXCURSIONS].find({}, {"source": 1, "strategy": 1, "mae_r": 1, "mfe_r": 1, "r": 1,
+                                             "_id": 0}).to_list(None):
+        excursion_docs.setdefault((d["source"], d.get("strategy", "")), []).append(d)
 
     by_strategy: Dict[str, List[Dict[str, Any]]] = {a.get("strategy", ""): [] for a in accounts}
     for t in trades:
@@ -177,6 +194,7 @@ async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
         for name, rows_ in by_strategy.items():
             row = strategy_report(name, rows_, initial.get(name, 10_000.0), max(len(by_strategy), 2), years, frozen)
             row["drift"] = drift(rows_, initial.get(name, 10_000.0), refs.get(name, {}))
+            row["excursions"] = excursion_summary(excursion_docs.get(("paper", name), []))
             rows.append(row)
         return sorted(rows, key=lambda r: (-r["trades"], r["strategy"]))
 
@@ -187,6 +205,8 @@ async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
         "drift_rule": {"min_trades": DRIFT_MIN_TRADES, "z": DRIFT_Z},
         "strategies": await asyncio.to_thread(build),
         "signals": signal_outcomes(followed),
+        "live_excursions": [{"strategy": name, **excursion_summary(docs)}
+                            for (source, name), docs in sorted(excursion_docs.items()) if source == "live"],
     }
 
 

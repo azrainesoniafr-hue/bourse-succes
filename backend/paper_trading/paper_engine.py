@@ -435,6 +435,7 @@ class PaperTradingEngine:
             "action":          action,
             "entry_price":     entry,
             "stop_loss":       sl,
+            "initial_stop":    sl,   # stop_loss moves to the entry at breakeven; MAE/MFE are in R of this one
             "take_profit":     tp,
             "volume":          volume,
             "strategy":        strategy,

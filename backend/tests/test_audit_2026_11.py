@@ -2027,11 +2027,16 @@ def test_forward_report_ignores_trades_opened_before_the_freeze():
 
     db = {"paper_accounts": Collection([{"strategy": "RSI", "initial_balance": 10000.0}]),
           "paper_trades": Collection([{"strategy": "RSI", "symbol": "EURUSD", "profit": 10.0}]),
-          "strategy_validations": Collection([]), "paper_signal_outcomes": Collection([])}
+          "strategy_validations": Collection([]), "paper_signal_outcomes": Collection([]),
+          "trade_excursions": Collection([{"source": "paper", "strategy": "RSI", "mae_r": -0.5, "mfe_r": 1.0, "r": 1.0},
+                                          {"source": "live", "strategy": "JUAN", "mae_r": -1.0, "mfe_r": 1.2, "r": -1.0}])}
     report = run(forward_report(db, now=datetime(2026, 12, 1, tzinfo=timezone.utc)))
     assert db["paper_trades"].query == {"opened_at": {"$gte": FORWARD_START}}
     assert report["strategies"][0]["trades"] == 1 and report["started"] is True
     assert report["strategies"][0]["drift"] == {"trades": 0, "status": "no_backtest"} and report["signals"] == []
+    assert report["strategies"][0]["excursions"]["mae"] == -0.5
+    assert report["live_excursions"] == [{"strategy": "JUAN", "trades": 1, "missing": 0, "mae": -1.0, "mfe": 1.2,
+                                          "winners_mae": None, "losers_past_1r": 100.0}]
 
 
 def test_validation_never_reads_the_forward_period():
@@ -3205,3 +3210,92 @@ def test_follow_signal_records_a_trade_once_per_window_and_not_past_its_levels()
     doc = stored[0]
     assert (doc["entry_price"], doc["spread"], doc["gate"], doc["closed_at"]) == (1.1002, pytest.approx(0.0002), "position_rule", None)
     assert doc["signal_metadata"] == {"breakeven_r": 1.0} and doc["initial_stop"] == 1.0990
+
+
+def _excursion_bars():
+    # server clock labelled UTC; a trade opened 08:00:30 UTC on 2026-11-20 is in the 10:00 bar (New York + 7 h)
+    idx = pd.date_range("2026-11-20 10:00", periods=5, freq="1min", tz="UTC")
+    rows = [(1.1, 1.1000, 1.0980, 1.1),    # 10:00, the entry minute: holds prices from before the trade
+            (1.1, 1.1005, 1.0994, 1.1), (1.1, 1.1012, 1.0997, 1.1), (1.1, 1.1015, 1.1001, 1.1),
+            (1.1, 1.1030, 1.1000, 1.1)]    # 10:04, the exit minute: prices from after it
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+
+
+def _excursion_trade(**kw):
+    return {"source": "paper", "account_id": "A", "ticket": 1, "strategy": "RSI", "symbol": "EURUSD",
+            "action": "BUY", "entry": 1.1000, "stop": 1.0990, "exit": 1.1020,
+            "opened_at": "2026-11-20T08:00:30+00:00", "closed_at": "2026-11-20T08:04:10+00:00", **kw}
+
+
+def test_excursions_read_the_minutes_inside_the_trade_and_its_exit():
+    from paper_trading.paper_monitor import PaperPositionMonitor as M
+
+    rows = M._excursion_rows([
+        _excursion_trade(),                                                          # buy, out at its target
+        _excursion_trade(ticket=2, action="SELL", stop=1.1020, exit=1.1020),         # sell, out at its stop
+        _excursion_trade(ticket=3, stop=1.1000),                                     # stop moved to the entry
+        _excursion_trade(ticket=4, opened_at="2026-11-20T07:50:00+00:00"),           # before the first bar
+    ], _excursion_bars())
+    by = {r["ticket"]: r for r in rows}
+    assert (by[1]["mae_r"], by[1]["mfe_r"], by[1]["r"]) == (-0.6, 2.0, 2.0)   # not the 10:00 low nor the 10:04 high
+    assert (by[2]["mae_r"], by[2]["mfe_r"], by[2]["r"]) == (-1.0, 0.3, -1.0)
+    assert by[3]["missing"] == "first_stop" and by[3]["mae_r"] is None
+    assert by[4]["missing"] == "m1_bars"
+    assert by[1]["strategy"] == "RSI" and by[1]["source"] == "paper"
+
+
+def test_excursion_summary_reads_winners_heat_and_losers_that_were_in_profit():
+    from strategy_validation.forward_test import excursion_summary
+
+    docs = [{"mae_r": -0.2, "mfe_r": 2.0, "r": 2.0}, {"mae_r": -0.6, "mfe_r": 1.5, "r": 1.5},
+            {"mae_r": -1.0, "mfe_r": 1.2, "r": -1.0}, {"mae_r": -1.0, "mfe_r": 0.1, "r": -1.0},
+            {"mae_r": None, "mfe_r": None, "r": None}]
+    assert excursion_summary(docs) == {"trades": 4, "missing": 1, "mae": -0.7, "mfe": 1.2, "winners_mae": -0.4,
+                                       "losers_past_1r": 50.0}
+    assert excursion_summary([])["trades"] == 0 and excursion_summary([])["losers_past_1r"] is None
+
+
+def test_record_excursions_measures_each_new_paper_and_live_trade_once():
+    from paper_trading.paper_monitor import PaperPositionMonitor
+
+    inserted, fetched = [], []
+
+    class Cursor:
+        def __init__(self, rows):
+            self.rows = rows
+
+        async def to_list(self, _):
+            return self.rows
+
+    class Coll:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def find(self, *a, **k):
+            return Cursor(self.rows)
+
+        async def insert_many(self, rows, ordered=True):
+            inserted.extend(rows)
+
+    paper = {"account_id": "A", "ticket": 1, "strategy": "RSI", "symbol": "EURUSD", "action": "BUY",
+             "entry_price": 1.1000, "stop_loss": 1.1000, "initial_stop": 1.0990, "exit_price": 1.1020,
+             "opened_at": "2026-11-20T08:00:30+00:00", "closed_at": "2026-11-20T08:04:10+00:00"}
+    db = {"trade_excursions": Coll([{"source": "paper", "account_id": "A", "ticket": 2}]),
+          "paper_trades": Coll([paper, {**paper, "ticket": 2}])}
+    monitor = PaperPositionMonitor()
+
+    async def live(db_, done):
+        return [_excursion_trade(source="live", account_id="", ticket=9, symbol="GBPUSD", strategy="JUAN")]
+
+    async def candles(symbol, timeframe, count):
+        fetched.append((symbol, timeframe))
+        return _excursion_bars()
+
+    monitor._live_closed, monitor._get_candles_long = live, candles
+    run(monitor._record_excursions(db))
+    assert sorted(fetched) == [("EURUSD", 1), ("GBPUSD", 1)]
+    rows = {(r["source"], r["ticket"]): r for r in inserted}
+    assert set(rows) == {("paper", 1), ("live", 9)}   # ticket 2 was already measured
+    assert (rows[("paper", 1)]["mae_r"], rows[("paper", 1)]["mfe_r"]) == (-0.6, 2.0)   # first stop, not the moved one
+    run(monitor._record_excursions(db))   # the next pass waits FOLLOW_EVERY
+    assert len(inserted) == 2

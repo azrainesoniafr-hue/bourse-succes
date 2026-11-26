@@ -78,6 +78,23 @@ function fmt(val, digits = 2, fallback = "—") {
   return n.toFixed(digits);
 }
 
+// MAE / MFE of a strategy's trades (forward_test.excursion_summary), two table cells.
+function ExcursionCells({ e }) {
+  const title = e?.trades
+    ? `${e.trades} trades measured${e.missing ? `, ${e.missing} not (no first stop or M1 bars)` : ""}. Winners' MAE: ${fmt(e.winners_mae)} R`
+    : undefined;
+  return (
+    <>
+      <TableCell className="text-right text-slate-300 text-sm" title={title}>
+        {e?.trades ? `${fmt(e.mae)} / +${fmt(e.mfe)}` : "—"}
+      </TableCell>
+      <TableCell className="text-right text-slate-300 text-sm" title={title}>
+        {e?.trades ? fmt(e.losers_past_1r, 1, "—") + (e.losers_past_1r != null ? " %" : "") : "—"}
+      </TableCell>
+    </>
+  );
+}
+
 function ApprovedBadge({ approved }) {
   if (approved === true)
     return <Badge className="bg-emerald-700 text-white">✅ Approved</Badge>;
@@ -543,6 +560,8 @@ export default function StrategyValidation() {
                   judged from {forward.drift_rule.min_trades} trades: beyond z = ±{forward.drift_rule.z}, paper does not trade like
                   the backtest (about 1 strategy in 20 by chance).</>
               )}
+              {" "}MAE / MFE: the worst and the best each trade stood at, in R of its first stop, on M1 bars (mean of the
+              trades). &quot;Losers at +1R&quot;: the losers that had been 1 R in profit first.
             </p>
           </CardHeader>
           <CardContent>
@@ -559,6 +578,8 @@ export default function StrategyValidation() {
                     <TableHead className="text-slate-400 text-right">Deflated</TableHead>
                     <TableHead className="text-slate-400 text-center">Status</TableHead>
                     <TableHead className="text-slate-400 text-center">vs backtest</TableHead>
+                    <TableHead className="text-slate-400 text-right">MAE / MFE</TableHead>
+                    <TableHead className="text-slate-400 text-right">Losers at +1R</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -592,6 +613,7 @@ export default function StrategyValidation() {
                         {row.drift?.status === "worse" && <span className="text-red-400">Worse (z {fmt(row.drift.z)})</span>}
                         {row.drift?.status === "better" && <span className="text-amber-400">Better (z {fmt(row.drift.z)})</span>}
                       </TableCell>
+                      <ExcursionCells e={row.excursions} />
                     </TableRow>
                   ))}
                 </TableBody>
@@ -626,6 +648,30 @@ export default function StrategyValidation() {
                         </TableCell>
                         <TableCell className="text-right text-slate-300 text-sm">{g.closed ? fmt(g.win_rate, 1) : "—"}</TableCell>
                         <TableCell className="text-right text-slate-300 text-sm">{g.closed ? fmt(g.total_r) : "—"}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+            {forward.live_excursions?.length > 0 && (
+              <div className="mt-4">
+                <p className="text-xs text-slate-400 mb-2">Live trades closed at the broker, MAE / MFE on M1 bars.</p>
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-slate-700">
+                      <TableHead className="text-slate-400">Live strategy</TableHead>
+                      <TableHead className="text-slate-400 text-right">Measured</TableHead>
+                      <TableHead className="text-slate-400 text-right">MAE / MFE</TableHead>
+                      <TableHead className="text-slate-400 text-right">Losers at +1R</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {forward.live_excursions.map((e) => (
+                      <TableRow key={e.strategy} className="border-slate-700">
+                        <TableCell className="font-mono text-slate-200 text-sm">{e.strategy}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{e.trades}</TableCell>
+                        <ExcursionCells e={e} />
                       </TableRow>
                     ))}
                   </TableBody>

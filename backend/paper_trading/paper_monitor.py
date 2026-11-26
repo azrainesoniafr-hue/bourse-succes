@@ -114,6 +114,21 @@ def replay_exit(pos: Dict, bars: "pd.DataFrame", spread: float):
     return None
 
 
+def excursions(action: str, entry: float, stop: float, exit_price: float, bars: "pd.DataFrame") -> tuple:
+    """(MAE, MFE) of a closed trade in R of its first stop, e.g. (-0.6, 1.4): the worst and the best it stood at,
+    on the M1 bars strictly inside the trade (its first and last minutes also hold prices from outside it) and on
+    its exit. shortcut: bars are bid and a sell is valued at the ask, so a sell's MAE is short by one spread and its
+    MFE long by one (a few % of R on forex); keep each bar's spread if that ever matters."""
+    sign = 1 if str(action).upper() == "BUY" else -1
+    risk = abs(entry - stop)
+    at_exit = sign * (exit_price - entry)
+    best = worst = 0.0
+    if len(bars):
+        high, low = float(bars["high"].max()), float(bars["low"].min())
+        best, worst = (high - entry, entry - low) if sign > 0 else (entry - low, high - entry)
+    return round(-max(worst, -at_exit, 0.0) / risk, 4), round(max(best, at_exit, 0.0) / risk, 4)
+
+
 # ── Telegram config ───────────────────────────────────────────────────────────
 def _telegram_message_url() -> Optional[str]:
     if not _settings.telegram_notifications_enabled:
@@ -244,6 +259,7 @@ class PaperPositionMonitor:
         self._executed_at:        Dict[Any, datetime]    = {}   # (account, strategy, symbol, side) -> last execution
         self._followed_at:        Dict[Any, datetime]    = {}   # (account, strategy, symbol, side, gate) -> last followed
         self._followed_checked:   float                  = 0.0  # monotonic time of the last _resolve_followed
+        self._excursions_checked: float                  = 0.0  # monotonic time of the last _record_excursions
 
     def set_dependencies(self, db, mt5_conn) -> None:
         # None keeps the current value: losing the db stops every stop-loss check, silently.
@@ -293,6 +309,7 @@ class PaperPositionMonitor:
             try:
                 await self._check_all_positions()
                 await self._resolve_followed(self._db)
+                await self._record_excursions(self._db)
 
                 now = time.monotonic()
                 if now - self._last_signal_check >= self.SIGNAL_INTERVAL:
@@ -310,6 +327,8 @@ class PaperPositionMonitor:
     PAPER_SIGNAL_COL = "paper_signal_logs"
     SIGNAL_OUTCOMES_COL = "paper_signal_outcomes"   # read by forward_test.signal_outcomes
     FOLLOW_EVERY = 300   # seconds between two passes of _resolve_followed
+    EXCURSIONS_COL = "trade_excursions"   # read by forward_test.excursion_summary
+    EXCURSION_SYMBOLS = 3   # symbols a pass: the first passes read about 3 weeks of M1 bars a symbol from the bridge
     MOMENTUM_REBALANCE_COL = "paper_momentum_rebalance"  # FIX 4: track rebalance dates
 
     async def _log_paper_signal(
@@ -1665,6 +1684,93 @@ class PaperPositionMonitor:
                     await col.bulk_write([UpdateOne({"_id": i}, {"$set": f}) for i, f in updates], ordered=False)
         except Exception as e:
             logger.warning(f"[PAPER] Followed signals not resolved: {e}")
+
+    @staticmethod
+    def _excursion_rows(trades: List[Dict], bars: "pd.DataFrame") -> List[Dict]:
+        """trade_excursions rows of closed trades of one symbol (UTC opened_at/closed_at) over its M1 bars. A trade
+        the bars do not reach back to, or whose first stop is unknown (moved to the entry before initial_stop was
+        kept), gets None and the reason, so it is not read again."""
+        index = bars.index.tz_localize(None) if bars.index.tz is not None else bars.index
+        out = []
+        for t in trades:
+            minute = lambda s: pd.Timestamp(server_time(datetime.fromisoformat(s))).floor("min")
+            start, end = minute(t["opened_at"]), minute(t["closed_at"])
+            row = {k: t[k] for k in ("source", "account_id", "ticket", "strategy", "symbol", "opened_at", "closed_at")}
+            entry, stop, exit_price = float(t["entry"]), float(t["stop"] or 0.0), float(t["exit"])
+            if not stop or stop == entry or not len(index) or index[0] > start:
+                out.append({**row, "mae_r": None, "mfe_r": None, "r": None,
+                            "missing": "first_stop" if not stop or stop == entry else "m1_bars"})
+                continue
+            mae, mfe = excursions(t["action"], entry, stop, exit_price, bars[(index > start) & (index < end)])
+            sign = 1 if str(t["action"]).upper() == "BUY" else -1
+            out.append({**row, "mae_r": mae, "mfe_r": mfe, "r": round(sign * (exit_price - entry) / abs(entry - stop), 4)})
+        return out
+
+    async def _live_closed(self, db, done: Set[tuple]) -> List[Dict]:
+        """Live trades closed at the broker and not yet measured: entry and exit from the MT5 deals of the position
+        (read-only bridge call), first stop from executed_trades."""
+        out = []
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as s:
+            for e in await db["executed_trades"].find({"ticket": {"$exists": True}}).to_list(None):
+                if ("live", "", e["ticket"]) in done:
+                    continue
+                async with s.post(f"{_settings.bridge_url.rstrip('/')}/mt5/history_deals",
+                                  json={"position_ticket": e["ticket"]}) as resp:
+                    deals = ((await resp.json()).get("deals") or []) if resp.status == 200 else []
+                ins = [d for d in deals if d.get("entry") == 0]
+                outs = [d for d in deals if d.get("entry") in (1, 3)]
+                if not ins or not outs or sum(d["volume"] for d in outs) < sum(d["volume"] for d in ins) - 1e-9:
+                    continue   # still open, partly closed, or not in the terminal's history
+                at = lambda d: from_server_time(pd.Timestamp(int(d["time"]), unit="s")).isoformat()   # deal time: server clock
+                out.append({"source": "live", "account_id": "", "ticket": e["ticket"], "strategy": e.get("strategy", ""),
+                            "symbol": e["symbol"], "action": e["action"], "entry": ins[0]["price"],
+                            "stop": e.get("stop_loss"), "opened_at": at(ins[0]), "closed_at": at(outs[-1]),
+                            "exit": sum(d["price"] * d["volume"] for d in outs) / sum(d["volume"] for d in outs)})
+        return out
+
+    async def _record_excursions(self, db) -> None:
+        """Every FOLLOW_EVERY seconds: MAE/MFE (trade_excursions) of the paper trades closed since the freeze and of
+        the live trades, on M1 bars, EXCURSION_SYMBOLS symbols a pass, the ones waiting longest first."""
+        import time
+        from strategy_validation.forward_test import FORWARD_START
+
+        if db is None or time.monotonic() - self._excursions_checked < self.FOLLOW_EVERY:
+            return
+        self._excursions_checked = time.monotonic()
+        try:
+            col = db[self.EXCURSIONS_COL]
+            done = {(d["source"], d["account_id"], d["ticket"])
+                    for d in await col.find({}, {"source": 1, "account_id": 1, "ticket": 1, "_id": 0}).to_list(None)}
+            pending = [{"source": "paper", "account_id": t["account_id"], "ticket": t["ticket"],
+                        "strategy": t.get("strategy", ""), "symbol": t["symbol"], "action": t["action"],
+                        "entry": t["entry_price"], "stop": t.get("initial_stop", t.get("stop_loss")),
+                        "exit": t["exit_price"], "opened_at": t["opened_at"], "closed_at": t["closed_at"]}
+                       for t in await db["paper_trades"].find(
+                           {"opened_at": {"$gte": FORWARD_START}, "closed_at": {"$ne": None}},
+                           {"signal_metadata": 0, "signal_reasons": 0}).to_list(None)
+                       if ("paper", t["account_id"], t["ticket"]) not in done]
+            try:
+                pending += await self._live_closed(db, done)
+            except Exception as e:
+                logger.warning(f"[PAPER] Live trades not measured this pass: {e}")
+            by_symbol: Dict[str, List[Dict]] = {}
+            for t in pending:
+                by_symbol.setdefault(t["symbol"], []).append(t)
+            now = pd.Timestamp(server_time(datetime.now(timezone.utc)))
+            waiting = sorted(by_symbol.items(), key=lambda kv: min(t["opened_at"] for t in kv[1]))
+            for symbol, trades in waiting[:self.EXCURSION_SYMBOLS]:
+                first = min(pd.Timestamp(server_time(datetime.fromisoformat(t["opened_at"]))) for t in trades)
+                # shortcut: MT5 keeps about 70 days of M1; an older trade is marked m1_bars and never measured
+                count = min(int((now - first).total_seconds() // 60) + 3, 99_000)
+                df = await self._get_candles_long(symbol, 1, count)
+                if df is None or df.empty:
+                    continue   # next pass
+                rows = await asyncio.to_thread(self._excursion_rows, trades, df)
+                if rows:
+                    await col.insert_many(rows, ordered=False)
+        except Exception as e:
+            logger.warning(f"[PAPER] Excursions not recorded: {e}")
 
     @staticmethod
     def _bars_fresh(m1_cache: Dict[str, Any], symbol: str) -> bool:
