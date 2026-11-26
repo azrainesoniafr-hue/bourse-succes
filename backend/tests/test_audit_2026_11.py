@@ -2058,7 +2058,10 @@ def _validate_with_trades(trades):
                        "volume": 100.0}, index=index)
     validator = StrategyValidator(data_loader=SimpleNamespace(load=lambda symbol, timeframe, **kw: df))
     validator._load_runtime_context = lambda *a, **kw: {}
-    validator._simulate = lambda **kw: list(trades)
+    # The fields the controls read; stop on the entry: not replayed.
+    full = [{"entry_time": t["exit_time"], "entry_price": 1.1, "direction": "buy", "stop_loss": 1.1, "take_profit": 1.2,
+             **t} for t in trades]
+    validator._simulate = lambda **kw: list(full)
     return validator.validate("RSI", "EURUSD")
 
 
@@ -2942,3 +2945,155 @@ def test_post_trade_message_cannot_break_telegram_html():
     message = build_telegram_message(analysis)
     assert "close 1.08 &lt; 1.09" in message
     assert "<b>" in message
+
+
+def test_replay_exits_at_stop_target_gap_and_last_usable_close():
+    """Point 3 of the Discord list (2026-11-26): the replay behind random entries and the ±20 % exits."""
+    from strategy_validation.validator import _replay
+
+    o = np.array([100.0, 100.0, 100.0, 100.0, 100.0, 95.0, 100.0])
+    h = np.array([100.5, 101.0, 102.5, 100.5, 100.5, 95.5, 100.5])
+    l = np.array([99.5, 99.0, 99.5, 97.0, 99.5, 94.5, 99.5])
+    c = np.array([100.0, 100.0, 100.0, 100.0, 100.0, 95.0, 100.0])
+    unusable = np.zeros(7, bool)
+    unusable[4] = True
+
+    def r(fill, d, stop, target, cap=5, cost=0.0, bad=unusable):
+        return _replay(o, h, l, c, bad, np.array([fill]), np.array([d]), np.array([stop]), np.array([target]), cap, cost)[0]
+
+    assert r(1, 1, 0.02, 0.02) == pytest.approx(1.0)                 # target 102 reached on bar 2
+    assert r(1, 1, 0.01, 0.02) == pytest.approx(-1.0)                # stop 99 touched first, on the fill bar
+    assert r(2, 1, 0.02, 0.025) == pytest.approx(1.25)               # target 102.5 touched on the fill bar itself
+    assert r(2, 1, 0.02, 0.03) == pytest.approx(-1.0)                # target 103 never: bar 3 falls through stop 98
+    assert r(3, -1, 0.02, 0.02) == pytest.approx(1.0)                # short: target 98 on bar 3, stop 102 untouched
+    assert r(2, -1, 0.02, 0.02) == pytest.approx(-1.0)               # short from bar 2: its high 102.5 stops it
+    assert r(1, 1, 0.10, 0.10) == pytest.approx(0.0)                 # nothing hit: out at bar 3's close, before bar 4
+    assert np.isnan(r(4, 1, 0.01, 0.01))                             # fill bar unusable
+    gap = np.zeros(7, bool)
+    assert r(4, 1, 0.02, 0.10, bad=gap) == pytest.approx(-2.5)        # opened at 100, stop 98, bar 5 opens at 95
+    assert r(1, 1, 0.02, 0.015, cost=0.5) == pytest.approx((100.5 * 1.015 - 100.5 - 0.5) / (0.02 * 100.5))   # both sides
+
+
+def _random_walk(days=120, seed=3):
+    idx = pd.date_range("2024-01-01", periods=96 * days, freq="15min", tz="UTC")
+    idx = idx[idx.day_of_week < 5]
+    rng = np.random.default_rng(seed)
+    close = 1.10 * np.exp(np.cumsum(rng.normal(0, 0.0008, len(idx))))
+    open_ = np.r_[1.10, close[:-1]]
+    spread = np.abs(rng.normal(0, 0.0004, len(idx)))
+    return pd.DataFrame({"open": open_, "high": np.maximum(open_, close) + spread,
+                         "low": np.minimum(open_, close) - spread, "close": close, "volume": 0.0}, index=idx)
+
+
+def _trades_at(df, bars, direction):
+    out = []
+    for i in bars:
+        entry = float(df["open"].iloc[i + 1])
+        d = 1 if direction(i) == "buy" else -1
+        out.append({"entry_time": df.index[i], "exit_time": df.index[i + 8], "entry_price": entry, "pnl": 1.0,
+                    "return_pct": 0.01, "direction": direction(i), "stop_loss": entry - d * 0.002,
+                    "take_profit": entry + d * 0.002})
+    return out
+
+
+def test_random_entries_catch_foresight_and_pass_chance():
+    df = _random_walk()
+    future = df["close"].shift(-8).to_numpy() - df["open"].shift(-1).to_numpy()
+    bars = list(range(100, len(df) - 20, 37))
+    cheat = StrategyValidator._trade_controls(_trades_at(df, bars, lambda i: "buy" if future[i] > 0 else "sell"), df, "EURUSD")
+    blind = StrategyValidator._trade_controls(_trades_at(df, bars, lambda i: "buy" if i % 2 else "sell"), df, "EURUSD")
+    assert cheat["random_entries_p_value"] < 0.05 and cheat["random_draws"] >= 150
+    assert blind["random_entries_p_value"] > 0.05
+    assert cheat["exits_20pct_positive_share"] == 1.0
+    assert len(cheat["exits_20pct_mean_r"]) == 4
+
+
+def test_years_and_best_five_trades():
+    def trade(year, ret):
+        t = pd.Timestamp(f"{year}-03-01", tz="UTC")
+        return {"entry_time": t, "exit_time": t, "return_pct": ret, "pnl": ret * 100, "entry_price": 1.1,
+                "stop_loss": 1.1, "take_profit": 1.2, "direction": "buy"}
+
+    trades = [trade(2022, 0.1)] * 12 + [trade(2023, -0.1)] * 12 + [trade(2024, 0.2)] * 12 + [trade(2025, 5.0)] * 3
+    out = StrategyValidator._trade_controls(trades, _random_walk(days=10), "EURUSD")
+    assert out["years_positive_share"] == pytest.approx(2 / 3, abs=1e-4)   # 2025 has under 10 trades: not counted
+    assert out["without_best5_pnl"] == pytest.approx(12 * 10 - 12 * 10 + 12 * 20 - 2 * 20)
+    assert out["random_entries_p_value"] == 1.0 and out["exits_20pct_positive_share"] == 0.0   # no stop: not replayed
+
+
+def test_shuffled_prices_keep_each_clock_time_and_lose_the_order():
+    from strategy_validation.data_loader import shuffled_bars
+
+    df = _random_walk(days=30)
+    df["close"] = df["close"] + np.linspace(0, 0.2, len(df))   # a trend for the shuffle to break
+    df["open"] = np.r_[df["open"].iloc[0], df["close"].iloc[:-1]]
+    df["high"] = np.maximum(df[["open", "close"]].max(axis=1), df["high"])
+    df["low"] = np.minimum(df[["open", "close"]].min(axis=1), df["low"])
+    out = shuffled_bars(df, seed=1)
+    assert out.index.equals(df.index) and out["close"].iloc[-1] == pytest.approx(df["close"].iloc[-1])
+    assert (out["high"] >= out[["open", "close"]].max(axis=1) - 1e-12).all()
+    assert (out["low"] <= out[["open", "close"]].min(axis=1) + 1e-12).all()
+
+    def moves(x):
+        prev = np.r_[x["open"].iloc[0], x["close"].iloc[:-1]]
+        return pd.Series(np.log(x["close"].to_numpy() / prev), index=x.index)
+
+    m_in, m_out = moves(df), moves(out)
+    for slot in ("10:15", "16:30"):   # the same moves at each clock time, in another order
+        a, b = m_in.between_time(slot, slot), m_out.between_time(slot, slot)
+        assert np.allclose(np.sort(a), np.sort(b)) and not np.allclose(a, b)
+    assert abs(np.corrcoef(m_out.iloc[:-1], m_out.iloc[1:])[0, 1]) < 0.05
+
+
+def test_shuffled_loader_shuffles_one_symbol_and_builds_every_timeframe_from_it():
+    from strategy_validation.data_loader import CSVDataLoader, ShuffledLoader
+
+    m1 = _random_walk(days=20)
+    m1 = m1.reindex(pd.date_range(m1.index[0], m1.index[-1], freq="1min", tz="UTC")).ffill()   # fake M1
+    other = _random_walk(days=20, seed=9)
+
+    class Base(CSVDataLoader):
+        _cache, _m1_arrays = {}, {}
+
+        def _load_m1(self, symbol):
+            return m1.copy() if symbol == "EURUSD" else None
+
+        def load(self, symbol, timeframe="M15"):
+            return other if symbol == "GBPUSD" else super().load(symbol, timeframe)
+
+    base = Base()
+    shuffled = ShuffledLoader(base, "EURUSD", m1.index[0] + pd.Timedelta(days=5), seed=2)
+    m15, h4 = shuffled.load("EURUSD", "M15"), shuffled.load("EURUSD", "H4")
+    assert m15.index[0] >= m1.index[0] + pd.Timedelta(days=5) and "atr" in m15.columns
+    assert not np.allclose(m15["close"].to_numpy(), base.load("EURUSD", "M15")["close"].loc[m15.index].to_numpy())
+    assert h4["high"].iloc[0] == pytest.approx(m15["high"].iloc[:16].max())   # built from the shuffled bars
+    lo, hi = shuffled.m1_extremes("EURUSD", m15.index[0], m15.index[1])[1].min(), None
+    assert lo == pytest.approx(m15["low"].iloc[0])
+    assert shuffled.load("GBPUSD", "M15") is other                       # the other symbols stay real
+    assert "EURUSD_M15" not in CSVDataLoader._cache or CSVDataLoader._cache["EURUSD_M15"] is not m15
+
+
+def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothing_else_rejects():
+    rng = np.random.default_rng(4)
+    stamp = pd.Timestamp("2024-03-04", tz="UTC")
+    strong = [{"pnl": float(p), "return_pct": float(p) / 100, "lot_size": 0.1, "exit_time": stamp}
+              for p in rng.normal(60, 20, 400)]
+    calls = []
+    passing = {"years_positive_share": 1.0, "without_best5_pnl": 1.0, "random_entries_p_value": 0.01,
+               "exits_20pct_positive_share": 1.0}
+
+    def run_with(controls, shuffled):
+        with pytest.MonkeyPatch.context() as mp:
+            if controls is not None:
+                mp.setattr(StrategyValidator, "_trade_controls", staticmethod(lambda *a: dict(controls)))
+            mp.setattr(StrategyValidator, "_shuffled_prices", lambda self, *a: calls.append(a) or shuffled)
+            return _validate_with_trades(strong)["tests"]
+
+    alone = run_with(None, 0.5)   # stops on the entry: no replay, so random entries cannot pass
+    assert alone["deflated_sharpe"] >= 0.95 and alone["random_entries_p_value"] == 1.0
+    assert not alone["approved"] and calls == []
+    assert not run_with({**passing, "without_best5_pnl": -1.0}, 0.5)["approved"] and calls == []
+    assert run_with(passing, 0.5)["approved"] and len(calls) == 1
+    assert not run_with(passing, 0.01)["approved"]          # gains on shuffled prices: something looks ahead
+    assert run_with(passing, None)["shuffled_prices_p_value"] is None
+    assert not run_with(passing, None)["approved"]          # not run: not approved

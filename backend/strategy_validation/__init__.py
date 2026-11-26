@@ -6,6 +6,7 @@ Strategy Validation Package — Anti-overfit validation using the gemchange_ltd 
   2. In-Sample Permutation Test — shuffle returns, p-value < 0.05
   3. Walk-Forward Test          — 3-month train + 1-month OOS rolling windows
   4. Walk-Forward Permutation   — permutation on each OOS period
+Then the controls (validator._trade_controls, _shuffled_prices), also required for approval.
 
 All validation runs from CSV/ZIP historical data (no MT5 required).
 """

@@ -167,6 +167,17 @@ export default function ValidationChart({ chartData, loading = false }) {
         <PValueBadge label="Walk-Forward p-value" value={t.walk_forward_p_value} />
       </div>
 
+      {/* Controls, part of the approval since 2026-11-26 */}
+      {!chartData.error && t.random_entries_p_value != null && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <MetricBox label="Years positive" value={`${(t.years_positive_share * 100).toFixed(0)}`} unit="%" good={t.years_positive_share >= 0.6} />
+          <MetricBox label="P&L without best 5" value={fmt(t.without_best5_pnl, 0)} unit="$" good={t.without_best5_pnl > 0} />
+          <MetricBox label="Random entries p" value={fmt(t.random_entries_p_value, 3)} good={t.random_entries_p_value < 0.05} />
+          <MetricBox label="Stop/target ±20 % positive" value={`${(t.exits_20pct_positive_share * 100).toFixed(0)}`} unit="%" good={t.exits_20pct_positive_share >= 0.75} />
+          <MetricBox label="Shuffled prices p" value={t.shuffled_prices_p_value == null ? "not run" : fmt(t.shuffled_prices_p_value, 3)} good={t.shuffled_prices_p_value != null && t.shuffled_prices_p_value >= 0.05} />
+        </div>
+      )}
+
       {/* Walk-Forward Sharpe chart */}
       {wfData.length > 0 && (
         <Card className="border-slate-700 bg-slate-900">

@@ -1,11 +1,13 @@
 """
-Strategy Validator — implements the 4 anti-overfit tests.
+Strategy Validator — implements the 4 anti-overfit tests, then the controls of research/chalom/PLAN.md.
 
 Tests:
   1. In-Sample Excellence       — full period backtest on CSV data
   2. In-Sample Permutation Test — shuffle returns, p-value < 0.05
   3. Walk-Forward Test          — 3-month train + 1-month OOS, rolling by 1 month
   4. Walk-Forward Permutation   — permutation on each OOS period
+Controls (_trade_controls, _shuffled_prices): years, without the 5 best trades, random entries, stop and target
+±20 %, and shuffled prices for a pair that passes everything else.
 
 Calls strategy.analyze(df, index, indicators, **kwargs) exactly as
 BacktestEngine._simulate_trading() does. No MT5 required.
@@ -16,6 +18,7 @@ from dateutil.relativedelta import relativedelta
 import logging
 import math
 import threading
+import time
 
 import pandas as pd
 import numpy as np
@@ -35,8 +38,8 @@ from backtesting.engine import (
 )
 
 from backtesting.sizing import live_lots
-from .data_loader import CSVDataLoader
-from .validation_engine import STRATEGIES, SYMBOLS
+from .data_loader import CSVDataLoader, ShuffledLoader
+from .validation_engine import PER_TEST_TIMEOUT, SLOW_STRATEGIES, SLOW_TEST_TIMEOUT, STRATEGIES, SYMBOLS
 from .forward_test import FORWARD_START
 from .ftmo_simulation import challenge_attempts
 from .performance_calculator import (
@@ -78,6 +81,13 @@ THRESHOLD_DEFLATED_SHARPE = 0.95  # survives every trial made on these markets
 RESEARCH_TRIALS = 5_560
 N_VALIDATION_TRIALS = RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS)
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
+# Controls of research/chalom/PLAN.md stage 1, with its thresholds (point 3 of the Discord list, 2026-11-26).
+THRESHOLD_YEARS_POSITIVE = 0.6    # share of the years with 10 trades or more whose mean trade is positive
+THRESHOLD_RANDOM_P = 0.05         # random entries: same clock time, direction, stop, target and costs
+THRESHOLD_EXITS_POSITIVE = 0.75   # stop and target 20 % nearer or further: 3 replays of 4 still positive
+THRESHOLD_SHUFFLED_P = 0.05       # on shuffled prices the strategy must not gain significantly (a look-ahead would)
+RANDOM_DRAWS = 200
+SHUFFLED_YEARS = 2                # simulated after one year of shuffled warm-up
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
 # Below this a reported Sharpe means nothing: 2 near-identical trades gave -1100.
@@ -103,6 +113,46 @@ COOLDOWN_BARS = 16  # Bars between trades (≈4 h for M15)
 SMC_PRECOMPUTE_STRATEGIES = frozenset({
     "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_LIQUIDITY", "SMC_ICT_BEST",
 })
+
+
+def _replay(o, h, l, c, unusable, fill, direction, stop_frac, target_frac, cap: int, cost: float) -> np.ndarray:
+    """R of trades replayed on bars with a stop and a target only.
+
+    Filled at the open of bar `fill` plus `cost` (half spread and slippage), the stop and the target set at fractions
+    of that price. Out at the stop (at the open when it gaps through), the target, or the last close before `cap` bars,
+    the end of the data or an unusable bar; the stop wins a bar that holds both. NaN when the fill bar is unusable."""
+    n, span = len(o), np.arange(cap)
+    out = np.full(len(fill), np.nan)
+    step = max(1, 2_000_000 // cap)   # rows per block: a few arrays of 2 M cells at a time
+    for a in range(0, len(fill), step):
+        f, d = fill[a:a + step], direction[a:a + step]
+        idx = f[:, None] + span
+        bad = idx >= n
+        idx = np.minimum(idx, n - 1)
+        bad |= unusable[idx]
+        end = np.where(bad.any(1), bad.argmax(1), cap)
+        price = o[f] + d * cost
+        risk = stop_frac[a:a + step] * price
+        stop = price - d * risk
+        target = price + d * target_frac[a:a + step] * price
+        buy, highs, lows = (d > 0)[:, None], h[idx], l[idx]
+        hit_stop = np.where(buy, lows <= stop[:, None], highs >= stop[:, None])
+        hit_target = np.where(buy, highs >= target[:, None], lows <= target[:, None])
+        k_stop = np.where(hit_stop.any(1), hit_stop.argmax(1), cap)
+        k_target = np.where(hit_target.any(1), hit_target.argmax(1), cap)
+        rows = np.arange(len(f))
+        exit_price = c[idx[rows, np.maximum(end - 1, 0)]]
+        exit_price = np.where((k_target < k_stop) & (k_target < end), target, exit_price)
+        gap = o[idx[rows, np.minimum(k_stop, cap - 1)]]
+        stop_fill = np.where(d > 0, np.minimum(gap, stop), np.maximum(gap, stop))
+        exit_price = np.where((k_stop <= k_target) & (k_stop < end), stop_fill, exit_price)
+        out[a:a + step] = np.where(end > 0, (d * (exit_price - price) - cost) / risk, np.nan)
+    return out
+
+
+def _finite(x: float) -> Optional[float]:
+    """JSON has no NaN: the API would fail on the result."""
+    return round(float(x), 4) if np.isfinite(x) else None
 
 
 class StrategyValidator:
@@ -133,48 +183,12 @@ class StrategyValidator:
         self._progress_cb = progress_callback
         self._abort_event = self._thread.abort = threading.Event()
         logger.info(f"[Validator] Starting validation: {strategy_name} × {symbol}")
+        started = time.monotonic()
 
-        df_m15 = self.loader.load(symbol, "M15")
-        if df_m15 is not None:
-            # The forward period stays unseen, even if newer data lands in backtest-data.
-            df_m15 = df_m15[df_m15.index < pd.Timestamp(FORWARD_START)]
-        if df_m15 is None or len(df_m15) < WARMUP_BARS + 20:
-            return self._error_result(strategy_name, symbol, "Insufficient M15 data")
-
-        # Pré-calcul unique des colonnes d'indicateurs pour TOUT le combo
-        # (IS + ~71 fenêtres WF). Sinon chaque appel _simulate refaisait le
-        # pré-calcul sur sa copie privée → 72× le coût (ex. QNN_REGIME :
-        # 5× rolling.apply WMA sur 150k barres ≈ 2,4 s × 72 ≈ 170 s de pur
-        # pré-calcul → timeout 600 s du combo, run du 2026-08-10).
-        # _simulate refait les mêmes appels de façon idempotente (gardes sur
-        # colonnes existantes) → no-op, résultats inchangés.
-        df_m15 = self._ensure_indicator_columns(df_m15)
-        if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
-            df_m15 = self._ensure_smc_columns(df_m15)
-            self._cache_smc_swings(df_m15, symbol)
-        if strategy_name == "QNN_REGIME":
-            df_m15 = self._ensure_qnn_columns(df_m15, "M15")
-
-        runtime_context = self._load_runtime_context(strategy_name, symbol)
-        spec = runtime_context.get("runtime_spec")
-        if spec:
-            full = {kwarg: runtime_context["timeframes"].get(tf) for kwarg, tf in spec["timeframes"].items()}
-            if spec["basket"]:
-                full[spec["basket"]["kwarg"]] = runtime_context["basket"]
-            if spec["smt"]:
-                full[spec["smt"]["kwarg"]] = runtime_context["smt"]
-            absent = StrategyFactory.missing_runtime_inputs(strategy_name, symbol, full)
-            if absent:   # every bar would be skipped: say why instead of reporting no trades
-                return self._error_result(strategy_name, symbol, f"No backtest data for {', '.join(absent)}")
-
-        strategy = StrategyFactory.create(
-            strategy_name=strategy_name,
-            symbol=symbol,
-            timeframe=15,
-            parameters={"risk_per_trade": RISK_PCT},
-        )
-        if strategy is None:
-            return self._error_result(strategy_name, symbol, f"Strategy {strategy_name} not found")
+        prepared = self._prepare(strategy_name, symbol)
+        if isinstance(prepared, str):
+            return self._error_result(strategy_name, symbol, prepared)
+        df_m15, runtime_context, strategy = prepared
 
         def _cb(pct: int) -> None:
             if self._progress_cb:
@@ -192,6 +206,7 @@ class StrategyValidator:
             bar_progress_end=50,
             bar_progress_cb=_cb,
         )
+        is_seconds = time.monotonic() - started
         first_bar, last_bar = df_m15.index[0], df_m15.index[-1]
         overlap = min(EXCLUDED_PERIOD[1], last_bar) - max(EXCLUDED_PERIOD[0], first_bar)
         excluded_days = max(overlap.days, 0)
@@ -226,13 +241,29 @@ class StrategyValidator:
         monte_carlo.pop("histogram_data", None)
         curve_step = max(1, math.ceil(len(is_metrics["equity_curve"]) / 500))
 
+        controls = self._trade_controls(is_trades, df_m15, symbol)
         approved = (
             is_metrics["sharpe"] >= THRESHOLD_IS_SHARPE
             and is_perm["p_value"] < THRESHOLD_IS_PVALUE
             and wf_result["pass_rate"] >= THRESHOLD_WF_PASS_RATE
             and wf_perm_pvalue < THRESHOLD_WF_PVALUE
             and dsr >= THRESHOLD_DEFLATED_SHARPE
+            and controls["years_positive_share"] >= THRESHOLD_YEARS_POSITIVE
+            and controls["without_best5_pnl"] > 0
+            and controls["random_entries_p_value"] < THRESHOLD_RANDOM_P
+            and controls["exits_20pct_positive_share"] >= THRESHOLD_EXITS_POSITIVE
         )
+        # A whole simulation more: only for a pair nothing else rejects, as it cannot change any other verdict.
+        controls["shuffled_prices_p_value"] = None
+        if approved:
+            timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
+            needed = is_seconds * SHUFFLED_YEARS / is_years + 60
+            if time.monotonic() - started + needed < timeout - 60:
+                logger.info(f"[Validator] Control — shuffled prices: {strategy_name} {symbol}")
+                controls["shuffled_prices_p_value"] = self._shuffled_prices(strategy_name, symbol)
+            else:   # killed at the limit it would lose the whole result: kept, not approved, and said why
+                logger.warning(f"[Validator] {strategy_name}×{symbol}: no time left for the shuffled prices")
+            approved = (controls["shuffled_prices_p_value"] or 0.0) >= THRESHOLD_SHUFFLED_P
 
         result = {
             "strategy_name": strategy_name,
@@ -252,9 +283,13 @@ class StrategyValidator:
                 "walk_forward_p_value": wf_perm_pvalue,
                 "deflated_sharpe": dsr,
                 "max_drawdown": is_metrics["max_drawdown"],
+                **{key: controls[key] for key in (
+                    "years_positive_share", "without_best5_pnl", "random_entries_p_value",
+                    "exits_20pct_positive_share", "shuffled_prices_p_value")},
                 "approved": approved,
                 "leaderboard_rank": None,
             },
+            "controls": controls,
             "wf_window_sharpes": wf_result["window_sharpes"],
             # Sampled, not cut: keeping the first 500 points hid the end of long curves.
             "equity_curve": is_metrics["equity_curve"][::curve_step],
@@ -273,6 +308,51 @@ class StrategyValidator:
             f"WFp={wf_perm_pvalue:.3f} → {'✅ APPROVED' if approved else '❌ FAILED'}"
         )
         return result
+
+    def _prepare(self, strategy_name: str, symbol: str):
+        """The M15 bars, the runtime context and a new strategy for one pair, or why it cannot be validated."""
+        df_m15 = self.loader.load(symbol, "M15")
+        if df_m15 is not None:
+            # The forward period stays unseen, even if newer data lands in backtest-data.
+            df_m15 = df_m15[df_m15.index < pd.Timestamp(FORWARD_START)]
+        if df_m15 is None or len(df_m15) < WARMUP_BARS + 20:
+            return "Insufficient M15 data"
+
+        # Pré-calcul unique des colonnes d'indicateurs pour TOUT le combo
+        # (IS + ~71 fenêtres WF). Sinon chaque appel _simulate refaisait le
+        # pré-calcul sur sa copie privée → 72× le coût (ex. QNN_REGIME :
+        # 5× rolling.apply WMA sur 150k barres ≈ 2,4 s × 72 ≈ 170 s de pur
+        # pré-calcul → timeout 600 s du combo, run du 2026-08-10).
+        # _simulate refait les mêmes appels de façon idempotente (gardes sur
+        # colonnes existantes) → no-op, résultats inchangés.
+        df_m15 = self._ensure_indicator_columns(df_m15)
+        if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
+            df_m15 = self._ensure_smc_columns(df_m15)
+            self._cache_smc_swings(df_m15, symbol)
+        if strategy_name == "QNN_REGIME":
+            df_m15 = self._ensure_qnn_columns(df_m15, "M15")
+
+        runtime_context = self._load_runtime_context(strategy_name, symbol)
+        spec = runtime_context.get("runtime_spec")
+        if spec:
+            full = {kwarg: runtime_context["timeframes"].get(tf) for kwarg, tf in spec["timeframes"].items()}
+            if spec["basket"]:
+                full[spec["basket"]["kwarg"]] = runtime_context["basket"]
+            if spec["smt"]:
+                full[spec["smt"]["kwarg"]] = runtime_context["smt"]
+            absent = StrategyFactory.missing_runtime_inputs(strategy_name, symbol, full)
+            if absent:   # every bar would be skipped: say why instead of reporting no trades
+                return f"No backtest data for {', '.join(absent)}"
+
+        strategy = StrategyFactory.create(
+            strategy_name=strategy_name,
+            symbol=symbol,
+            timeframe=15,
+            parameters={"risk_per_trade": RISK_PCT},
+        )
+        if strategy is None:
+            return f"Strategy {strategy_name} not found"
+        return df_m15, runtime_context, strategy
 
     # ── Runtime context ──────────────────────────────────────────────────────
 
@@ -771,6 +851,8 @@ class StrategyValidator:
                         "symbol": symbol,
                         "direction": position["direction"],
                         "stop_loss": position["sl"],
+                        "initial_stop": position.get("initial_stop", position["sl"]),
+                        "take_profit": position["tp"],
                     })
                     capital += pnl
                     position = None
@@ -873,6 +955,7 @@ class StrategyValidator:
                 "symbol": symbol,
                 "entry_price": entry,
                 "sl": sig.stop_loss,
+                "initial_stop": sig.stop_loss,   # "sl" moves at break-even
                 "tp": sig.take_profit,
                 "lots": lots,
                 "entry_time": current_time,
@@ -905,6 +988,8 @@ class StrategyValidator:
             "symbol": position["symbol"],
             "direction": position["direction"],
             "stop_loss": position["sl"],
+            "initial_stop": position.get("initial_stop", position["sl"]),
+            "take_profit": position["tp"],
         }
 
     def _check_exit(self, position: Dict[str, Any], bar: pd.Series) -> Optional[str]:
@@ -964,6 +1049,97 @@ class StrategyValidator:
             stressed.append({"pnl": pnl, "return_pct": pnl / INITIAL_CAPITAL * 100.0})
         metrics = compute_metrics(stressed, INITIAL_CAPITAL, period_years=period_years)
         return {key: metrics[key] for key in ("total_return", "profit_factor", "sharpe")}
+
+    @staticmethod
+    def _trade_controls(trades: List[Dict[str, Any]], df_m15: pd.DataFrame, symbol: str) -> Dict[str, Any]:
+        """Years, without the 5 best trades, random entries, stop and target ±20 % (research/chalom/stage1.py).
+
+        The last two replay the trades with their stop and target only (_replay), the observed entries too, so both
+        sides of each comparison are simulated alike. Random entries: each trade moved by the same random number of
+        whole weeks, so it keeps its weekday, clock time, direction, stop and target; 200 draws."""
+        by_year: Dict[int, List[float]] = {}
+        for trade in trades:
+            by_year.setdefault(pd.Timestamp(trade["entry_time"]).year, []).append(float(trade["return_pct"]))
+        year_means = [np.mean(v) for v in by_year.values() if len(v) >= 10]
+        pnl = sorted(float(trade["pnl"]) for trade in trades)
+        out: Dict[str, Any] = {
+            "years": {str(y): [len(v), round(float(np.mean(v)), 6)] for y, v in sorted(by_year.items())},
+            "years_positive_share": round(float(np.mean([m > 0 for m in year_means])), 4) if year_means else 0.0,
+            "without_best5_pnl": round(sum(pnl[:-5]), 2) if len(pnl) > 5 else 0.0,
+            "random_entries_p_value": 1.0,
+            "exits_20pct_positive_share": 0.0,
+        }
+        if len(trades) < MIN_TRADES_FOR_SHARPE:
+            return out
+
+        index = df_m15.index
+        fill = index.get_indexer(pd.DatetimeIndex([t["entry_time"] for t in trades])) + 1
+        entry = np.array([float(t["entry_price"]) for t in trades])
+        direction = np.array([1 if t["direction"] == "buy" else -1 for t in trades])
+        stop = np.abs(entry - np.array([float(t.get("initial_stop", t["stop_loss"])) for t in trades])) / entry
+        target = np.abs(np.array([float(t.get("take_profit", np.nan)) for t in trades]) - entry) / entry
+        held = index.get_indexer(pd.DatetimeIndex([t["exit_time"] for t in trades])) - fill + 1
+        ok = (fill > 0) & (fill < len(index)) & (stop > 0) & (target > 0)   # NaN compares False
+        if ok.sum() < MIN_TRADES_FOR_SHARPE:
+            return out
+        fill, direction, stop, target = fill[ok], direction[ok], stop[ok], target[ok]
+        cap = int(np.clip(held[ok].max(), 16, 2880))
+        spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
+        cost = (spec["spread"] + spec["slippage"]) * spec["pip"] / 2.0   # per side, as _simulate charges it
+        bars = (df_m15["open"].to_numpy(float), df_m15["high"].to_numpy(float), df_m15["low"].to_numpy(float),
+                df_m15["close"].to_numpy(float), (index >= EXCLUDED_PERIOD[0]) & (index < EXCLUDED_PERIOD[1]))
+
+        observed = float(np.nanmean(_replay(*bars, fill, direction, stop, target, cap, cost)))
+        moved = [float(np.nanmean(_replay(*bars, fill, direction, stop * a, target * b, cap, cost)))
+                 for a, b in ((0.8, 0.8), (1.2, 1.2), (0.8, 1.2), (1.2, 0.8))]
+        draws = []
+        weeks = int((index[-1] - index[0]) / pd.Timedelta(weeks=1))
+        if weeks > 8 and np.isfinite(observed):
+            rng = np.random.default_rng(7)
+            since_start = index[fill] - index[0]
+            for _ in range(RANDOM_DRAWS):
+                shift = pd.Timedelta(weeks=int(rng.integers(4, weeks - 4)))
+                moved_to = index.get_indexer(index[0] + (since_start + shift) % pd.Timedelta(weeks=weeks))
+                keep = moved_to >= 0
+                if keep.any():
+                    r = _replay(*bars, moved_to[keep], direction[keep], stop[keep], target[keep], cap, cost)
+                    if np.isfinite(r).any():
+                        draws.append(float(np.nanmean(r)))
+        draws = np.array(draws)
+        out.update({
+            "replay_mean_r": _finite(observed),
+            "random_mean_r": _finite(draws.mean()) if len(draws) else None,
+            "random_draws": int(len(draws)),
+            "exits_20pct_mean_r": [_finite(m) for m in moved],
+            "exits_20pct_positive_share": float(np.mean([m > 0 for m in moved])),
+        })
+        if len(draws):
+            out["random_entries_p_value"] = round(float((np.sum(draws >= observed) + 1) / (len(draws) + 1)), 4)
+        return out
+
+    def _shuffled_prices(self, strategy_name: str, symbol: str) -> Optional[float]:
+        """Bootstrap p-value of test 1 on the symbol's prices shuffled within each clock time (ShuffledLoader).
+
+        Nothing is left to find in them, so a significant gain means the strategy sees what it should not (a
+        look-ahead, a bug), not the market. The last three years before the forward period, never the excluded
+        months: one of warm-up, then simulated. None when it cannot run."""
+        real = self.loader.load(symbol, "M15")
+        end = real.index[real.index < pd.Timestamp(FORWARD_START)][-1]
+        since = max(end - pd.DateOffset(years=SHUFFLED_YEARS + 1), EXCLUDED_PERIOD[1])
+        shuffled = StrategyValidator(ShuffledLoader(self.loader, symbol, since, seed=11))
+        prepared = shuffled._prepare(strategy_name, symbol)
+        if isinstance(prepared, str):
+            logger.warning(f"[Validator] Shuffled prices not run for {strategy_name}×{symbol}: {prepared}")
+            return None
+        df, context, strategy = prepared
+        start = int(df.index.searchsorted(df.index[0] + pd.DateOffset(years=1)))
+        if start >= len(df) - WARMUP_BARS:
+            return None
+        trades = shuffled._simulate(strategy=strategy, df_m15=df, strategy_name=strategy_name,
+                                    runtime_context=context, symbol=symbol, start_idx=start)
+        years = max((df.index[-1] - df.index[start]).days / 365.25, 1 / 12)
+        metrics = compute_metrics(trades, INITIAL_CAPITAL, period_years=years)
+        return run_permutation_test(metrics["trade_returns"], N_PERMUTATIONS_DEFAULT)["p_value"]
 
     @staticmethod
     def _ftmo_attempts(trades: List[Dict[str, Any]], symbol: str, df_m15: pd.DataFrame) -> Dict[str, Any]:

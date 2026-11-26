@@ -414,3 +414,53 @@ class CSVDataLoader:
         df["time"] = df.index
 
         return df
+
+
+def shuffled_bars(df: pd.DataFrame, seed: int) -> pd.DataFrame:
+    """The bars moved at random among the bars of the same clock time, then chained again.
+
+    Each bar keeps its gap, range and body relative to the previous close, so the volatility by hour of the day stays;
+    trends, swings and every other order in the prices are gone. Same timestamps, same last close."""
+    n = len(df)
+    ohlc = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    prev = np.r_[ohlc[0, 0], ohlc[:-1, 3]]
+    moves = np.log(ohlc / prev[:, None])
+    slot = (df.index.hour * 60 + df.index.minute).to_numpy()
+    rng = np.random.default_rng(seed)
+    order = np.empty(n, dtype=np.int64)
+    order[np.lexsort((np.arange(n), slot))] = np.lexsort((rng.random(n), slot))   # k-th bar of a slot <- a random one
+    moves = moves[order]
+    log_close = np.log(ohlc[0, 0]) + np.cumsum(moves[:, 3])
+    log_prev = np.r_[np.log(ohlc[0, 0]), log_close[:-1]]
+    out = pd.DataFrame(np.exp(log_prev[:, None] + moves), index=df.index, columns=["open", "high", "low", "close"])
+    out["volume"] = df["volume"].to_numpy()[order] if "volume" in df.columns else 0.0
+    return out
+
+
+class ShuffledLoader(CSVDataLoader):
+    """One symbol's prices shuffled within each clock time (shuffled_bars), from `since` on; every other symbol as
+    the base loader has it. The finest bars are shuffled and every timeframe is built from them, as from real ones."""
+
+    def __init__(self, base: CSVDataLoader, symbol: str, since: pd.Timestamp, seed: int):
+        self.base, self.symbol = base, symbol
+        self._cache, self._m1_arrays = {}, {}   # its own: the class-level ones hold the real prices
+        fine = base._load_m1(symbol)
+        self._is_m1 = fine is not None and not fine.empty
+        if not self._is_m1:
+            fine = base._load_ftmo(symbol, "M15")
+        fine = None if fine is None else fine[fine.index >= since]
+        self._fine = shuffled_bars(fine, seed) if fine is not None and len(fine) else None
+
+    def load(self, symbol: str, timeframe: str = "M15") -> Optional[pd.DataFrame]:
+        return super().load(symbol, timeframe) if symbol == self.symbol else self.base.load(symbol, timeframe)
+
+    def m1_extremes(self, symbol: str, start: pd.Timestamp, end: pd.Timestamp) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+        return super().m1_extremes(symbol, start, end) if symbol == self.symbol else self.base.m1_extremes(symbol, start, end)
+
+    def _load_m1(self, symbol: str) -> Optional[pd.DataFrame]:
+        return self._fine if self._is_m1 else None
+
+    def _load_ftmo(self, symbol: str, timeframe: str) -> Optional[pd.DataFrame]:
+        if self._is_m1 or self._fine is None or timeframe.upper() in ("M1", "M5"):
+            return None
+        return self._fine.copy() if timeframe.upper() == "M15" else self._resample(self._fine, timeframe)
