@@ -3170,6 +3170,9 @@ def test_followed_signals_exit_like_the_gap_replay():
     assert out[1]["exit_reason"] == "TP" and out[1]["r"] == pytest.approx(2.0)
     assert out[1]["closed_at"] == from_server_time(pd.Timestamp("2026-11-27 10:02")).isoformat()
     assert out[2] == {"next_bar": "2026-11-27T10:03:00"}   # nothing hit: next pass from the next minute
+    # 10:02 still forming: not read, the next pass reads it whole (the buy's target is reached in it)
+    forming = dict(M._followed_updates([buy, sell], bars, before=pd.Timestamp("2026-11-27 10:02")))
+    assert forming == {1: {"next_bar": "2026-11-27T10:02:00"}, 2: {"next_bar": "2026-11-27T10:02:00"}}
 
     sell_hit = m1([(1.0990, 1.0995, 1.0975, 1.0980)], "2026-11-27 10:03")
     assert dict(M._followed_updates([{**sell, "next_bar": "2026-11-27T10:03:00"}], sell_hit))[2]["r"] == pytest.approx(2 / 3, abs=1e-4)

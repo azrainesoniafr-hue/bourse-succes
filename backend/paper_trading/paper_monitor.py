@@ -1246,8 +1246,8 @@ class PaperPositionMonitor:
     BRIDGE_MAX_BARS = 5000   # mt5_bridge_service caps every copy_rates request
 
     async def _get_candles_long(self, symbol: str, timeframe: int, count: int) -> Optional["pd.DataFrame"]:
-        """More closed bars than one bridge request gives: pages from the newest back, oldest first. OHLC only
-        (the indicator columns restart on each page)."""
+        """More bars than one bridge request gives: pages from the newest back, oldest first, the forming bar last.
+        OHLC only (the indicator columns restart on each page)."""
         pages = []
         for start in range(0, count + 1, self.BRIDGE_MAX_BARS):
             page = await self._get_candles(symbol, timeframe, min(self.BRIDGE_MAX_BARS, count + 1 - start), start_pos=start)
@@ -1608,11 +1608,14 @@ class PaperPositionMonitor:
             logger.warning(f"[PAPER] Signal not followed ({strategy_name}/{symbol}/{gate}): {e}")
 
     @staticmethod
-    def _followed_updates(docs: List[Dict], bars: "pd.DataFrame") -> List[tuple]:
+    def _followed_updates(docs: List[Dict], bars: "pd.DataFrame", before: Optional["pd.Timestamp"] = None) -> List[tuple]:
         """(id, fields to set) of followed signals over the symbol's closed M1 bars: replay_exit as the gap replay
         (stop, target, breakeven, time exit; a rule's own exit is not replayed, for taken and refused alike).
-        R on the initial stop, spread paid, commission not."""
+        R on the initial stop, spread paid, commission not. `before`: the forming server-clock minute, which the
+        bridge returns last; it is left whole to the next pass, or the rest of that minute would never be read."""
         index = bars.index.tz_localize(None) if bars.index.tz is not None else bars.index
+        if before is not None:
+            bars, index = bars[index < before], index[index < before]
         out = []
         for d in docs:
             mine = bars[index >= pd.Timestamp(d["next_bar"])]
@@ -1657,7 +1660,7 @@ class PaperPositionMonitor:
                 df = await self._get_candles_long(symbol, 1, count)
                 if df is None or df.empty:
                     continue   # next pass
-                updates = await asyncio.to_thread(self._followed_updates, docs, df)
+                updates = await asyncio.to_thread(self._followed_updates, docs, df, now.floor("min"))
                 if updates:
                     await col.bulk_write([UpdateOne({"_id": i}, {"$set": f}) for i, f in updates], ordered=False)
         except Exception as e:
