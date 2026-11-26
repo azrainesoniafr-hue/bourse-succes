@@ -74,7 +74,21 @@ SYMBOLS: List[str] = [
     "US30.cash",
     "US100.cash",
     "AUDUSD",
+    # The other live symbols (2026-11-26). Order matters: lanes take every other symbol, and this one balances
+    # HistData's six years against the four of FTMO's bars.
+    "NZDUSD",
+    "US500.cash",
+    "USDCAD",
+    "USDCHF",
+    "AUDJPY",
+    "BTCUSD",
+    "USOIL.cash",
+    "UKOIL.cash",
 ]
+
+# 18 symbols one after the other would take about 17 h a night. Each lane is its own child process and keeps the bars
+# of its own symbols only, so memory stays near one child holding all of them.
+WORKERS = 2
 
 
 def get_validation_strategies() -> List[str]:
@@ -193,11 +207,12 @@ class ValidationEngine:
     }
 
     def __init__(self):
-        self._runner = _ValidationProcess()
+        self._runners = [_ValidationProcess() for _ in range(WORKERS)]
 
     def stop_current(self) -> None:
-        """Kill the test in progress (the run itself stops between tests)."""
-        self._runner.stop()
+        """Kill the tests in progress (the run itself stops between tests)."""
+        for runner in self._runners:
+            runner.stop()
 
     # ── Public API ───────────────────────────────────────────────────────────
 
@@ -231,26 +246,27 @@ class ValidationEngine:
         })
 
         results: List[Dict[str, Any]] = []
+        lanes = [[c for c in combos if sym_list.index(c[1]) % len(self._runners) == k] for k in range(len(self._runners))]
+        current: Dict[int, str] = {}
+        pcts: Dict[int, int] = {}
+        repo = None
 
-        # Callback injected into validator to update sub-test progress
-        def _bar_progress(pct: int) -> None:
-            ValidationEngine._progress["current_pct"] = pct
+        def _bar_progress(lane: int, pct: int) -> None:
+            pcts[lane] = pct
+            ValidationEngine._progress["current_pct"] = sum(pcts.values()) // len(pcts)
 
-        try:
-            from database.repositories.validation_repository import ValidationRepository
-            repo = ValidationRepository(db) if db is not None else None
-
-            for strategy_name, symbol in combos:
+        async def _lane(lane: int, runner: "_ValidationProcess", jobs) -> None:
+            for strategy_name, symbol in jobs:
                 if not ValidationEngine._progress["running"]:
                     # Stop requested externally
                     logger.info("[Engine] Stop requested — aborting validation")
                     break
 
-                ValidationEngine._progress["current"]     = f"{strategy_name} × {symbol}"
-                ValidationEngine._progress["current_pct"] = 0
+                current[lane], pcts[lane] = f"{strategy_name} × {symbol}", 0
+                ValidationEngine._progress["current"] = " | ".join(current[k] for k in sorted(current))
                 timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
                 try:
-                    result = await self._runner.run(strategy_name, symbol, timeout, _bar_progress)
+                    result = await runner.run(strategy_name, symbol, timeout, lambda pct: _bar_progress(lane, pct))
                     results.append(result)
                     if repo is not None:
                         await repo.save(result)
@@ -272,6 +288,13 @@ class ValidationEngine:
                     ValidationEngine._progress["errors"].append(err_msg)
                 finally:
                     ValidationEngine._progress["done"] += 1
+            current.pop(lane, None)
+
+        try:
+            from database.repositories.validation_repository import ValidationRepository
+            repo = ValidationRepository(db) if db is not None else None
+
+            await asyncio.gather(*(_lane(k, r, jobs) for k, (r, jobs) in enumerate(zip(self._runners, lanes)) if jobs))
 
             # Update leaderboard ranks
             if repo is not None:
@@ -280,7 +303,8 @@ class ValidationEngine:
         finally:
             ValidationEngine._progress["running"] = False
             ValidationEngine._progress["current"] = ""
-            self._runner.stop()   # its loaded bars would stay in memory until the next night
+            for runner in self._runners:
+                runner.stop()   # their loaded bars would stay in memory until the next night
 
         logger.info(
             f"[Engine] Validation complete — "

@@ -36,6 +36,7 @@ from backtesting.engine import (
 
 from backtesting.sizing import live_lots
 from .data_loader import CSVDataLoader
+from .validation_engine import STRATEGIES, SYMBOLS
 from .forward_test import FORWARD_START
 from .ftmo_simulation import challenge_attempts
 from .performance_calculator import (
@@ -71,8 +72,11 @@ _DEFAULT_SPEC = _to_spec(DEFAULT_EXECUTION)
 THRESHOLD_IS_SHARPE = 0.5     # In-sample Sharpe must exceed this
 THRESHOLD_IS_PVALUE = 0.05    # IS bootstrap p-value (full period → high power)
 THRESHOLD_WF_PVALUE = 0.05    # bootstrap p-value on all OOS trades pooled
-THRESHOLD_DEFLATED_SHARPE = 0.95  # survives the number of strategy × symbol pairs tried
-N_VALIDATION_TRIALS = 270     # validation_engine: 27 strategies × 10 symbols
+THRESHOLD_DEFLATED_SHARPE = 0.95  # survives every trial made on these markets
+# Every trial ever made counts, not only tonight's pairs: 5 560 settings were tried in research/ up to 2026-11-25
+# (research/chalom/PLAN.md). With 270 the Deflated Sharpe forgave the search. Add each new study here.
+RESEARCH_TRIALS = 5_560
+N_VALIDATION_TRIALS = RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS)
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE

@@ -31,7 +31,8 @@ SIGNAL_BARS = {
     "LIQUIDITY_SWEEP_REVERSAL": ("EURUSD", "2024-01-02 19:15"),
     # Real release: first NFP of 2024, 08:30 New York = 15:30 on the bars. No news history exists for a longer run.
     "MACRO_NEWS_SNIPER": ("GBPUSD", "2024-01-05 15:30"),
-    "MOMENTUM_CROSS_ASSET": ("EURUSD", "2024-02-01 01:00"),
+    # Full basket since FTMO bars filled AUDUSD, NZDUSD and US30 (2026-11-26): on 2024-02-01 EURUSD ranks 3 of 11.
+    "MOMENTUM_CROSS_ASSET": ("EURUSD", "2024-07-01 01:00"),
     "MovingAverage": ("EURUSD", "2024-01-02 08:00"),
     "ORB_LONDON_OPEN": ("EURUSD", "2024-04-29 07:15"),
     "PAUL_COT_FUNDAMENTAL": ("EURUSD", "2024-03-05 07:45"),
@@ -112,9 +113,8 @@ def news_of(name, when):
 
 @pytest.fixture(autouse=True)
 def basket_with_data(monkeypatch):
-    """AUDUSD and US30.cash have no backtest files, so the validation skips every bar of the basket strategies
-    and reports it ("No backtest data for AUDUSD D1, US30.cash D1"). Their signal mechanics are checked here on
-    the part of the basket that has data."""
+    """A basket symbol without bars is left out here, so the signal mechanics are checked on the part that has data.
+    Since 2026-11-26 AUDUSD, NZDUSD and US30.cash have FTMO bars (2022-11 on) and the momentum basket is complete."""
     for raw in StrategyFactory._RUNTIME_SPECS.values():
         basket = raw.get("basket")
         if basket:
@@ -237,7 +237,7 @@ def test_macro_waits_for_the_release_and_two_minutes_more():
 
 def test_momentum_also_rebalances_on_daily_bars():
     """The backtest page runs it on D1, where every bar carries hour 0."""
-    day = pd.Timestamp("2024-02-01", tz="UTC")
+    day = pd.Timestamp("2024-07-01", tz="UTC")
     context = VALIDATOR._load_runtime_context("MOMENTUM_CROSS_ASSET", "EURUSD")
     daily = VALIDATOR.loader.load("EURUSD", "D1")
     daily = daily[daily.index <= day]

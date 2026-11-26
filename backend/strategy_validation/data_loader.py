@@ -79,6 +79,8 @@ _SYMBOL_ALIASES: Dict[str, str] = {
     "US30.cash":  "US30",
     "US100.cash": "US100",
     "US500.cash": "US500",
+    "USOIL.cash": "USOIL",
+    "UKOIL.cash": "UKOIL",
 }
 
 
@@ -109,12 +111,12 @@ class CSVDataLoader:
             return self._cache[cache_key]
 
         df_m1 = self._load_m1(symbol)
-        if df_m1 is None or df_m1.empty:
-            logger.warning(f"[DataLoader] No M1 data for {symbol}")
-            return None
-
-        df = self._resample(df_m1, timeframe) if timeframe != "M1" else df_m1.copy()
+        if df_m1 is not None and not df_m1.empty:
+            df = self._resample(df_m1, timeframe) if timeframe != "M1" else df_m1.copy()
+        else:
+            df = self._load_ftmo(symbol, timeframe)
         if df is None or df.empty:
+            logger.warning(f"[DataLoader] No {timeframe} data for {symbol}")
             return None
 
         df = self._calculate_indicators(df)
@@ -180,6 +182,19 @@ class CSVDataLoader:
 
         return None
 
+    def _load_ftmo(self, symbol: str, timeframe: str) -> Optional[pd.DataFrame]:
+        """FTMO's own M15 bars for the live symbols HistData lacks (MT5, already on the server clock, 2022-11 on).
+
+        Nothing finer exists there: no M1 or M5 frame, and m1_extremes has no minutes, so the stop wins when stop and
+        target fall in the same M15 bar. Files: backtest-data/ftmo/make_csv.py."""
+        path = os.path.join(DATA_PATH, "ftmo", f"{_SYMBOL_ALIASES.get(symbol, symbol)}_M15MT5.csv")
+        if timeframe.upper() in ("M1", "M5") or not os.path.isfile(path):
+            return None
+        df = self._read_csv_file(path)
+        if df is None or timeframe.upper() == "M15":
+            return df
+        return self._resample(df, timeframe)
+
     def _read_csv_file(self, path: str) -> Optional[pd.DataFrame]:
         """Read a single CSV (auto-detect separator and datetime format)."""
         try:
@@ -188,7 +203,7 @@ class CSVDataLoader:
                 first_line = fh.readline()
             sep = ";" if ";" in first_line else ","
 
-            df = pd.read_csv(path, sep=sep, encoding="utf-8", errors="replace",
+            df = pd.read_csv(path, sep=sep, encoding="utf-8", encoding_errors="replace",   # "errors=" raised: never read a file
                              low_memory=False)
             return self._normalise_df(df)
         except Exception as e:

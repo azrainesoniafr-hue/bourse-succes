@@ -742,10 +742,35 @@ def test_deflated_sharpe_rewards_edge_and_punishes_many_trials():
     assert deflated_sharpe(edge[:10], 190) == 0.0  # too few trades to say anything
 
 
-def test_trial_count_matches_the_validation_universe():
+def test_trial_count_counts_every_trial_ever_made():
+    """Discord study, 2026-11-26: the Deflated Sharpe counts the research's trials too, not only tonight's pairs."""
     from strategy_validation.validation_engine import STRATEGIES, SYMBOLS
-    from strategy_validation.validator import N_VALIDATION_TRIALS
-    assert N_VALIDATION_TRIALS == len(STRATEGIES) * len(SYMBOLS)
+    from strategy_validation.validator import N_VALIDATION_TRIALS, RESEARCH_TRIALS
+    assert RESEARCH_TRIALS >= 5_560
+    assert N_VALIDATION_TRIALS == RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS)
+
+
+def test_night_validates_every_live_symbol_in_two_lanes_of_their_own():
+    from strategy_validation import validation_engine as ve
+
+    live = {"EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US100.cash", "US500.cash", "USOIL.cash",
+            "UKOIL.cash", "US30.cash", "BTCUSD", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "AUDJPY"}
+    assert set(ve.SYMBOLS) == live and len(ve.SYMBOLS) == len(live)
+    seen = {0: [], 1: []}
+
+    def runner(lane):
+        async def run(name, symbol, timeout, on_progress=None):
+            seen[lane].append((name, symbol))
+            await asyncio.sleep(0)   # the other lane runs meanwhile
+            return {}
+        return SimpleNamespace(run=run, stop=lambda: None)
+
+    engine = ve.ValidationEngine.__new__(ve.ValidationEngine)
+    engine._runners = [runner(0), runner(1)]
+    asyncio.run(engine.run_all(None, strategies=["RSI_STRATEGY", "EMA_PULLBACK"]))
+    symbols = [{s for _, s in seen[k]} for k in (0, 1)]
+    assert not symbols[0] & symbols[1] and symbols[0] | symbols[1] == live   # a symbol's bars live in one child only
+    assert len(seen[0]) + len(seen[1]) == 2 * len(live) and ve.ValidationEngine._progress["done"] == 2 * len(live)
 
 
 def test_default_run_skips_the_slow_strategies_and_a_named_run_gets_them():
@@ -757,7 +782,7 @@ def test_default_run_skips_the_slow_strategies_and_a_named_run_gets_them():
         return {}
 
     engine = ve.ValidationEngine.__new__(ve.ValidationEngine)
-    engine._runner = SimpleNamespace(run=run, stop=lambda: None)
+    engine._runners = [SimpleNamespace(run=run, stop=lambda: None)]
     asyncio.run(engine.run_all(None, symbols=["EURUSD"]))
     assert seen == [s for s in ve.STRATEGIES if s not in ve.SLOW_STRATEGIES]
     assert set(waits) == {ve.PER_TEST_TIMEOUT}
@@ -1090,6 +1115,31 @@ def test_loader_keeps_only_the_m1_extremes_and_cuts_them_by_time():
         assert loader.m1_extremes("TEST", index[-1] + pd.Timedelta(hours=1), index[-1] + pd.Timedelta(hours=2)) is None
         mp.setattr(loader, "_load_m1", lambda symbol: None)
         assert loader.m1_extremes("NONE", index[0], index[1]) is None
+
+
+def test_loader_falls_back_on_ftmo_m15_bars_and_never_invents_finer_ones(tmp_path):
+    """Symbols HistData lacks: FTMO's M15 bars, on the server clock as they are; no M1, no M5, no minute tie-break."""
+    from strategy_validation import data_loader as dl
+
+    (tmp_path / "ftmo").mkdir()
+    t = pd.date_range("2026-03-02 00:00", periods=96 * 3, freq="15min")
+    price = 100.0 + np.arange(len(t)) * 0.01
+    pd.DataFrame({"time": t.strftime("%Y%m%d %H%M%S"), "open": price, "high": price + 0.5, "low": price - 0.5,
+                  "close": price + 0.005, "volume": 0}).to_csv(tmp_path / "ftmo" / "US30_M15MT5.csv", index=False)
+    (tmp_path / "ftmo" / "UKOIL_M15MT5.csv").write_bytes((tmp_path / "ftmo" / "US30_M15MT5.csv").read_bytes())
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(dl, "DATA_PATH", str(tmp_path))
+        mp.setattr(dl.CSVDataLoader, "_cache", {})
+        mp.setattr(dl.CSVDataLoader, "_m1_arrays", {})
+        loader = dl.CSVDataLoader()
+        m15, h4, d1 = loader.load("US30.cash", "M15"), loader.load("US30.cash", "H4"), loader.load("US30.cash", "D1")
+        assert len(m15) == len(t) and m15.index[0] == pd.Timestamp("2026-03-02 00:00", tz="UTC")   # no clock shift
+        assert len(h4) == 18 and h4["high"].iloc[0] == pytest.approx(price[:16].max() + 0.5)
+        assert len(d1) == 3 and d1["close"].iloc[0] == pytest.approx(price[95] + 0.005)
+        assert loader.load("US30.cash", "M5") is None and loader.load("US30.cash", "M1") is None
+        assert loader.m1_extremes("US30.cash", t[0].tz_localize("UTC"), t[1].tz_localize("UTC")) is None
+        assert len(loader.load("UKOIL.cash", "M15")) == len(t)   # the .cash names find their file
+        assert loader.load("NZDUSD", "M15") is None   # no file: still no data
 
 
 def test_cost_stress_pays_spread_and_slippage_twice():
