@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(
     "optimizer", os.path.join(HERE, "..", "..", "backend", "strategy_validation", "optimizer.py"))
 _mod = importlib.util.module_from_spec(_spec)
+sys.modules["optimizer"] = _mod   # dataclasses look their module up there
 _spec.loader.exec_module(_mod)
 benjamini_hochberg = _mod.benjamini_hochberg
 
