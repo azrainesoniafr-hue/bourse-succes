@@ -26,10 +26,25 @@ from strategy_validation.validation_engine import (
 )
 from database.repositories.validation_repository import ValidationRepository
 from strategy_validation.forward_test import forward_report
+from strategy_validation.optimizer import benjamini_hochberg
 from strategy_validation.performance_calculator import compute_pbo
 
 logger = get_logger("validation_routes")
 router = APIRouter(prefix="/strategy-validation", tags=["Strategy Validation"])
+
+
+async def _optimizer_bh(repo: ValidationRepository, docs: List[dict]) -> dict:
+    """Marks on each doc whether its optimiser p-value survives Benjamini-Hochberg (q 0.10) across every stored pair
+    the optimiser judged (a filter on the page never shrinks that family), and returns the counts over that family."""
+    rows = await repo.get_optimizer_p_values()
+    keep = benjamini_hochberg([r["optimizer"]["p_value"] for r in rows])
+    survivors = {(r["strategy_name"], r["symbol"]) for r, ok in zip(rows, keep) if ok}
+    candidates = {(r["strategy_name"], r["symbol"]) for r in rows if r["optimizer"].get("verdict") == "candidate"}
+    for doc in docs:
+        if isinstance(doc.get("optimizer"), dict) and doc["optimizer"].get("p_value") is not None:
+            doc["optimizer"]["bh_survives"] = (doc.get("strategy_name"), doc.get("symbol")) in survivors
+    return {"pairs": len(rows), "candidates": len(candidates), "bh_survivors": len(survivors),
+            "candidates_surviving_bh": len(candidates & survivors)}
 
 
 class RunStrategyRequest(BaseModel):
@@ -154,7 +169,8 @@ async def get_results(
         symbol=symbol,
         approved_filter=approved,   # None → all, True → approved, False → failed
     )
-    return {"count": len(results), "results": results}
+    summary = await _optimizer_bh(repo, results)
+    return {"count": len(results), "results": results, "optimizer_summary": summary}
 
 
 # ── GET /leaderboard ─────────────────────────────────────────────────────────
@@ -200,6 +216,7 @@ async def get_chart_data(
             status_code=404,
             detail=f"No validation data for {strategy_name} / {symbol}",
         )
+    await _optimizer_bh(repo, [data])
     return data
 
 

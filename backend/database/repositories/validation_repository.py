@@ -146,6 +146,16 @@ class ValidationRepository:
         docs = await self.collection.find(query, {"_id": 0, "weekly_returns": 1}).to_list(length=5000)
         return [doc["weekly_returns"] for doc in docs]
 
+    async def get_optimizer_p_values(self) -> List[Dict[str, Any]]:
+        """Every stored pair the optimiser judged (it has a p-value), for Benjamini-Hochberg across them."""
+        query = {"optimizer.p_value": {"$type": "number"}}
+        fields = {"_id": 0, "strategy_name": 1, "symbol": 1, "optimizer.p_value": 1, "optimizer.verdict": 1}
+        try:
+            return await self.collection.find(query, fields).to_list(length=5000)
+        except Exception as e:
+            logger.error(f"[ValidationRepo] get_optimizer_p_values error: {e}")
+            return []
+
     async def get_chart_data(
         self,
         strategy_name: str,
@@ -168,6 +178,7 @@ class ValidationRepository:
                 "monte_carlo":     doc.get("monte_carlo"),
                 "stress_costs":    doc.get("stress_costs"),
                 "ftmo_challenge":  doc.get("ftmo_challenge"),
+                "optimizer":       doc.get("optimizer"),
                 "error":           doc.get("error"),
                 "tests":           doc.get("tests", {}),
                 "validated_at":    doc.get("validated_at"),

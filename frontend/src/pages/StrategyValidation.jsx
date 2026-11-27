@@ -103,12 +103,25 @@ function ApprovedBadge({ approved }) {
   return <Badge variant="secondary">—</Badge>;
 }
 
+// research/optimizer/PLAN.md: another entry, stop or target counts only as a candidate that survives Benjamini-Hochberg.
+function OptimizerBadge({ o }) {
+  if (!o || o.verdict === "no_trades") return <span className="text-xs text-slate-500">—</span>;
+  const why = (o.reasons ?? []).join("\n");
+  if (o.verdict === "candidate")
+    return o.bh_survives
+      ? <Badge className="bg-emerald-700 text-white" title={o.last_setting}>Candidate (BH)</Badge>
+      : <Badge className="bg-amber-700 text-white" title={`${o.last_setting}\nDoes not survive Benjamini-Hochberg`}>Candidate, not BH</Badge>;
+  if (o.verdict === "keep") return <span className="text-xs text-slate-400" title={why}>keep own</span>;
+  return <span className="text-xs text-slate-500" title={why}>{o.verdict === "error" ? "error" : "not run"}</span>;
+}
+
 // ── Main Component ───────────────────────────────────────────────────────────
 
 export default function StrategyValidation() {
   // State
   const [leaderboard, setLeaderboard] = useState([]);
   const [results, setResults]         = useState([]);
+  const [optimizerSummary, setOptimizerSummary] = useState(null);
   const [progress, setProgress]       = useState(null);
   const [loadingRun, setLoadingRun]   = useState(false);
   const [loadingStop, setLoadingStop] = useState(false);
@@ -167,6 +180,7 @@ export default function StrategyValidation() {
 
       const res = await getResults(params);
       setResults(res.data.results ?? []);
+      setOptimizerSummary(res.data.optimizer_summary ?? null);
     } catch (err) {
       toast.error("Failed to load results");
     } finally {
@@ -696,6 +710,13 @@ export default function StrategyValidation() {
             <span className="text-slate-400 font-normal text-sm">
               ({results.length} records)
             </span>
+            {optimizerSummary?.pairs > 0 && (
+              <span className="text-slate-400 font-normal text-sm"
+                    title="Entry, stop and target optimiser on every stored pair; Benjamini-Hochberg at q 0.10 over all of them, whatever the filters">
+                · Optimiser: {optimizerSummary.candidates} candidates of {optimizerSummary.pairs} pairs,{" "}
+                {optimizerSummary.candidates_surviving_bh} surviving Benjamini-Hochberg
+              </span>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -756,6 +777,7 @@ export default function StrategyValidation() {
                     <TableHead className="text-slate-400 text-right">WF Sharpe</TableHead>
                     <TableHead className="text-slate-400 text-right">WF Pass%</TableHead>
                     <TableHead className="text-slate-400 text-right">Max DD</TableHead>
+                    <TableHead className="text-slate-400 text-center">Optimiser</TableHead>
                     <TableHead className="text-slate-400 text-center">Status</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -794,6 +816,9 @@ export default function StrategyValidation() {
                         </TableCell>
                         <TableCell className="text-right text-red-400 text-sm">
                           {fmt(t.max_drawdown, 1)}%
+                        </TableCell>
+                        <TableCell className="text-center">
+                          <OptimizerBadge o={row.optimizer} />
                         </TableCell>
                         <TableCell className="text-center">
                           {row.error

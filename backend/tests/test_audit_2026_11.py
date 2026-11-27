@@ -3299,3 +3299,58 @@ def test_record_excursions_measures_each_new_paper_and_live_trade_once():
     assert (rows[("paper", 1)]["mae_r"], rows[("paper", 1)]["mfe_r"]) == (-0.6, 2.0)   # first stop, not the moved one
     run(monitor._record_excursions(db))   # the next pass waits FOLLOW_EVERY
     assert len(inserted) == 2
+
+
+# -- Optimiser in the nightly validation (research/optimizer/PLAN.md) ---------------------------------------------------
+
+def test_validation_carries_the_optimiser_verdict_and_never_loses_its_result_to_it():
+    from strategy_validation import validator as validator_module
+
+    stamp = pd.Timestamp("2024-03-04", tz="UTC")
+    trades = [{"pnl": 1.0, "return_pct": 0.01, "lot_size": 0.1, "exit_time": stamp} for _ in range(20)]
+    assert _validate_with_trades(trades)["optimizer"]["verdict"] == "no_trades"   # stops on the entry: nothing to replay
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(StrategyValidator, "_optimise", staticmethod(lambda *a: 1 / 0))
+        failed = _validate_with_trades(trades)
+    assert failed["error"] is None and failed["optimizer"]["verdict"] == "error" and "tests" in failed
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(validator_module, "OPTIMISER_RESERVE", 10 ** 6)   # no time left before the test's limit
+        assert _validate_with_trades(trades)["optimizer"]["verdict"] == "not_run"
+
+
+def test_validation_optimiser_replays_with_the_validator_costs():
+    import json
+    from strategy_validation import optimizer
+
+    df = _random_walk(days=60)
+    trades = _trades_at(df, range(50, len(df) - 20, 40), lambda i: "buy" if i % 80 else "sell")
+    out = StrategyValidator._optimise(trades, df, "EURUSD")
+    assert out["verdict"] == "keep" and out["signals"] == len(trades)   # two months: too short to choose anything
+    json.dumps(out, allow_nan=False)   # served as is by the API, whose JSON refuses NaN
+    captured = {}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(optimizer, "optimise", lambda m, s: captured.update(m=m, s=s) or {})
+        StrategyValidator._optimise(trades, df, "EURUSD")
+    charged, _ = optimizer.replay(optimizer.OWN, captured["m"], captured["s"])
+    free, _ = optimizer.replay(optimizer.OWN, *optimizer.prepare(trades, df, 0.0, lambda p: 0.0))
+    assert (charged <= free + 1e-12).all() and charged.mean() < free.mean()   # spread, slippage and commission paid
+
+
+def test_optimiser_benjamini_hochberg_counts_every_stored_pair_whatever_the_filter():
+    from api.routes import validation_routes as routes
+
+    stored = [{"strategy_name": "A", "symbol": sym, "optimizer": {"p_value": p, "verdict": v}}
+              for sym, p, v in (("Z", 0.04, "candidate"), ("Y", 0.5, "keep"), ("W", 0.6, "keep"))]
+
+    async def p_values():
+        return stored
+
+    shown = [{"strategy_name": "A", "symbol": "Z", "optimizer": {"p_value": 0.04, "verdict": "candidate"}},
+             {"strategy_name": "B", "symbol": "Z", "optimizer": {"verdict": "not_run"}}]
+    summary = asyncio.run(routes._optimizer_bh(SimpleNamespace(get_optimizer_p_values=p_values), shown))
+    assert shown[0]["optimizer"]["bh_survives"] is False   # 0.04 alone would pass q 0.10; one of three must be <= 0.033
+    assert "bh_survives" not in shown[1]["optimizer"]
+    assert summary == {"pairs": 3, "candidates": 1, "bh_survivors": 0, "candidates_surviving_bh": 0}
+    stored[1]["optimizer"]["p_value"] = 0.001
+    asyncio.run(routes._optimizer_bh(SimpleNamespace(get_optimizer_p_values=p_values), shown))
+    assert shown[0]["optimizer"]["bh_survives"] is True    # 0.04 <= 0.10 x 2 / 3 once a smaller p ranks first

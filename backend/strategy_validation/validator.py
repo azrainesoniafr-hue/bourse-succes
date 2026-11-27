@@ -8,6 +8,7 @@ Tests:
   4. Walk-Forward Permutation   — permutation on each OOS period
 Controls (_trade_controls, _shuffled_prices): years, without the 5 best trades, random entries, stop and target
 ±20 %, and shuffled prices for a pair that passes everything else.
+Information only (_optimise): the entry, stop and target optimiser of research/optimizer/PLAN.md on the same trades.
 
 Calls strategy.analyze(df, index, indicators, **kwargs) exactly as
 BacktestEngine._simulate_trading() does. No MT5 required.
@@ -38,6 +39,7 @@ from backtesting.engine import (
 )
 
 from backtesting.sizing import live_lots
+from . import optimizer
 from .data_loader import CSVDataLoader, ShuffledLoader
 from .validation_engine import PER_TEST_TIMEOUT, SLOW_STRATEGIES, SLOW_TEST_TIMEOUT, STRATEGIES, SYMBOLS
 from .forward_test import FORWARD_START
@@ -88,6 +90,7 @@ THRESHOLD_EXITS_POSITIVE = 0.75   # stop and target 20 % nearer or further: 3 re
 THRESHOLD_SHUFFLED_P = 0.05       # on shuffled prices the strategy must not gain significantly (a look-ahead would)
 RANDOM_DRAWS = 200
 SHUFFLED_YEARS = 2                # simulated after one year of shuffled warm-up
+OPTIMISER_RESERVE = 120           # s left before the limit to start it: it took 5 s at most on 2 500 trades (2026-11-27)
 # Legacy alias kept for reference
 THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
 # Below this a reported Sharpe means nothing: 2 near-identical trades gave -1100.
@@ -255,8 +258,8 @@ class StrategyValidator:
         )
         # A whole simulation more: only for a pair nothing else rejects, as it cannot change any other verdict.
         controls["shuffled_prices_p_value"] = None
+        timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
         if approved:
-            timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
             needed = is_seconds * SHUFFLED_YEARS / is_years + 60
             if time.monotonic() - started + needed < timeout - 60:
                 logger.info(f"[Validator] Control — shuffled prices: {strategy_name} {symbol}")
@@ -264,6 +267,17 @@ class StrategyValidator:
             else:   # killed at the limit it would lose the whole result: kept, not approved, and said why
                 logger.warning(f"[Validator] {strategy_name}×{symbol}: no time left for the shuffled prices")
             approved = (controls["shuffled_prices_p_value"] or 0.0) >= THRESHOLD_SHUFFLED_P
+
+        # Information only, like the stress costs below: the approval does not read it. Set even when not run, so a
+        # stored result never keeps an older night's verdict ($set upsert).
+        optimised = {"verdict": "not_run", "reasons": ["no time left before the test's limit"]}
+        if time.monotonic() - started < timeout - OPTIMISER_RESERVE:
+            logger.info(f"[Validator] Optimiser — entry, stop and target: {strategy_name} {symbol}")
+            try:
+                optimised = self._optimise(is_trades, df_m15, symbol)
+            except Exception as exc:   # never costs the validation result
+                logger.warning(f"[Validator] {strategy_name}×{symbol}: optimiser failed: {exc!r}")
+                optimised = {"verdict": "error", "reasons": [repr(exc)[:300]]}
 
         result = {
             "strategy_name": strategy_name,
@@ -299,6 +313,7 @@ class StrategyValidator:
             "stress_costs": self._stress_costs(is_trades, symbol, is_years),
             "ftmo_challenge": self._ftmo_attempts(is_trades, symbol, df_m15),
             "weekly_returns": weekly_returns(is_trades),
+            "optimizer": optimised,
             "error": None,
         }
         logger.info(
@@ -1120,6 +1135,16 @@ class StrategyValidator:
         if len(draws):
             out["random_entries_p_value"] = round(float((np.sum(draws >= observed) + 1) / (len(draws) + 1)), 4)
         return out
+
+    @staticmethod
+    def _optimise(trades: List[Dict[str, Any]], df_m15: pd.DataFrame, symbol: str) -> Dict[str, Any]:
+        """research/optimizer/PLAN.md on the in-sample trades, with this validator's costs and commission."""
+        spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
+        cost = (spec["spread"] + spec["slippage"]) * spec["pip"] / 2.0   # per side, as _simulate charges it
+        per_price = spec["pip_val"] / spec["pip"]                        # $ per lot per 1.0 of price
+        unusable = (df_m15.index >= EXCLUDED_PERIOD[0]) & (df_m15.index < EXCLUDED_PERIOD[1])
+        m, s = optimizer.prepare(trades, df_m15, cost, lambda p: commission_per_lot(symbol, p) / per_price, unusable)
+        return optimizer.optimise(m, s)
 
     def _shuffled_prices(self, strategy_name: str, symbol: str) -> Optional[float]:
         """Bootstrap p-value of test 1 on the symbol's prices shuffled within each clock time (ShuffledLoader).

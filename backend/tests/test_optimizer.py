@@ -126,7 +126,7 @@ def test_noise_keeps_the_strategy_own_setting_and_says_why():
     assert out["verdict"] == "keep" and out["reasons"]
     assert len(out["segments"]) >= 4 and out["settings_evaluated"] <= 300
     assert set(out["axis_response"]) == {"stop", "target", "mgmt", "entry"}
-    json.dumps(out)   # stored as is in MongoDB and served by the API
+    json.dumps(out, allow_nan=False)   # stored as is in MongoDB and served by the API, whose JSON refuses NaN
 
 
 def test_a_planted_better_target_is_found_out_of_sample():

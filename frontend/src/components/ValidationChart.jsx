@@ -77,6 +77,7 @@ export default function ValidationChart({ chartData, loading = false }) {
   }, [chartData]);
 
   const t = chartData?.tests ?? {};
+  const o = chartData?.optimizer;
   const approved = t.approved;
   const mc = chartData?.monte_carlo;
   const pct = (v) => fmt(Number(v) * 100, 1);
@@ -176,6 +177,28 @@ export default function ValidationChart({ chartData, loading = false }) {
           <MetricBox label="Stop/target ±20 % positive" value={`${(t.exits_20pct_positive_share * 100).toFixed(0)}`} unit="%" good={t.exits_20pct_positive_share >= 0.75} />
           <MetricBox label="Shuffled prices p" value={t.shuffled_prices_p_value == null ? "not run" : fmt(t.shuffled_prices_p_value, 3)} good={t.shuffled_prices_p_value != null && t.shuffled_prices_p_value >= 0.05} />
         </div>
+      )}
+
+      {/* Entry, stop and target optimiser (research/optimizer/PLAN.md), information only: the approval does not read it */}
+      {(o?.verdict === "keep" || o?.verdict === "candidate") && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <MetricBox label="Optimiser" value={o.verdict === "keep" ? "keep own" : o.bh_survives ? "candidate BH" : "candidate"}
+                       good={o.verdict === "candidate" ? Boolean(o.bh_survives) : undefined} />
+            <MetricBox label="Own R / signal (test)" value={fmt(o.own_mean_r)} />
+            <MetricBox label="Optimised R / signal (test)" value={fmt(o.optimised_mean_r)}
+                       good={o.optimised_mean_r != null && o.optimised_mean_r > o.own_mean_r} />
+            <MetricBox label="p (months resampled)" value={fmt(o.p_value)} good={o.p_value < 0.05} />
+            <MetricBox label="Choice transfer rho" value={fmt(o.selection_transfer_rho, 2)} good={o.selection_transfer_rho > 0} />
+          </div>
+          <p className="text-xs text-slate-400">
+            Last setting chosen: {o.last_setting} · {o.test_signals} signals traded on {o.segments?.length ?? 0} half-years never used to choose
+            {o.reasons?.length ? ` · kept because: ${o.reasons.join("; ")}` : ""}
+          </p>
+        </div>
+      )}
+      {o && o.verdict !== "keep" && o.verdict !== "candidate" && (
+        <p className="text-xs text-slate-500">Optimiser: {o.verdict.replace("_", " ")}{o.reasons?.length ? ` (${o.reasons.join("; ")})` : ""}</p>
       )}
 
       {/* Walk-Forward Sharpe chart */}

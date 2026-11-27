@@ -20,8 +20,6 @@ def one(name: str, symbol: str) -> str:
     if os.path.exists(path):
         return f"{name} {symbol}: already done"
     t0 = time.time()
-    from backtesting.engine import commission_per_lot
-    from strategy_validation import optimizer as opt
     from strategy_validation import validator as val
 
     v = val.StrategyValidator()
@@ -31,14 +29,9 @@ def one(name: str, symbol: str) -> str:
     else:
         df, context, strategy = prepared
         trades = v._simulate(strategy=strategy, df_m15=df, strategy_name=name, runtime_context=context, symbol=symbol)
-        spec = val._SYMBOL_SPECS.get(symbol, val._DEFAULT_SPEC)
-        cost = (spec["spread"] + spec["slippage"]) * spec["pip"] / 2.0      # per side, as _simulate charges it
-        per_price = spec["pip_val"] / spec["pip"]                            # $ per lot per 1.0 of price
-        unusable = (df.index >= val.EXCLUDED_PERIOD[0]) & (df.index < val.EXCLUDED_PERIOD[1])
-        m, s = opt.prepare(trades, df, cost, lambda p: commission_per_lot(symbol, p) / per_price, unusable)
-        result = opt.optimise(m, s)
+        result = v._optimise(trades, df, symbol)   # what the nightly validation stores under "optimizer"
         result.update(strategy=name, symbol=symbol, trades=len(trades), first_bar=str(df.index[0]),
-                      last_bar=str(df.index[-1]), cost_per_side=cost)
+                      last_bar=str(df.index[-1]))
     result["seconds"] = round(time.time() - t0)
     os.makedirs(OUT, exist_ok=True)
     with open(path, "w") as fh:
