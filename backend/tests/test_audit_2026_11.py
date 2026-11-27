@@ -1142,6 +1142,36 @@ def test_loader_falls_back_on_ftmo_m15_bars_and_never_invents_finer_ones(tmp_pat
         assert loader.load("NZDUSD", "M15") is None   # no file: still no data
 
 
+def test_dukascopy_minutes_give_m5_and_the_tie_break_while_ftmo_m15_stays_the_base(tmp_path):
+    from strategy_validation import data_loader as dl
+
+    (tmp_path / "ftmo").mkdir()
+    (tmp_path / "dukascopy").mkdir()
+    t = pd.date_range("2026-03-02 00:00", periods=96, freq="15min")
+    price = 100.0 + np.arange(len(t)) * 0.01
+    pd.DataFrame({"time": t.strftime("%Y%m%d %H%M%S"), "open": price, "high": price + 0.5, "low": price - 0.5,
+                  "close": price + 0.005, "volume": 0}).to_csv(tmp_path / "ftmo" / "US30_M15MT5.csv", index=False)
+    m = pd.date_range("2026-03-02 00:00", periods=96 * 15, freq="1min")
+    minute = 200.0 + np.arange(len(m)) * 0.001   # another level: proves which feed each frame comes from
+    pd.DataFrame({"time": m.strftime("%Y%m%d %H%M%S"), "open": minute, "high": minute + 0.1, "low": minute - 0.1,
+                  "close": minute, "volume": 1.0}).to_csv(tmp_path / "dukascopy" / "US30_M1.csv.gz", index=False)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(dl, "DATA_PATH", str(tmp_path))
+        mp.setattr(dl.CSVDataLoader, "_cache", {})
+        mp.setattr(dl.CSVDataLoader, "_m1_arrays", {})
+        loader = dl.CSVDataLoader()
+        assert loader.load("US30.cash", "M15")["close"].iloc[0] == pytest.approx(100.005)   # FTMO, unchanged
+        m5 = loader.load("US30.cash", "M5")
+        assert len(m5) == 96 * 3 and m5.index[0] == pd.Timestamp("2026-03-02 00:00", tz="UTC")   # no clock shift
+        assert m5["high"].iloc[0] == pytest.approx(minute[4] + 0.1) and m5["close"].iloc[0] == pytest.approx(minute[4])
+        highs, lows = loader.m1_extremes("US30.cash", pd.Timestamp("2026-03-02 00:15", tz="UTC"),
+                                         pd.Timestamp("2026-03-02 00:30", tz="UTC"))
+        assert len(highs) == 15 and lows[0] == pytest.approx(minute[15] - 0.1)
+        shuffled = dl.ShuffledLoader(loader, "US30.cash", pd.Timestamp("2026-03-02", tz="UTC"), seed=3)
+        assert shuffled._is_m1 and shuffled.load("US30.cash", "M15")["close"].iloc[0] > 150   # built from the minutes
+        assert loader.load("UKOIL.cash", "M5") is None   # no agreeing minutes: still no M5
+
+
 def test_cost_stress_pays_spread_and_slippage_twice():
     from strategy_validation.validator import _SYMBOL_SPECS
 

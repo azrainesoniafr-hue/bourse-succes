@@ -116,3 +116,5 @@ config.json
 
 # Local data backups before a data change
 backup/
+backtest-data/dukascopy/raw/
+backtest-data/dukascopy/*.csv.gz
