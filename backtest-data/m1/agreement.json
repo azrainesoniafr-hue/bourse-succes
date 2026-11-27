@@ -1,0 +1,98 @@
+{
+ "rule": {
+  "min_coverage": 0.9,
+  "max_median": 0.1,
+  "max_p95": 0.5
+ },
+ "AUDUSD": {
+  "coverage": 0.9656,
+  "median": 0.0652,
+  "p95": 0.1304,
+  "bars": 95335,
+  "unit": 0.00046000000000001595,
+  "clock_minus_1h": 0.8696,
+  "clock_plus_1h": 0.8696,
+  "minutes": 1751464,
+  "first": "2022-01-03 00:10:00",
+  "last": "2026-11-06 23:59:00",
+  "kept": true
+ },
+ "NZDUSD": {
+  "coverage": 0.9659,
+  "median": 0.0465,
+  "p95": 0.1395,
+  "bars": 95363,
+  "unit": 0.00043000000000004146,
+  "clock_minus_1h": 0.8837,
+  "clock_plus_1h": 0.8837,
+  "minutes": 1749094,
+  "first": "2022-01-03 00:30:00",
+  "last": "2026-11-06 23:59:00",
+  "kept": true
+ },
+ "USDCAD": {
+  "coverage": 0.966,
+  "median": 0.0769,
+  "p95": 0.1538,
+  "bars": 95374,
+  "unit": 0.000520000000000076,
+  "clock_minus_1h": 0.8654,
+  "clock_plus_1h": 0.8654,
+  "minutes": 1751837,
+  "first": "2022-01-03 00:07:00",
+  "last": "2026-11-06 23:59:00",
+  "kept": true
+ },
+ "USDCHF": {
+  "coverage": 0.966,
+  "median": 0.0435,
+  "p95": 0.1739,
+  "bars": 95377,
+  "unit": 0.00046000000000001595,
+  "clock_minus_1h": 0.8478,
+  "clock_plus_1h": 0.8696,
+  "minutes": 1748612,
+  "first": "2022-01-03 00:10:00",
+  "last": "2026-11-06 23:59:00",
+  "kept": true
+ },
+ "AUDJPY": {
+  "coverage": 0.9655,
+  "median": 0.0267,
+  "p95": 0.1067,
+  "bars": 95326,
+  "unit": 0.07500000000000284,
+  "clock_minus_1h": 0.84,
+  "clock_plus_1h": 0.84,
+  "minutes": 1756187,
+  "first": "2022-01-03 00:13:00",
+  "last": "2026-11-06 23:59:00",
+  "kept": true
+ },
+ "USOIL": {
+  "coverage": 0.3569,
+  "median": 0.9086,
+  "p95": 6.5143,
+  "bars": 35241,
+  "unit": 0.17499999999999716,
+  "clock_minus_1h": 1.6857,
+  "clock_plus_1h": 1.6971,
+  "minutes": 764619,
+  "first": "2022-01-03 01:00:00",
+  "last": "2026-11-06 23:59:00",
+  "kept": false
+ },
+ "UKOIL": {
+  "coverage": 0.9734,
+  "median": 1.6598,
+  "p95": 13.7887,
+  "bars": 96137,
+  "unit": 0.19400000000000261,
+  "clock_minus_1h": 2.0515,
+  "clock_plus_1h": 2.0825,
+  "minutes": 1515470,
+  "first": "2022-01-03 03:00:00",
+  "last": "2026-11-06 23:59:00",
+  "kept": false
+ }
+}

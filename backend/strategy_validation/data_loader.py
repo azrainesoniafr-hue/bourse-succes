@@ -135,7 +135,7 @@ class CSVDataLoader:
         if symbol not in self._m1_arrays:
             df = self._load_m1(symbol)
             if df is None or df.empty:
-                df = self._load_dukascopy(symbol)
+                df = self._load_extra_m1(symbol)
             self._m1_arrays[symbol] = None if df is None or df.empty else (
                 df.index, df["high"].to_numpy(dtype=float), df["low"].to_numpy(dtype=float)
             )
@@ -187,11 +187,11 @@ class CSVDataLoader:
     def _load_ftmo(self, symbol: str, timeframe: str) -> Optional[pd.DataFrame]:
         """FTMO's own M15 bars for the live symbols HistData lacks (MT5, already on the server clock, 2022-11 on).
 
-        M1 and M5 come from Dukascopy's minutes where its prices agree with these bars (_load_dukascopy), else nothing:
+        M1 and M5 come from HistData minutes where their prices agree with these bars (_load_extra_m1), else nothing:
         then m1_extremes has no minutes either and the stop wins when stop and target fall in the same M15 bar.
         Files: backtest-data/ftmo/make_csv.py."""
         if timeframe.upper() in ("M1", "M5"):
-            fine = self._load_dukascopy(symbol)
+            fine = self._load_extra_m1(symbol)
             return fine if fine is None or timeframe.upper() == "M1" else self._resample(fine, timeframe)
         path = os.path.join(DATA_PATH, "ftmo", f"{_SYMBOL_ALIASES.get(symbol, symbol)}_M15MT5.csv")
         if not os.path.isfile(path):
@@ -201,10 +201,10 @@ class CSVDataLoader:
             return df
         return self._resample(df, timeframe)
 
-    def _load_dukascopy(self, symbol: str) -> Optional[pd.DataFrame]:
-        """Dukascopy M1 bid bars, already on the server clock, written only for the FTMO symbols whose closes agree with
-        FTMO's M15 (backtest-data/dukascopy/fetch_m1.py, agreement.json). The FTMO M15 bars stay the base."""
-        path = os.path.join(DATA_PATH, "dukascopy", f"{_SYMBOL_ALIASES.get(symbol, symbol)}_M1.csv.gz")
+    def _load_extra_m1(self, symbol: str) -> Optional[pd.DataFrame]:
+        """M1 bars already on the server clock, written only for the FTMO symbols whose closes agree with FTMO's M15
+        (backtest-data/m1/fetch_m1.py, agreement.json). The FTMO M15 bars stay the base."""
+        path = os.path.join(DATA_PATH, "m1", f"{_SYMBOL_ALIASES.get(symbol, symbol)}_M1.csv.gz")
         return self._normalise_df(pd.read_csv(path)) if os.path.isfile(path) else None
 
     def _read_csv_file(self, path: str) -> Optional[pd.DataFrame]:
@@ -458,7 +458,7 @@ class ShuffledLoader(CSVDataLoader):
         self._cache, self._m1_arrays = {}, {}   # its own: the class-level ones hold the real prices
         fine = base._load_m1(symbol)
         if fine is None or fine.empty:
-            fine = base._load_dukascopy(symbol)   # shuffled minutes then give every frame, M15 included
+            fine = base._load_extra_m1(symbol)   # shuffled minutes then give every frame, M15 included
         self._is_m1 = fine is not None and not fine.empty
         if not self._is_m1:
             fine = base._load_ftmo(symbol, "M15")

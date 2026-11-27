@@ -1142,11 +1142,11 @@ def test_loader_falls_back_on_ftmo_m15_bars_and_never_invents_finer_ones(tmp_pat
         assert loader.load("NZDUSD", "M15") is None   # no file: still no data
 
 
-def test_dukascopy_minutes_give_m5_and_the_tie_break_while_ftmo_m15_stays_the_base(tmp_path):
+def test_extra_minutes_give_m5_and_the_tie_break_while_ftmo_m15_stays_the_base(tmp_path):
     from strategy_validation import data_loader as dl
 
     (tmp_path / "ftmo").mkdir()
-    (tmp_path / "dukascopy").mkdir()
+    (tmp_path / "m1").mkdir()
     t = pd.date_range("2026-03-02 00:00", periods=96, freq="15min")
     price = 100.0 + np.arange(len(t)) * 0.01
     pd.DataFrame({"time": t.strftime("%Y%m%d %H%M%S"), "open": price, "high": price + 0.5, "low": price - 0.5,
@@ -1154,7 +1154,7 @@ def test_dukascopy_minutes_give_m5_and_the_tie_break_while_ftmo_m15_stays_the_ba
     m = pd.date_range("2026-03-02 00:00", periods=96 * 15, freq="1min")
     minute = 200.0 + np.arange(len(m)) * 0.001   # another level: proves which feed each frame comes from
     pd.DataFrame({"time": m.strftime("%Y%m%d %H%M%S"), "open": minute, "high": minute + 0.1, "low": minute - 0.1,
-                  "close": minute, "volume": 1.0}).to_csv(tmp_path / "dukascopy" / "US30_M1.csv.gz", index=False)
+                  "close": minute, "volume": 1.0}).to_csv(tmp_path / "m1" / "US30_M1.csv.gz", index=False)
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(dl, "DATA_PATH", str(tmp_path))
         mp.setattr(dl.CSVDataLoader, "_cache", {})
