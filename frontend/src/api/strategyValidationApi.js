@@ -23,6 +23,9 @@ export const getForwardTest = () =>
 export const getPbo = () =>
   axios.get(`${API}/pbo`);
 
+export const getPortfolio = () =>
+  axios.get(`${API}/portfolio`);
+
 export const stopValidations = () =>
   axios.post(`${API}/stop`);
 

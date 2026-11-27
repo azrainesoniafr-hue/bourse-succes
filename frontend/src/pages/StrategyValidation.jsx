@@ -60,6 +60,7 @@ import {
   getChartData,
   getForwardTest,
   getPbo,
+  getPortfolio,
 } from "@/api/strategyValidationApi";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -138,6 +139,7 @@ export default function StrategyValidation() {
 
   const [forward, setForward] = useState(null);
   const [pbo, setPbo] = useState(null);
+  const [portfolio, setPortfolio] = useState(null);
 
   // Chart modal
   const [chartOpen, setChartOpen]       = useState(false);
@@ -228,6 +230,7 @@ export default function StrategyValidation() {
   useEffect(() => {
     getForwardTest().then((res) => setForward(res.data)).catch(() => setForward(null));
     getPbo().then((res) => setPbo(res.data)).catch(() => setPbo(null));
+    getPortfolio().then((res) => setPortfolio(res.data)).catch(() => setPortfolio(null));
     fetchValidationOptions();
     fetchLeaderboard();
     fetchResults();
@@ -556,6 +559,83 @@ export default function StrategyValidation() {
                 measure varies widely, roughly 25% to 75% with 200 pairs and more with fewer: a value in that range proves nothing.
                 A low PBO only says the ranking persists, which also happens when most pairs keep losing: read the money lost with it.
               </span>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {portfolio && (
+        <Card className="border-slate-700 bg-slate-900">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-slate-200 text-base">Accounts: each strategy on all its symbols at once</CardTitle>
+            <p className="text-xs text-slate-400">
+              The pairs above are judged alone; a paper account trades them together. Each strategy&apos;s backtest trades
+              replayed as one account with the paper rule: {portfolio.rule.max_positions} positions at most,{" "}
+              {portfolio.rule.max_jpy} JPY, {portfolio.rule.max_gbp} GBP, no symbol correlated above{" "}
+              {portfolio.rule.max_correlation} with a held one; a refused signal is dropped. Only over the dates all its
+              symbols have bars. Passes with Sharpe ≥ {portfolio.rule.min_sharpe}, p &lt; {portfolio.rule.max_p_value},
+              Deflated Sharpe ≥ {portfolio.rule.min_deflated_sharpe}, {portfolio.rule.min_years_positive * 100}% of years
+              positive and a profit without the 5 best trades. Information only: approval stays per pair. Worst day: closed
+              trades only, FTMO&apos;s day (floating losses come on top).
+            </p>
+          </CardHeader>
+          <CardContent>
+            {portfolio.accounts.length === 0 ? (
+              <p className="text-sm text-slate-400">Not computed yet: the next nightly validation stores the trades it needs.</p>
+            ) : (
+              <div className="max-h-72 overflow-y-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-slate-700">
+                      <TableHead className="text-slate-400">Strategy</TableHead>
+                      <TableHead className="text-slate-400 text-right">Symbols</TableHead>
+                      <TableHead className="text-slate-400 text-right">Dates</TableHead>
+                      <TableHead className="text-slate-400 text-right">Taken / signals</TableHead>
+                      <TableHead className="text-slate-400 text-right">Return</TableHead>
+                      <TableHead className="text-slate-400 text-right">Max DD</TableHead>
+                      <TableHead className="text-slate-400 text-right">Worst day</TableHead>
+                      <TableHead className="text-slate-400 text-right">Sharpe</TableHead>
+                      <TableHead className="text-slate-400 text-right">p</TableHead>
+                      <TableHead className="text-slate-400 text-right">Deflated</TableHead>
+                      <TableHead className="text-slate-400 text-right">Years +</TableHead>
+                      <TableHead className="text-slate-400 text-right">w/o best 5</TableHead>
+                      <TableHead className="text-slate-400 text-center">Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {portfolio.accounts.map((a) => (
+                      <TableRow key={a.strategy_name} className="border-slate-700">
+                        <TableCell className="font-mono text-slate-200 text-sm">{a.strategy_name}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm" title={a.symbols.join(", ")}>{a.symbols.length}</TableCell>
+                        <TableCell className="text-right text-slate-400 text-xs">
+                          {a.window[0].slice(0, 7)} → {a.window[1].slice(0, 7)}
+                        </TableCell>
+                        <TableCell
+                          className="text-right text-slate-300 text-sm"
+                          title={Object.entries(a.refused).map(([k, v]) => `${k}: ${v}`).join("\n") || "none refused"}
+                        >
+                          {a.trades} / {a.signals}
+                        </TableCell>
+                        <TableCell className={`text-right text-sm ${a.return_pct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                          {fmt(a.return_pct, 1)}%
+                        </TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{fmt(a.max_drawdown_pct, 1)}%</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{fmt(a.worst_day_closed_pct, 1)}%</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{fmt(a.sharpe)}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{fmt(a.p_value, 3)}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{fmt(a.deflated_sharpe, 3)}</TableCell>
+                        <TableCell className="text-right text-slate-300 text-sm">{fmt(a.years_positive_share * 100, 0)}%</TableCell>
+                        <TableCell className={`text-right text-sm ${a.without_best5_pnl > 0 ? "text-emerald-400" : "text-red-400"}`}>
+                          {a.without_best5_pnl > 0 ? "+" : "-"}${Math.abs(a.without_best5_pnl).toFixed(0)}
+                        </TableCell>
+                        <TableCell className="text-center text-xs">
+                          {a.passes ? <span className="text-emerald-400">Passes</span> : <span className="text-red-400">Fails</span>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
             )}
           </CardContent>
         </Card>

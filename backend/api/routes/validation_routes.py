@@ -28,6 +28,7 @@ from database.repositories.validation_repository import ValidationRepository
 from strategy_validation.forward_test import forward_report
 from strategy_validation.optimizer import benjamini_hochberg
 from strategy_validation.performance_calculator import compute_pbo
+from strategy_validation.portfolio import portfolio_report
 
 logger = get_logger("validation_routes")
 router = APIRouter(prefix="/strategy-validation", tags=["Strategy Validation"])
@@ -145,6 +146,15 @@ async def get_pbo(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
     weeks = sorted({week for row in rows for week in row})
     matrix = np.array([[row.get(week, 0.0) for row in rows] for week in weeks]).reshape(len(weeks), len(rows))
     return await asyncio.to_thread(compute_pbo, matrix)
+
+
+# ── GET /portfolio ───────────────────────────────────────────────────────────
+
+@router.get("/portfolio", summary="Each strategy's pairs replayed as one paper account (3 positions, correlation)")
+async def get_portfolio(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+    return await portfolio_report(db)
 
 
 # ── GET /results ─────────────────────────────────────────────────────────────

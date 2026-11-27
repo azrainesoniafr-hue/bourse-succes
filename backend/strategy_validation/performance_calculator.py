@@ -12,6 +12,7 @@ from typing import List, Dict, Any, Optional
 from statistics import NormalDist
 import math
 import numpy as np
+import pandas as pd
 
 
 # ── Constants ────────────────────────────────────────────────────────────────
@@ -143,6 +144,30 @@ def weekly_returns(trades: List[Dict[str, Any]]) -> Dict[str, float]:
         day = trade["exit_time"]
         weeks[(day - timedelta(days=day.weekday())).strftime("%Y-%m-%d")] += float(trade.get("return_pct", 0.0))
     return {week: round(value, 4) for week, value in sorted(weeks.items())}
+
+
+def pack_trades(trades: List[Dict[str, Any]]) -> Dict[str, list]:
+    """Entry and exit (epoch seconds), side and percent return of each trade. What portfolio.replay_account reads."""
+    return {
+        "entry": [int(pd.Timestamp(t["entry_time"]).timestamp()) for t in trades],
+        "exit": [int(pd.Timestamp(t["exit_time"]).timestamp()) for t in trades],
+        "buy": [t["direction"] == "buy" for t in trades],
+        "ret": [round(float(t["return_pct"]), 6) for t in trades],
+    }
+
+
+def year_controls(trades: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Mean trade per entry year, the share of years (10 trades or more) above zero, P&L without the 5 best trades."""
+    by_year: Dict[int, List[float]] = {}
+    for trade in trades:
+        by_year.setdefault(pd.Timestamp(trade["entry_time"]).year, []).append(float(trade["return_pct"]))
+    year_means = [np.mean(v) for v in by_year.values() if len(v) >= 10]
+    pnl = sorted(float(trade["pnl"]) for trade in trades)
+    return {
+        "years": {str(y): [len(v), round(float(np.mean(v)), 6)] for y, v in sorted(by_year.items())},
+        "years_positive_share": round(float(np.mean([m > 0 for m in year_means])), 4) if year_means else 0.0,
+        "without_best5_pnl": round(sum(pnl[:-5]), 2) if len(pnl) > 5 else 0.0,
+    }
 
 
 def compute_pbo(returns: np.ndarray, n_parts: int = 16) -> Dict[str, Any]:

@@ -83,7 +83,7 @@ class ValidationRepository:
             query["tests.approved"] = True
 
         try:
-            cursor = self.collection.find(query, {"_id": 0, "weekly_returns": 0}).sort(
+            cursor = self.collection.find(query, {"_id": 0, "weekly_returns": 0, "portfolio_trades": 0}).sort(
                 "tests.walk_forward_sharpe", -1
             )
             docs = await cursor.to_list(length=5000)

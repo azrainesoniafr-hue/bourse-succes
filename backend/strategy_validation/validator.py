@@ -49,7 +49,9 @@ from .performance_calculator import (
     run_permutation_test,
     compute_sharpe,
     deflated_sharpe,
+    pack_trades,
     weekly_returns,
+    year_controls,
     N_PERMUTATIONS_DEFAULT,
 )
 
@@ -313,6 +315,9 @@ class StrategyValidator:
             "stress_costs": self._stress_costs(is_trades, symbol, is_years),
             "ftmo_challenge": self._ftmo_attempts(is_trades, symbol, df_m15),
             "weekly_returns": weekly_returns(is_trades),
+            # The account replay (portfolio.py): every symbol of a strategy together, over the bars they all cover.
+            "portfolio_trades": pack_trades(is_trades),
+            "data_range": [first_bar.isoformat(), last_bar.isoformat()],
             "optimizer": optimised,
             "error": None,
         }
@@ -1072,19 +1077,12 @@ class StrategyValidator:
         The last two replay the trades with their stop and target only (_replay), the observed entries too, so both
         sides of each comparison are simulated alike. Random entries: each trade moved by the same random number of
         whole weeks, so it keeps its weekday, clock time, direction, stop and target; 200 draws."""
-        by_year: Dict[int, List[float]] = {}
-        for trade in trades:
-            by_year.setdefault(pd.Timestamp(trade["entry_time"]).year, []).append(float(trade["return_pct"]))
-        year_means = [np.mean(v) for v in by_year.values() if len(v) >= 10]
-        pnl = sorted(float(trade["pnl"]) for trade in trades)
         returns = np.array([float(trade["return_pct"]) for trade in trades])
         out: Dict[str, Any] = {
             # What the forward trades are held against (forward_test.drift): % of the capital a trade, live's lot.
             "return_per_trade": [len(returns), _finite(returns.mean()) if len(returns) else None,
                                  _finite(returns.std(ddof=1)) if len(returns) > 1 else None],
-            "years": {str(y): [len(v), round(float(np.mean(v)), 6)] for y, v in sorted(by_year.items())},
-            "years_positive_share": round(float(np.mean([m > 0 for m in year_means])), 4) if year_means else 0.0,
-            "without_best5_pnl": round(sum(pnl[:-5]), 2) if len(pnl) > 5 else 0.0,
+            **year_controls(trades),
             "random_entries_p_value": 1.0,
             "exits_20pct_positive_share": 0.0,
         }

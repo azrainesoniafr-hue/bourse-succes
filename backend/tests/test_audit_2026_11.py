@@ -3354,3 +3354,62 @@ def test_optimiser_benjamini_hochberg_counts_every_stored_pair_whatever_the_filt
     stored[1]["optimizer"]["p_value"] = 0.001
     asyncio.run(routes._optimizer_bh(SimpleNamespace(get_optimizer_p_values=p_values), shown))
     assert shown[0]["optimizer"]["bh_survives"] is True    # 0.04 <= 0.10 x 2 / 3 once a smaller p ranks first
+
+
+# -- Point 8: each strategy's pairs replayed as one paper account ------------------------------------------------------
+
+def test_validation_stores_each_pair_trades_for_the_account_replay():
+    stamp = pd.Timestamp("2024-03-04 10:15", tz="UTC")
+    trades = [{"pnl": 1.0 * k, "return_pct": 0.01 * k, "lot_size": 0.1, "exit_time": stamp} for k in range(12)]
+    result = _validate_with_trades(trades)
+    packed = result["portfolio_trades"]
+    assert packed["ret"] == [0.01 * k for k in range(12)] and packed["buy"] == [True] * 12
+    assert packed["entry"][0] == packed["exit"][0] == int(stamp.timestamp())
+    assert result["data_range"] == ["2024-01-01T00:00:00+00:00", "2024-08-01T00:00:00+00:00"]
+
+
+def test_account_replay_holds_the_pairs_to_the_paper_rule_over_the_dates_they_all_cover():
+    import json
+    from strategy_validation import portfolio
+
+    base = pd.Timestamp("2024-01-01", tz="UTC")
+
+    def at(hours):
+        return int((base + pd.Timedelta(hours=hours)).timestamp())
+
+    def doc(symbol, first, last, *trades):   # trades: (entry hour, exit hour, return %)
+        return {"strategy_name": "X", "symbol": symbol, "validated_at": "2026-11-28", "data_range": [first, last],
+                "portfolio_trades": {"entry": [at(e) for e, _, _ in trades], "exit": [at(x) for _, x, _ in trades],
+                                     "buy": [True] * len(trades), "ret": [r for *_, r in trades]}}
+
+    late, early = "2024-01-01T00:00:00+00:00", "2023-06-01T00:00:00+00:00"
+    docs = [
+        doc("EURUSD", early, "2025-01-01T00:00:00+00:00", (-100, -50, 9.0),   # before USDJPY's first bar: left out
+            (100, 400, 1.0)),
+        doc("GBPUSD", late, "2025-01-01T00:00:00+00:00", (105, 200, 1.0)),   # EURUSD held, correlated 0.85: refused
+        doc("USDJPY", late, "2024-12-01T00:00:00+00:00", (110, 400, 1.0),
+            (9000, 9100, 9.0)),   # after the earliest last bar: left out
+        doc("XAUUSD", late, "2025-01-01T00:00:00+00:00", (120, 300, 1.0)),
+        doc("US100.cash", late, "2025-01-01T00:00:00+00:00", (130, 290, -1.0),   # a 4th position: refused
+            (300, 500, 2.0)),   # gold closed at 300: its slot is free
+    ]
+    out = portfolio.account(docs)
+    assert out["window"] == [late, "2024-12-01T00:00:00+00:00"] and out["symbols"][0] == "EURUSD"
+    assert out["signals"] == 6 and out["trades"] == 4
+    assert out["refused"] == {"High correlation with": 1, "Max total positions": 1}
+    assert out["return_pct"] == pytest.approx(5.0) and out["passes"] is False
+    json.dumps(out, allow_nan=False)   # served as is by the API, whose JSON refuses NaN
+    json.dumps(portfolio.judge([], 0.0, 1.0), allow_nan=False)
+
+    class _Coll:
+        def find(self, query, fields):
+            assert query == {"portfolio_trades": {"$exists": True}, "error": None}
+
+            class _Cursor:
+                async def to_list(self, length=None):
+                    return docs
+
+            return _Cursor()
+
+    report = asyncio.run(portfolio.portfolio_report({"strategy_validations": _Coll()}))
+    assert [a["strategy_name"] for a in report["accounts"]] == ["X"] and report["rule"]["max_positions"] == 3
