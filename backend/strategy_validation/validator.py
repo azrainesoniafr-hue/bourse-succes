@@ -99,10 +99,6 @@ THRESHOLD_PVALUE = THRESHOLD_IS_PVALUE
 # Display only: approval already needs 30 trades through the Deflated Sharpe.
 MIN_TRADES_FOR_SHARPE = 10
 
-# HistData M1, all 9 symbols: about half the minutes are missing during the London and NY
-# sessions, so highs and lows are wrong and a stop can go unseen. Server time, end excluded.
-EXCLUDED_PERIOD = (pd.Timestamp("2023-02-20", tz="UTC"), pd.Timestamp("2023-07-29", tz="UTC"))
-
 # Walk-forward window sizes (calendar months)
 WF_TRAIN_MONTHS = 3
 WF_TEST_MONTHS = 1
@@ -213,9 +209,7 @@ class StrategyValidator:
         )
         is_seconds = time.monotonic() - started
         first_bar, last_bar = df_m15.index[0], df_m15.index[-1]
-        overlap = min(EXCLUDED_PERIOD[1], last_bar) - max(EXCLUDED_PERIOD[0], first_bar)
-        excluded_days = max(overlap.days, 0)
-        is_years = max(((last_bar - first_bar).days - excluded_days) / 365.25, 1 / 12)
+        is_years = max((last_bar - first_bar).days / 365.25, 1 / 12)
         is_metrics = compute_metrics(is_trades, INITIAL_CAPITAL, period_years=is_years)
         _cb(50)
 
@@ -286,7 +280,6 @@ class StrategyValidator:
             "symbol": symbol,
             "validated_at": datetime.now(timezone.utc).isoformat(),
             "data_rows_used": len(df_m15),
-            "excluded_period": [str(EXCLUDED_PERIOD[0].date()), str(EXCLUDED_PERIOD[1].date())],
             "walk_forward_windows": wf_result["n_windows"],
             "tests": {
                 "in_sample_sharpe": is_metrics["sharpe"] if is_metrics["total_trades"] >= MIN_TRADES_FOR_SHARPE else 0.0,
@@ -776,7 +769,6 @@ class StrategyValidator:
 
         actual_start = max(start_idx, WARMUP_BARS)
         last_sim_date = None
-        excluded = (df_m15.index >= EXCLUDED_PERIOD[0]) & (df_m15.index < EXCLUDED_PERIOD[1])
 
         tf_positions: Dict[str, int] = {}
         tf_indexes: Dict[str, Any] = {}
@@ -825,13 +817,6 @@ class StrategyValidator:
                 if pct != last_pct:
                     bar_progress_cb(pct)
                     last_pct = pct
-
-            if excluded[i]:
-                if position is not None:  # out at the last close that can be trusted
-                    trades.append(self._close_at(position, df_m15, i - 1, pv, "excluded_period"))
-                    position = None
-                    last_exit = i
-                continue
 
             bar = df_m15.iloc[i]
             price = float(bar["close"])
@@ -887,7 +872,7 @@ class StrategyValidator:
                 continue
 
             # Needs a next bar to fill on (signal known at the close of bar i).
-            if i + 1 >= end_idx or excluded[i + 1]:
+            if i + 1 >= end_idx:
                 continue
 
             # FTMO gap trading: no new trade two hours or less before a closure.
@@ -1104,7 +1089,7 @@ class StrategyValidator:
         spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
         cost = (spec["spread"] + spec["slippage"]) * spec["pip"] / 2.0   # per side, as _simulate charges it
         bars = (df_m15["open"].to_numpy(float), df_m15["high"].to_numpy(float), df_m15["low"].to_numpy(float),
-                df_m15["close"].to_numpy(float), (index >= EXCLUDED_PERIOD[0]) & (index < EXCLUDED_PERIOD[1]))
+                df_m15["close"].to_numpy(float), np.zeros(len(index), bool))   # no unusable bar on FTMO's bars
 
         observed = float(np.nanmean(_replay(*bars, fill, direction, stop, target, cap, cost)))
         moved = [float(np.nanmean(_replay(*bars, fill, direction, stop * a, target * b, cap, cost)))
@@ -1140,19 +1125,17 @@ class StrategyValidator:
         spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
         cost = (spec["spread"] + spec["slippage"]) * spec["pip"] / 2.0   # per side, as _simulate charges it
         per_price = spec["pip_val"] / spec["pip"]                        # $ per lot per 1.0 of price
-        unusable = (df_m15.index >= EXCLUDED_PERIOD[0]) & (df_m15.index < EXCLUDED_PERIOD[1])
-        m, s = optimizer.prepare(trades, df_m15, cost, lambda p: commission_per_lot(symbol, p) / per_price, unusable)
+        m, s = optimizer.prepare(trades, df_m15, cost, lambda p: commission_per_lot(symbol, p) / per_price)
         return optimizer.optimise(m, s)
 
     def _shuffled_prices(self, strategy_name: str, symbol: str) -> Optional[float]:
         """Bootstrap p-value of test 1 on the symbol's prices shuffled within each clock time (ShuffledLoader).
 
         Nothing is left to find in them, so a significant gain means the strategy sees what it should not (a
-        look-ahead, a bug), not the market. The last three years before the forward period, never the excluded
-        months: one of warm-up, then simulated. None when it cannot run."""
+        look-ahead, a bug), not the market. The last three years before the forward period, after one of warm-up. None when it cannot run."""
         real = self.loader.load(symbol, "M15")
         end = real.index[real.index < pd.Timestamp(FORWARD_START)][-1]
-        since = max(end - pd.DateOffset(years=SHUFFLED_YEARS + 1), EXCLUDED_PERIOD[1])
+        since = end - pd.DateOffset(years=SHUFFLED_YEARS + 1)
         shuffled = StrategyValidator(ShuffledLoader(self.loader, symbol, since, seed=11))
         prepared = shuffled._prepare(strategy_name, symbol)
         if isinstance(prepared, str):
@@ -1254,10 +1237,6 @@ class StrategyValidator:
 
             if oos_end > end_dt:
                 break
-
-            if oos_start < EXCLUDED_PERIOD[1] and oos_end > EXCLUDED_PERIOD[0]:
-                cursor += relativedelta(months=1)
-                continue
 
             oos_mask = (df_m15.index >= oos_start) & (df_m15.index < oos_end)
             df_oos = df_m15[oos_mask]

@@ -45,7 +45,7 @@ class Market:
     h: np.ndarray
     l: np.ndarray
     c: np.ndarray
-    unusable: np.ndarray    # bars no trade may use (the validator's excluded period)
+    unusable: np.ndarray    # bars no trade may use (none since the validation reads FTMO's bars, 2026-11-28)
     index: pd.DatetimeIndex
     cost: float             # price, per side: half of spread + slippage, as the validator
     cap: int                # bars a trade may be held

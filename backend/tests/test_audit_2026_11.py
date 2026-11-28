@@ -412,26 +412,6 @@ def test_validator_sharpe_uses_trade_frequency():
     assert with_period == pytest.approx(without * (6 / 252) ** 0.5, abs=0.01)
 
 
-def test_histdata_is_shifted_to_server_time():
-    from strategy_validation.data_loader import CSVDataLoader, HISTDATA_TO_SERVER_HOURS
-    assert os.environ.get("HISTDATA_TO_SERVER_HOURS") or HISTDATA_TO_SERVER_HOURS == 7
-    raw = b"20240103 170000;1.1;1.2;1.0;1.15;0\n"
-    df = CSVDataLoader()._parse_histdata_csv(raw)
-    assert df.index[0] == pd.Timestamp("2024-01-04 00:00", tz="UTC")
-
-
-def test_histdata_follows_the_server_between_the_clock_changes():
-    from strategy_validation.data_loader import CSVDataLoader
-    stamps = {
-        "20260306 100000": "2026-03-06 17:00",  # both on winter time
-        "20260310 100000": "2026-03-10 18:00",  # New York changed on the 8th, Athens not yet
-        "20260330 100000": "2026-03-30 17:00",  # both on summer time
-        "20261027 100000": "2026-10-27 18:00",  # Athens changed back on the 25th, New York not yet
-        "20261103 100000": "2026-11-03 17:00",  # both back
-    }
-    raw = "".join(f"{k};1.1;1.2;1.0;1.15;0\n" for k in stamps).encode()
-    df = CSVDataLoader()._parse_histdata_csv(raw)
-    assert sorted(df.index) == sorted(pd.Timestamp(v, tz="UTC") for v in stamps.values())
 
 
 def test_qnn_validation_model_is_separate_from_live():
@@ -1647,7 +1627,9 @@ def test_validation_skips_bars_without_the_bars_live_reads():
     trades = StrategyValidator()._simulate(strategy=AlwaysBuy(), df_m15=df, strategy_name="RSI",
                                            runtime_context=context, symbol="EURUSD")
     assert trades and seen and min(n for _, n in seen) >= 499
-    assert seen[0][0] >= h4.index[0] + pd.Timedelta(hours=4 * 499)
+    # The first bar analysed is the M15 bar that closes with the 499th H4 bar (it once passed only because these
+    # dates fell in the old excluded period, which pushed the first analysis to August).
+    assert seen[0][0] + pd.Timedelta(minutes=15) == h4.index[0] + pd.Timedelta(hours=4 * 499)
 
 
 def test_validation_says_which_backtest_data_is_missing():
@@ -1894,37 +1876,6 @@ def test_bridge_keeps_its_own_password_when_already_connected():
     assert "time.time() >= _login_retry_at" in src
 
 
-def test_validation_skips_the_excluded_period():
-    import numpy as np
-    import pandas as pd
-    from strategies.base_strategy import Signal, StrategySignal
-    from strategy_validation.validator import EXCLUDED_PERIOD, StrategyValidator
-
-    idx = pd.date_range("2023-02-01", "2023-08-15", freq="15min", tz="UTC")
-    close = 1.10 + 0.0005 * np.sin(np.arange(len(idx)) / 50)
-    df = pd.DataFrame({"open": close, "high": close + 0.0002, "low": close - 0.0002, "close": close, "volume": 1.0}, index=idx)
-
-    class AlwaysBuy:
-        symbol = "EURUSD"
-        seen = []
-
-        def analyze(self, df, **kwargs):
-            AlwaysBuy.seen.append(df.index[-1])
-            c = float(df["close"].iloc[-1])
-            return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=c, stop_loss=c - 0.05, take_profit=c + 0.05)
-
-    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
-    trades = StrategyValidator()._simulate(strategy=AlwaysBuy(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="EURUSD")
-
-    start, end = EXCLUDED_PERIOD
-    assert trades and not any(start <= pd.Timestamp(t["entry_time"]) < end for t in trades)
-    assert not any(start <= t < end for t in AlwaysBuy.seen)
-    closed = [t for t in trades if t["exit_reason"] == "excluded_period"]
-    assert len(closed) == 1 and closed[0]["exit_time"] < start
-    assert pd.Timestamp(trades[-1]["entry_time"]) >= end
-
-
-# -- Swap ----------------------------------------------------------------------
 
 def test_swap_counts_nights_with_the_triple_day():
     from backtesting.engine import rollover_charges as nights

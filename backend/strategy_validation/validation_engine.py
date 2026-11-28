@@ -74,8 +74,8 @@ SYMBOLS: List[str] = [
     "US30.cash",
     "US100.cash",
     "AUDUSD",
-    # The other live symbols (2026-11-26). Order matters: lanes take every other symbol, and this one balances
-    # HistData's six years against the four of FTMO's bars.
+    # The other live symbols (2026-11-26). Order matters: lanes take every other symbol (all on FTMO's M1 from
+    # 2020 since 2026-11-28).
     "NZDUSD",
     "US500.cash",
     "USDCAD",

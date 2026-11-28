@@ -23,7 +23,7 @@ import pandas as pd
 from .ftmo_simulation import cest_days
 from .performance_calculator import compute_metrics, deflated_sharpe, run_permutation_test, year_controls
 from .validator import (
-    EXCLUDED_PERIOD, INITIAL_CAPITAL, MIN_TRADES_FOR_SHARPE, N_VALIDATION_TRIALS, THRESHOLD_DEFLATED_SHARPE,
+    INITIAL_CAPITAL, MIN_TRADES_FOR_SHARPE, N_VALIDATION_TRIALS, THRESHOLD_DEFLATED_SHARPE,
     THRESHOLD_IS_PVALUE, THRESHOLD_IS_SHARPE, THRESHOLD_YEARS_POSITIVE, _finite,
 )
 
@@ -59,8 +59,7 @@ def judge(taken: List[tuple], start: float, end: float) -> Dict[str, Any]:
     """The account's trades held to the pair thresholds a trade list can be held to."""
     trades = [{"entry_time": pd.Timestamp(e, unit="s", tz="UTC"), "exit_time": pd.Timestamp(x, unit="s", tz="UTC"),
                "return_pct": r, "pnl": r * INITIAL_CAPITAL / 100.0} for e, x, r in taken]
-    excluded = max(min(EXCLUDED_PERIOD[1].timestamp(), end) - max(EXCLUDED_PERIOD[0].timestamp(), start), 0.0)
-    metrics = compute_metrics(trades, INITIAL_CAPITAL, period_years=max((end - start - excluded) / YEAR_SECONDS, 1 / 12))
+    metrics = compute_metrics(trades, INITIAL_CAPITAL, period_years=max((end - start) / YEAR_SECONDS, 1 / 12))
     p_value = run_permutation_test(metrics["trade_returns"])["p_value"]
     dsr = deflated_sharpe(metrics["trade_returns"], N_VALIDATION_TRIALS)
     years = year_controls(trades)
