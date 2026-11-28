@@ -1893,8 +1893,8 @@ def test_swap_amount_follows_side_lots_and_mode():
     from backtesting.engine import swap_amount
 
     night = ("2026-11-02 10:00", "2026-11-03 10:00")
-    assert swap_amount("XAUUSD", "buy", 0.5, *night) == -29.98
-    assert swap_amount("EURUSD", "SELL", 1.0, *night) == 0.40
+    assert swap_amount("XAUUSD", "buy", 0.5, *night) == -32.5
+    assert swap_amount("EURUSD", "SELL", 1.0, *night) == 0.52
     assert swap_amount("BTCUSD", "buy", 1.0, *night, price=72000.0) == -60.0
     assert swap_amount("NOT_LISTED", "buy", 1.0, *night) == 0.0
 
@@ -1902,19 +1902,19 @@ def test_swap_amount_follows_side_lots_and_mode():
 def test_swap_follows_the_price_and_the_rates_of_the_time():
     from backtesting.engine import SWAP_REF_PRICE, _policy_rate, swap_amount
 
-    night = ("2026-11-03 12:00", "2026-11-04 12:00")  # a Tuesday night, the week the table was read
+    night = ("2026-11-03 12:00", "2026-11-04 12:00")  # a Tuesday night, rates as known when the table was read
     ref = SWAP_REF_PRICE["XAUUSD"]
-    assert swap_amount("XAUUSD", "buy", 1.0, *night, price=ref) == -59.96
-    assert swap_amount("XAUUSD", "buy", 1.0, *night, price=ref / 2) == -29.98
-    assert swap_amount("XAUUSD", "buy", 1.0, *night) == -59.96  # no price: the table, as before
+    assert swap_amount("XAUUSD", "buy", 1.0, *night, price=ref) == -65.0
+    assert swap_amount("XAUUSD", "buy", 1.0, *night, price=ref / 2) == -32.5
+    assert swap_amount("XAUUSD", "buy", 1.0, *night) == -65.0  # no price: the table, as before
     assert _policy_rate("USD", "2021-06-15") == 0.00125 and _policy_rate("USD", "2026-11-04") == 0.03875
     assert _policy_rate("XAU", "2021-06-15") is None
     old = ("2021-06-15 12:00", "2021-06-16 12:00")  # the dollar at 0.125 % instead of 3.875 %
     carry = 1800.0 * 100 / 360 * (0.03875 - 0.00125)  # a lot of 100 oz at 1 800 $
-    assert swap_amount("XAUUSD", "buy", 1.0, *old, price=1800.0) == pytest.approx(-59.96 * 1800 / ref + carry, abs=0.01)
-    assert swap_amount("XAUUSD", "sell", 1.0, *old, price=1800.0) == pytest.approx(-4.20 * 1800 / ref - carry, abs=0.01)
+    assert swap_amount("XAUUSD", "buy", 1.0, *old, price=1800.0) == pytest.approx(-65.0 * 1800 / ref + carry, abs=0.01)
+    assert swap_amount("XAUUSD", "sell", 1.0, *old, price=1800.0) == pytest.approx(-30.0 * 1800 / ref - carry, abs=0.01)
     eur = swap_amount("EURUSD", "buy", 1.0, *old, price=1.2)
-    assert eur == pytest.approx(-10.06 * 1.2 / SWAP_REF_PRICE["EURUSD"] + 1.2e5 / 360 * ((0.0 - 0.00125) - (0.025 - 0.03875)), abs=0.01)
+    assert eur == pytest.approx(-10.11 * 1.2 / SWAP_REF_PRICE["EURUSD"] + 1.2e5 / 360 * ((0.0 - 0.00125) - (0.025 - 0.03875)), abs=0.01)
 
 
 def test_server_midnight_is_the_new_york_rollover_in_winter_and_summer():
@@ -1950,7 +1950,7 @@ def test_paper_close_charges_the_swap_to_balance_and_trade():
     now = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)  # Tuesday
     pos = {"symbol": "EURUSD", "action": "BUY", "volume": 2.0, "entry_price": 1.1,
            "opened_at": (now - timedelta(days=1)).isoformat()}
-    assert _position_swap(pos, now) == round(-10.06 * 1.1 / 1.12165 * 2, 2)  # today's rates, at its own price
+    assert _position_swap(pos, now) == round(-10.11 * 1.1 / 1.09319 * 2, 2)  # today's rates, at its own price
     assert _position_swap({**pos, "opened_at": None}, now) == 0.0
 
 
@@ -2339,6 +2339,41 @@ def test_validator_checks_stops_on_sunday_bars():
     context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
     trades = StrategyValidator()._simulate(strategy=BuyOnce(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="EURUSD")
     assert [t["exit_reason"] for t in trades] == ["stop_loss"]
+
+
+def test_entries_follow_live_confidence_40_no_pause_after_a_trade_and_every_day():
+    """Live refuses confidence under 40 (BaseStrategy.validate_signal), waits only 5 min per symbol and trades BTCUSD on
+    Sunday: both simulators do the same since 2026-11-28 (they waited 4 h after each exit and skipped Sunday)."""
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation.validator import StrategyValidator, WARMUP_BARS
+
+    idx = pd.date_range(end="2025-03-09 12:00", periods=WARMUP_BARS + 12, freq="15min", tz="UTC")   # ends on a Sunday
+    n = len(idx)
+    df = pd.DataFrame({"open": [60_000.0] * n, "high": [60_010.0] * n, "low": [59_990.0] * n, "close": [60_000.0] * n,
+                       "volume": [1.0] * n}, index=idx)
+    stop_bar = n - 8
+    df.iloc[stop_bar, df.columns.get_loc("low")] = 58_000.0   # the first trade is stopped here
+
+    class Asks:
+        symbol = "BTCUSD"
+
+        def analyze(self, df, **kwargs):
+            k = len(df) - 1
+            if k == n - 10:
+                return StrategySignal(signal=Signal.BUY, confidence=35, entry_price=60_000.0, stop_loss=59_000.0, take_profit=63_000.0)
+            if k in (n - 9, stop_bar + 1):   # the second one comes the bar after the stop, a Sunday
+                return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=60_000.0, stop_loss=59_000.0, take_profit=63_000.0)
+            return StrategySignal(signal=Signal.HOLD, confidence=0)
+
+    assert idx[stop_bar + 1].weekday() == 6
+    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+    trades = StrategyValidator()._simulate(strategy=Asks(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="BTCUSD")
+    assert [t["entry_time"] for t in trades] == [idx[n - 9], idx[stop_bar + 1]]   # not the 35, then right after the stop
+    assert trades[0]["exit_reason"] == "stop_loss"
+    import inspect
+    import backtesting.engine as engine_module
+    source = inspect.getsource(engine_module)
+    assert "cooldown_bars" not in source and "weekday() == 6" not in source and ".confidence < 40" in source
 
 
 # ── The risk cap is a cap: second review, 2026-11-05 ──────────────────────────

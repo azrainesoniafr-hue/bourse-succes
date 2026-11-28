@@ -107,7 +107,6 @@ WF_TEST_MONTHS = 1
 INITIAL_CAPITAL = 10_000.0
 RISK_PCT = 0.5      # strategy parameter only: sizing follows the live policy, see _simulate
 WARMUP_BARS = 50    # Skip first N bars for indicator warm-up
-COOLDOWN_BARS = 16  # Bars between trades (≈4 h for M15)
 
 # Stratégies déléguant à smc_ict_liquidity.get_signal() — nécessitent le
 # pré-calcul calculate_indicators (sinon O(n²) → timeout 600s systématique).
@@ -765,7 +764,6 @@ class StrategyValidator:
         trades: List[Dict[str, Any]] = []
         capital = INITIAL_CAPITAL
         position = None
-        last_exit = start_idx - COOLDOWN_BARS
 
         actual_start = max(start_idx, WARMUP_BARS)
         last_sim_date = None
@@ -861,14 +859,11 @@ class StrategyValidator:
                     })
                     capital += pnl
                     position = None
-                    last_exit = i
                     continue
 
-            if position is not None or (i - last_exit) < COOLDOWN_BARS:
-                continue
-
-            # Sunday only blocks new entries: an open position stays exposed to its stops.
-            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
+            # As live: one position at a time, no pause after a trade (live waits 5 min per symbol, under one
+            # M15 bar), no day of the week left out (only BTCUSD has Sunday bars on the server clock).
+            if position is not None:
                 continue
 
             # Needs a next bar to fill on (signal known at the close of bar i).
@@ -917,6 +912,10 @@ class StrategyValidator:
 
             sig_str = getattr(sig.signal, "value", str(sig.signal)).upper()
             if sig_str == "HOLD":
+                continue
+
+            # Live refuses it before any order: BaseStrategy.validate_signal, confidence below 40.
+            if sig.confidence < 40:
                 continue
 
             if sig.stop_loss is None or sig.take_profit is None:

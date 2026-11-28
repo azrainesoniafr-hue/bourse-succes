@@ -87,6 +87,47 @@ def m1_bars(sym: str) -> pd.DataFrame:
     return df[df.index < LAST_DAY]
 
 
+def clean(sym: str, m1: pd.DataFrame) -> tuple:
+    """FTMO's older M1 history holds bars that are not minutes, or another product (audit of 2026-11-28). Dropped:
+    - every day with fewer than 60 bars: before 2021-09-14 US100, US500 and UKOIL hold one daily bar a day;
+    - a lone bar at 00:00 with no bar in the 5 minutes after it: the day's bar stored as a minute (gold and silver
+      every day of 2020 to 2021-01-21). A forex rollover spike at 00:00 is followed by more minutes: it stays;
+    - BTCUSD before its first Saturday with 1 000 bars (2021-09): a weekday CFD with a daily break and odd
+      minutes at midnight, not the 24/7 one live trades.
+    Returns the kept bars and how many each rule dropped."""
+    day = m1.index.normalize()
+    thin = day.map(day.value_counts()).to_numpy() < 60
+    m1 = m1[~thin]
+    after = np.r_[np.diff(m1.index.to_numpy()).astype("timedelta64[m]").astype(np.int64), 10 ** 6]
+    lone = (m1.index.hour == 0) & (m1.index.minute == 0) & (after >= 5)
+    m1 = m1[~lone]
+    before_24_7 = 0
+    if sym == "BTCUSD":
+        counts = m1.index.normalize().value_counts()
+        full_saturdays = counts[(counts.index.dayofweek == 5) & (counts >= 1000)].index
+        if len(full_saturdays):
+            before_24_7 = int((m1.index < full_saturdays.min()).sum())
+            m1 = m1[m1.index >= full_saturdays.min()]
+    return m1, {"thin_days": int(thin.sum()), "lone_midnight": int(lone.sum()), "btc_before_24_7": before_24_7}
+
+
+def check_clean() -> None:
+    """A day of one daily bar goes, a lone 00:00 bar goes, a 00:00 spike followed by minutes stays; BTCUSD starts at
+    its first full Saturday."""
+    t = pd.DatetimeIndex(["2020-01-02 00:00", "2020-01-03 00:00"])     # a daily bar alone, then a lone midnight bar
+    t = t.append(pd.date_range("2020-01-03 01:05", periods=100, freq="1min"))
+    t = t.append(pd.date_range("2020-01-06 00:00", periods=100, freq="1min"))   # a rollover minute, then more
+    df = pd.DataFrame({"open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0}, index=t)
+    kept, n = clean("EURUSD", df)
+    assert n == {"thin_days": 1, "lone_midnight": 1, "btc_before_24_7": 0} and len(kept) == 200
+    assert pd.Timestamp("2020-01-06 00:00") in kept.index and pd.Timestamp("2020-01-03 00:00") not in kept.index
+    weekdays = pd.date_range("2021-09-06", periods=5 * 1440, freq="1min")                  # Monday to Friday
+    saturday = pd.date_range("2021-09-11", periods=1440, freq="1min")
+    kept, n = clean("BTCUSD", pd.DataFrame({"open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0},
+                                           index=weekdays.append(saturday)))
+    assert kept.index[0] == pd.Timestamp("2021-09-11") and n["btc_before_24_7"] == 5 * 1440
+
+
 def agreement(m1: pd.DataFrame, ftmo: pd.DataFrame, shift_hours: int = 0) -> dict:
     bars = m1.copy()
     bars.index = bars.index + pd.Timedelta(hours=shift_hours)
@@ -100,15 +141,17 @@ def agreement(m1: pd.DataFrame, ftmo: pd.DataFrame, shift_hours: int = 0) -> dic
 
 
 def convert(symbols: list) -> None:
+    check_clean()
     path = HERE / "agreement.json"
     report = {**(json.loads(path.read_text()) if path.exists() else {}), "rule": RULE}
     for sym in symbols or NAMES:
-        ftmo, m1 = ftmo_m15(sym), m1_bars(sym)
+        ftmo, (m1, dropped) = ftmo_m15(sym), clean(sym, m1_bars(sym))
         check = agreement(m1, ftmo)
         clock = {h: agreement(m1, ftmo, h)["median"] for h in (-1, 1)}
         keep = (check["coverage"] >= RULE["min_coverage"] and check["median"] <= RULE["max_median"]
                 and check["p95"] <= RULE["max_p95"] and min(clock.values()) > check["median"])
-        report[sym] = {**check, "source": "FTMO MT5", "clock_minus_1h": clock[-1], "clock_plus_1h": clock[1],
+        report[sym] = {**check, "source": "FTMO MT5", "dropped": dropped,
+                       "clock_minus_1h": clock[-1], "clock_plus_1h": clock[1],
                        "minutes": len(m1), "first": str(m1.index[0]), "last": str(m1.index[-1]), "kept": keep}
         out = HERE / f"{sym}_M1.csv.gz"
         if keep:

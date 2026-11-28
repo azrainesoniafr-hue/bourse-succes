@@ -81,27 +81,28 @@ def commission_per_lot(symbol: str, price: float = 0.0) -> float:
     return 0.0 if symbol.endswith(".cash") and "OIL" not in symbol else COMMISSION_PER_LOT
 
 
-# Swap in dollars per lot per night (long, short). Read 2026-11-05 from the FTMO terminal:
-# swap points x tick value. Positive is paid to the account. swap_amount moves these figures with
-# the price and the central bank rates of the time, see SWAP_REF_PRICE.
+# Swap in dollars per lot per night (long, short). Read 2026-11-28 from the FTMO terminal (they were read 2026-11-05;
+# FTMO had since moved gold shorts from -4.20 to -30, silver shorts from -0.55 to -9.45, UKOIL shorts from -23.36 to
+# -11.99): swap points x MT5's own profit per point. Positive is paid to the account. swap_amount moves these figures
+# with the price and the central bank rates of the time, see SWAP_REF_PRICE.
 SWAP_PER_LOT: Dict[str, Tuple[float, float]] = {
-    "EURUSD": (-10.06, 0.40), "GBPUSD": (-4.88, -5.04), "AUDUSD": (-2.57, -6.37), "NZDUSD": (-4.67, -0.09),
-    "USDCAD": (0.41, -7.45), "USDCHF": (2.30, -16.18), "USDJPY": (2.16, -11.03), "EURJPY": (0.81, -6.50),
-    "GBPJPY": (3.02, -14.74), "AUDJPY": (2.39, -8.84), "XAUUSD": (-59.96, -4.20), "XAGUSD": (-65.75, -0.55),
-    "US30.cash": (-13.23, 0.42), "US100.cash": (-6.18, -0.65), "US500.cash": (-1.32, -0.52),
-    "USOIL.cash": (0.91, -5.20), "UKOIL.cash": (5.07, -23.36),
+    "EURUSD": (-10.11, 0.52), "GBPUSD": (-5.17, -4.73), "AUDUSD": (-3.38, -5.39), "NZDUSD": (-4.72, -0.47),
+    "USDCAD": (0.71, -8.74), "USDCHF": (4.55, -20.82), "USDJPY": (1.81, -13.82), "EURJPY": (0.93, -7.01),
+    "GBPJPY": (2.44, -15.47), "AUDJPY": (1.71, -8.59), "XAUUSD": (-65.00, -30.00), "XAGUSD": (-69.60, -9.45),
+    "US30.cash": (-12.48, 0.39), "US100.cash": (-6.37, 0.09), "US500.cash": (-1.71, -0.03),
+    "USOIL.cash": (1.25, -6.62), "UKOIL.cash": (2.46, -11.99),
 }
 BTC_SWAP_PCT_PER_YEAR = -30.0  # BTCUSD is charged as interest on the position value, both ways
 
-# Closes of 2026-11-05, the day SWAP_PER_LOT was read. A swap is a rate on the position's value: a fixed
+# Prices of 2026-11-28, the day SWAP_PER_LOT was read. A swap is a rate on the position's value: a fixed
 # figure per lot charged 2013 gold or Nasdaq lots, worth a third of today's, as if they were today's.
 SWAP_REF_PRICE: Dict[str, float] = {
-    "EURUSD": 1.12165, "GBPUSD": 1.34477, "AUDUSD": 0.69261, "NZDUSD": 0.55925, "USDCAD": 1.40185,
-    "USDCHF": 0.81662, "USDJPY": 157.704, "EURJPY": 176.886, "GBPJPY": 212.075, "AUDJPY": 109.228,
-    "XAUUSD": 4087.62, "XAGUSD": 51.749, "US30.cash": 51268.43, "US100.cash": 26511.04, "US500.cash": 7327.23,
-    "USOIL.cash": 91.461, "UKOIL.cash": 102.484,
+    "EURUSD": 1.09319, "GBPUSD": 1.30919, "AUDUSD": 0.66457, "NZDUSD": 0.54648, "USDCAD": 1.42483,
+    "USDCHF": 0.83610, "USDJPY": 159.563, "EURJPY": 174.436, "GBPJPY": 208.897, "AUDJPY": 106.042,
+    "XAUUSD": 3654.14, "XAGUSD": 43.717, "US30.cash": 50807.76, "US100.cash": 26705.33, "US500.cash": 7298.95,
+    "USOIL.cash": 84.177, "UKOIL.cash": 93.301,
 }
-SWAP_REF_TIME = pd.Timestamp("2026-11-05")
+SWAP_REF_TIME = pd.Timestamp("2026-11-28")
 _RATE_AREAS = {"USD": "US", "EUR": "XM", "GBP": "GB", "JPY": "JP", "AUD": "AU", "NZD": "NZ", "CAD": "CA", "CHF": "CH"}
 
 
@@ -623,8 +624,6 @@ class BacktestEngine:
         position = None
 
         min_period = self._calculate_min_period(indicators)
-        cooldown_bars = self._get_cooldown_bars(timeframe_int)
-        last_trade_bar = -cooldown_bars
 
         timeframes_for_slice = ["H4", "H1", "M5", "D1"]
         tf_positions: Dict[str, int] = {tf: 0 for tf in timeframes_for_slice}
@@ -637,7 +636,7 @@ class BacktestEngine:
                 tf_lengths[tf_name] = len(tf_df)
 
         self.logger.debug(
-            f"Simulating: {len(df_m15)} bars, start={min_period}, cooldown={cooldown_bars}"
+            f"Simulating: {len(df_m15)} bars, start={min_period}"
         )
 
         last_sim_date = None
@@ -667,23 +666,16 @@ class BacktestEngine:
                     trades.append(trade)
                     capital += pnl
                     position = None
-                    last_trade_bar = i
                     if capital <= 0:
                         self.logger.warning(f"Account blown at bar {i}: simulation stopped")
                         break
                     continue
 
-            # Sunday only blocks new entries: an open position stays exposed to its stops.
-            if hasattr(current_time, "weekday") and current_time.weekday() == 6:
-                continue
-
             # FTMO gap trading: no new trade two hours or less before a closure.
             if position is None and hasattr(current_time, "weekday") and pre_close_block(config.symbol, current_time):
                 continue
 
-            if position is None and (i - last_trade_bar) < cooldown_bars:
-                continue
-
+            # As live: one position at a time, no pause after a trade, no day of the week left out.
             if position is not None:
                 continue
 
@@ -721,6 +713,10 @@ class BacktestEngine:
 
             signal_value = getattr(signal_result.signal, "value", str(signal_result.signal)).upper()
             if signal_value == "HOLD":
+                continue
+
+            # Live refuses it before any order: BaseStrategy.validate_signal, confidence below 40.
+            if signal_result.confidence < 40:
                 continue
 
             if signal_result.stop_loss is None or signal_result.take_profit is None:
@@ -894,16 +890,6 @@ class BacktestEngine:
                 except (TypeError, StopIteration):
                     pass
         return min_period
-
-    def _get_cooldown_bars(self, timeframe: int) -> int:
-        if timeframe == 15:   # M15
-            return 16  # 4 hours
-        elif timeframe == 16385:  # H1
-            return 4
-        elif timeframe == 5:   # M5
-            return 48
-        else:
-            return 4
 
     def _open_position_realistic(
         self, signal, execution_price: float, current_time,
