@@ -4,7 +4,9 @@ CSV/ZIP data loader for strategy validation.
 Loads M1 historical data from backtest-data/ directory and resamples
 to the requested timeframe (M5, M15, H4, etc.).
 
-Supports two file formats:
+Supports these sources, first found wins:
+  0. FTMO's own M1 bars at DATA_PATH/m1/{SYMBOL}_M1.csv.gz, read from MT5 on the server clock
+     (backtest-data/m1/fetch_m1.py, 2026-11-28): every timeframe is built from them
   1. Direct CSV at DATA_PATH/{SYMBOL}.csv  (comma or semicolon separator)
   2. ZIP archives in DATA_PATH/{SYMBOL}/   (HistData format, semicolons)
      File inside zip: DAT_ASCII_{SYMBOL}_M1_{YEAR}.csv
@@ -134,8 +136,6 @@ class CSVDataLoader:
         """Highs and lows of the M1 bars in [start, end). Only these are kept: about 60 MB a symbol."""
         if symbol not in self._m1_arrays:
             df = self._load_m1(symbol)
-            if df is None or df.empty:
-                df = self._load_extra_m1(symbol)
             self._m1_arrays[symbol] = None if df is None or df.empty else (
                 df.index, df["high"].to_numpy(dtype=float), df["low"].to_numpy(dtype=float)
             )
@@ -152,6 +152,11 @@ class CSVDataLoader:
 
     def _load_m1(self, symbol: str) -> Optional[pd.DataFrame]:
         file_symbol = _SYMBOL_ALIASES.get(symbol, symbol)
+
+        # 0) FTMO's own M1 bars: the live feed, wins over HistData
+        ftmo_m1 = os.path.join(DATA_PATH, "m1", f"{file_symbol}_M1.csv.gz")
+        if os.path.isfile(ftmo_m1):
+            return self._normalise_df(pd.read_csv(ftmo_m1))
 
         # 1) Direct CSV at root: {DATA_PATH}/{symbol}.csv
         direct_paths = [
@@ -187,25 +192,15 @@ class CSVDataLoader:
     def _load_ftmo(self, symbol: str, timeframe: str) -> Optional[pd.DataFrame]:
         """FTMO's own M15 bars for the live symbols HistData lacks (MT5, already on the server clock, 2022-11 on).
 
-        M1 and M5 come from HistData minutes where their prices agree with these bars (_load_extra_m1), else nothing:
-        then m1_extremes has no minutes either and the stop wins when stop and target fall in the same M15 bar.
-        Files: backtest-data/ftmo/make_csv.py."""
-        if timeframe.upper() in ("M1", "M5"):
-            fine = self._load_extra_m1(symbol)
-            return fine if fine is None or timeframe.upper() == "M1" else self._resample(fine, timeframe)
+        Nothing finer exists there: no M1 or M5 frame, and m1_extremes has no minutes, so the stop wins when stop and
+        target fall in the same M15 bar. Files: backtest-data/ftmo/make_csv.py."""
         path = os.path.join(DATA_PATH, "ftmo", f"{_SYMBOL_ALIASES.get(symbol, symbol)}_M15MT5.csv")
-        if not os.path.isfile(path):
+        if timeframe.upper() in ("M1", "M5") or not os.path.isfile(path):
             return None
         df = self._read_csv_file(path)
         if df is None or timeframe.upper() == "M15":
             return df
         return self._resample(df, timeframe)
-
-    def _load_extra_m1(self, symbol: str) -> Optional[pd.DataFrame]:
-        """M1 bars already on the server clock, written only for the FTMO symbols whose closes agree with FTMO's M15
-        (backtest-data/m1/fetch_m1.py, agreement.json). The FTMO M15 bars stay the base."""
-        path = os.path.join(DATA_PATH, "m1", f"{_SYMBOL_ALIASES.get(symbol, symbol)}_M1.csv.gz")
-        return self._normalise_df(pd.read_csv(path)) if os.path.isfile(path) else None
 
     def _read_csv_file(self, path: str) -> Optional[pd.DataFrame]:
         """Read a single CSV (auto-detect separator and datetime format)."""
@@ -457,8 +452,6 @@ class ShuffledLoader(CSVDataLoader):
         self.base, self.symbol = base, symbol
         self._cache, self._m1_arrays = {}, {}   # its own: the class-level ones hold the real prices
         fine = base._load_m1(symbol)
-        if fine is None or fine.empty:
-            fine = base._load_extra_m1(symbol)   # shuffled minutes then give every frame, M15 included
         self._is_m1 = fine is not None and not fine.empty
         if not self._is_m1:
             fine = base._load_ftmo(symbol, "M15")

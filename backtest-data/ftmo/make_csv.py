@@ -7,7 +7,9 @@ on 3 288 to 3 932 common bars per symbol. Run from the project root: python back
 import numpy as np
 import pandas as pd
 
-SYMBOLS = ["AUDUSD", "US30", "NZDUSD", "USDCAD", "USDCHF", "AUDJPY", "BTCUSD", "USOIL", "UKOIL"]
+SYMBOLS = ["AUDUSD", "US30", "NZDUSD", "USDCAD", "USDCHF", "AUDJPY", "BTCUSD", "USOIL", "UKOIL",
+           # Since 2026-11-28 also the HistData symbols: the reference backtest-data/m1/fetch_m1.py checks FTMO's M1 against.
+           "EURUSD", "GBPUSD", "USDJPY", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD", "US100", "US500"]
 
 for name in SYMBOLS:
     z = np.load(f"research/prop_strategies/data/{name}_M15MT5.npz")
