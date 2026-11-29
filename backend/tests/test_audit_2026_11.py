@@ -323,7 +323,40 @@ def test_commission_is_charged_once_per_round_trip():
 
 
 def test_spread_cost_is_reported_in_dollars():
-    assert engine()._apply_spread(1.1, "buy", "EURUSD", True)[1] == pytest.approx(1.5)  # 0.15 pip × $10
+    # Bars are Bid prices: the buy side pays the whole spread, 0.3 pip × $10, the sell side nothing
+    assert engine()._apply_spread(1.1, "buy", "EURUSD", True) == (pytest.approx(1.1 + 0.3 * 0.0001), pytest.approx(3.0))
+    assert engine()._apply_spread(1.1, "sell", "EURUSD", True) == (1.1, 0.0)
+
+
+def test_bars_are_bid_so_a_sell_is_stopped_on_the_ask():
+    """MT5 bars are Bid prices and the broker sets off a sell's stop on the Ask. Replayed against the paper on
+    2026-11-29, 20 sells were stopped there (Ask) and reached their target here (Bid bars read as mid prices)."""
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation.validator import StrategyValidator, _SYMBOL_SPECS
+
+    spec = _SYMBOL_SPECS["EURUSD"]
+    spread = spec["spread"] * spec["pip"]
+    idx = pd.date_range(end="2025-03-05 20:00", periods=70, freq="15min", tz="UTC")
+    n = len(idx)
+    df = pd.DataFrame({"open": 1.1, "high": 1.1002, "low": 1.0998, "close": 1.1, "volume": 1.0}, index=idx)
+    df.iloc[n - 5, df.columns.get_loc("high")] = 1.1050 - spread / 2   # the Bid stays under the stop, the Ask does not
+
+    class Sells:
+        symbol = "EURUSD"
+
+        def analyze(self, df, **kwargs):
+            if len(df) - 1 == n - 10:
+                return StrategySignal(signal=Signal.SELL, confidence=80, entry_price=1.1, stop_loss=1.1050, take_profit=1.0900)
+            return StrategySignal(signal=Signal.HOLD, confidence=0)
+
+    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+    trade, = StrategyValidator()._simulate(strategy=Sells(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="EURUSD")
+    assert (trade["exit_reason"], trade["exit_time"]) == ("stop_loss", idx[n - 5])
+    assert trade["entry_price"] == pytest.approx(1.1 - spec["slippage"] * spec["pip"] / 2)   # sold at the Bid
+    cfg = config(enable_slippage=False, enable_commission=False, enable_swap=False)
+    found, = run(engine()._simulate_trading(df.assign(time=df.index), {}, Sells(), {}, cfg, 15))
+    assert found.exit_reason == "stop_loss" and found.entry_price == pytest.approx(1.1)
+    assert found.exit_price == pytest.approx(1.1050)   # bought back at the stop, an Ask price
 
 
 def test_slippage_is_reproducible_with_a_seed():
@@ -2374,6 +2407,47 @@ def test_entries_follow_live_confidence_40_no_pause_after_a_trade_and_every_day(
     import backtesting.engine as engine_module
     source = inspect.getsource(engine_module)
     assert "cooldown_bars" not in source and "weekday() == 6" not in source and ".confidence < 40" in source
+
+
+def test_strategy_is_asked_in_a_position_too_as_live():
+    """Live asks the strategy at every closed bar and refuses after: position open, the same side under 15 min after
+    an order. So a daily cap counts the signals given in a position, and a stop hit inside a bar lets the strategy
+    trade at its close. Both simulators skipped those bars until 2026-11-29: replayed against the paper forward test,
+    the backtest took trades the paper's "daily cap reached" had blocked."""
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation.validator import StrategyValidator
+
+    idx = pd.date_range(end="2025-03-05 20:00", periods=90, freq="15min", tz="UTC")   # a Wednesday afternoon
+    n = len(idx)
+    df = pd.DataFrame({"open": 1.1, "high": 1.1005, "low": 1.0995, "close": 1.1, "volume": 1.0}, index=idx)
+    for stop_bar in (n - 19, n - 6):
+        df.iloc[stop_bar, df.columns.get_loc("low")] = 1.08
+    buy = StrategySignal(signal=Signal.BUY, confidence=80, entry_price=1.1, stop_loss=1.09, take_profit=1.13)
+    hold = StrategySignal(signal=Signal.HOLD, confidence=0)
+
+    class Asks:
+        symbol = "EURUSD"
+
+        def __init__(self, bars, cap=99):
+            self.bars, self.cap, self.given = bars, cap, 0
+
+        def analyze(self, df, **kwargs):
+            if len(df) - 1 in self.bars and self.given < self.cap:   # counts what it gives, as the module caps do
+                self.given += 1
+                return buy
+            return hold
+
+    capped = lambda: Asks(range(n - 12, n), cap=2)        # its second signal comes while the first trade is open
+    at_the_stop = lambda: Asks({n - 12, n - 6})           # again at the close of the bar that stops the first
+    twice = lambda: Asks({n - 20, n - 19, n - 18})        # stopped on its fill bar: the next bar is a duplicate
+    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+    expected = {capped: [n - 12], at_the_stop: [n - 12, n - 6], twice: [n - 20, n - 18]}
+    for make, signal_bars in expected.items():
+        trades = StrategyValidator()._simulate(strategy=make(), df_m15=df, strategy_name="TEST", runtime_context=context, symbol="EURUSD")
+        assert [t["entry_time"] for t in trades] == [idx[k] for k in signal_bars]
+        cfg = config(enable_spread=False, enable_slippage=False, enable_commission=False, enable_swap=False)
+        found = run(engine()._simulate_trading(df.assign(time=df.index), {}, make(), {}, cfg, 15))
+        assert [pd.Timestamp(t.entry_time) for t in found] == [idx[k + 1] for k in signal_bars]   # it stamps the fill bar
 
 
 # ── The risk cap is a cap: second review, 2026-11-05 ──────────────────────────

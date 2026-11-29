@@ -537,20 +537,14 @@ class BacktestEngine:
 
     def _apply_spread(self, price: float, direction: str, symbol: str,
                       enable: bool) -> Tuple[float, float]:
-        """Apply bid/ask spread. Returns (adjusted_price, spread_cost_per_lot)."""
+        """Bars are MT5 Bid prices (2026-11-29): a buy, to open or to close, fills at the Ask, Bid plus the
+        spread; a sell at the Bid itself. Returns (adjusted_price, spread_cost_per_lot)."""
         if not enable:
             return price, 0.0
         params = self._get_execution_params(symbol)
-        spread = params["spread_pips"] * params["pip_size"]
-        half_spread = spread / 2
-        cost_per_lot = params["spread_pips"] / 2 * params["pip_value_per_lot"]
-
         if direction == "buy":
-            # BUY at ask (higher)
-            return price + half_spread, cost_per_lot
-        else:
-            # SELL at bid (lower)
-            return price - half_spread, cost_per_lot
+            return price + params["spread_pips"] * params["pip_size"], params["spread_pips"] * params["pip_value_per_lot"]
+        return price, 0.0
 
     def _apply_slippage(self, price: float, direction: str, symbol: str,
                         mode: str) -> Tuple[float, float]:
@@ -582,8 +576,9 @@ class BacktestEngine:
         pos_type = position["type"]
         sl = position["stop_loss"]
         tp = position["take_profit"]
-        bar_high = float(bar["high"])
-        bar_low = float(bar["low"])
+        ask_shift = position.get("ask_shift", 0.0)   # bars are Bid: a sell is watched on the Ask
+        bar_high = float(bar["high"]) + ask_shift
+        bar_low = float(bar["low"]) + ask_shift
 
         sl_hit = False
         tp_hit = False
@@ -640,6 +635,35 @@ class BacktestEngine:
         )
 
         last_sim_date = None
+        last_entry = None   # (signal bar, direction) of the last trade opened: live's 15-min duplicate rule
+        day_start = min_period
+
+        def ask(j: int):
+            """The strategy's signal at the close of bar j and the frames it read, or None where live does not ask."""
+            bar_indicators = {}
+            for col in ["atr", "rsi", "sma_20", "sma_50"]:
+                if col in df_m15.columns and pd.notna(df_m15[col].iloc[j]):
+                    bar_indicators[col] = float(df_m15[col].iloc[j])
+            bar_j = df_m15.iloc[j]
+            kwargs = self._build_runtime_kwargs(
+                config=config,
+                current_time=bar_j["time"] if "time" in bar_j.index else bar_j.name,
+                mtf_data=mtf_data,
+                tf_positions=tf_positions,
+                tf_indexes=tf_indexes,
+                tf_lengths=tf_lengths,
+                basket_data=basket_data or {},
+                smt_data=smt_data,
+            )
+            # Same rule as live, paper and the validation: no analysis without the bars live reads.
+            if StrategyFactory.missing_runtime_inputs(config.strategy_name, strategy.symbol, kwargs):
+                return None
+            try:
+                return strategy.analyze(df=df_m15.iloc[:j + 1], symbol=strategy.symbol, index=j,
+                                        indicators=bar_indicators, **kwargs), kwargs
+            except Exception as e:
+                self.logger.debug(f"analyze() error at bar {j}: {e}")
+                return None
 
         for i in range(min_period, len(df_m15)):
             current_bar = df_m15.iloc[i]
@@ -652,6 +676,7 @@ class BacktestEngine:
             if sim_date != last_sim_date:
                 StrategyFactory.reset_strategy_daily_state()
                 last_sim_date = sim_date
+                day_start = i
 
             # An entry delayed beyond the next bar must not be stopped before it exists.
             if position is not None and i >= position["active_from"]:
@@ -665,51 +690,26 @@ class BacktestEngine:
                     trade, pnl = exit_result
                     trades.append(trade)
                     capital += pnl
-                    position = None
                     if capital <= 0:
                         self.logger.warning(f"Account blown at bar {i}: simulation stopped")
                         break
+                    # As live (2026-11-29): the strategy is asked at every closed bar, in a position too, and the
+                    # refusals come after it, so a daily cap counts the signals given while the position was open.
+                    # Only the exit day's count can still matter: those bars are asked now, in order (see the
+                    # validator, which gives the same trades as asking every bar).
+                    for j in range(max(position["signal_bar"] + 1, day_start), i):
+                        ask(j)
+                    position = None
+                    # No skip: the broker closed it inside the bar, live analyses this bar flat at its close.
+                else:
                     continue
-
-            # FTMO gap trading: no new trade two hours or less before a closure.
-            if position is None and hasattr(current_time, "weekday") and pre_close_block(config.symbol, current_time):
+            elif position is not None:
                 continue
 
-            # As live: one position at a time, no pause after a trade, no day of the week left out.
-            if position is not None:
+            asked = ask(i)
+            if asked is None:
                 continue
-
-            df_slice = df_m15.iloc[:i + 1]
-            bar_indicators = {}
-            for col in ["atr", "rsi", "sma_20", "sma_50"]:
-                if col in df_m15.columns and pd.notna(df_m15[col].iloc[i]):
-                    bar_indicators[col] = float(df_m15[col].iloc[i])
-
-            kwargs = self._build_runtime_kwargs(
-                config=config,
-                current_time=current_time,
-                mtf_data=mtf_data,
-                tf_positions=tf_positions,
-                tf_indexes=tf_indexes,
-                tf_lengths=tf_lengths,
-                basket_data=basket_data or {},
-                smt_data=smt_data,
-            )
-            # Same rule as live, paper and the validation: no analysis without the bars live reads.
-            if StrategyFactory.missing_runtime_inputs(config.strategy_name, strategy.symbol, kwargs):
-                continue
-
-            try:
-                signal_result = strategy.analyze(
-                    df=df_slice,
-                    symbol=strategy.symbol,
-                    index=i,
-                    indicators=bar_indicators,
-                    **kwargs,
-                )
-            except Exception as e:
-                self.logger.debug(f"analyze() error at bar {i}: {e}")
-                continue
+            signal_result, kwargs = asked
 
             signal_value = getattr(signal_result.signal, "value", str(signal_result.signal)).upper()
             if signal_value == "HOLD":
@@ -722,11 +722,19 @@ class BacktestEngine:
             if signal_result.stop_loss is None or signal_result.take_profit is None:
                 continue
 
+            direction = "buy" if signal_value == "BUY" else "sell"
+            # Live's SignalValidator: same side under 900 s after an order, i.e. at the next bar's analysis.
+            if last_entry == (i - 1, direction):
+                continue
+
+            # FTMO gap trading (live's risk manager, at the bar's close): no new trade two hours or less before a closure.
+            if hasattr(current_time, "weekday") and pre_close_block(config.symbol, current_time + timedelta(minutes=15)):
+                continue
+
             exec_bar_index, exec_time, exec_price = self._get_execution_bar(df_m15, i, config)
             if exec_bar_index is None:
                 continue
 
-            direction = "buy" if signal_value == "BUY" else "sell"
             if not self._is_signal_geometry_valid(signal_result, exec_price, direction, config.symbol):
                 continue
 
@@ -743,6 +751,8 @@ class BacktestEngine:
             if position is None:
                 continue
             position["active_from"] = exec_bar_index
+            position["signal_bar"] = i
+            last_entry = (i, direction)
 
         if position is not None:
             final_bar = df_m15.iloc[-1]
@@ -932,6 +942,8 @@ class BacktestEngine:
             "symbol": symbol,
             "spread_cost": spread_cost * lot_size,
             "slippage_cost": slippage_cost * lot_size,
+            "ask_shift": (params["spread_pips"] * params["pip_size"]
+                          if direction == "sell" and config.enable_spread else 0.0),   # a sell's levels are Ask
         }
 
         self.logger.debug(
@@ -951,15 +963,16 @@ class BacktestEngine:
 
         if hit == "stop_loss":
             # A stop is a market order: a gap through it fills at the open, not at the stop.
+            # A sell's levels are Ask prices: passed as Bid, the close (a buy) adds the spread back.
             bar_open = float(current_bar["open"])
-            sl = position["stop_loss"]
+            sl = position["stop_loss"] - position.get("ask_shift", 0.0)
             fill = min(bar_open, sl) if position["type"] == "buy" else max(bar_open, sl)
             return self._close_position_realistic(
                 position, fill, current_time, "stop_loss", config
             )
         elif hit == "take_profit":
             return self._close_position_realistic(
-                position, position["take_profit"], current_time, "take_profit", config
+                position, position["take_profit"] - position.get("ask_shift", 0.0), current_time, "take_profit", config
             )
 
         return None

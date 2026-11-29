@@ -757,13 +757,18 @@ class StrategyValidator:
         spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
         pip = spec["pip"]
         pv = spec["pip_val"]
-        half_spread = spec["spread"] * pip / 2.0
+        # MT5 bars are Bid prices (2026-11-29). As at the broker: a buy fills at the Ask (Bid + spread) and leaves
+        # at the Bid; a sell fills at the Bid, and its stop and target go off on the Ask. Treating the bars as mid
+        # prices kept the round-trip cost but went off a spread late on the stops of sells: replayed against
+        # the paper, 20 sells were stopped there and not here.
+        spread = spec["spread"] * pip
         # Expected value of the engine's uniform(0, max) slippage; deterministic on purpose.
         slippage = spec["slippage"] * pip / 2.0
 
         trades: List[Dict[str, Any]] = []
         capital = INITIAL_CAPITAL
         position = None
+        last_entry = None   # (signal bar, direction) of the last trade opened: live's 15-min duplicate rule
 
         actual_start = max(start_idx, WARMUP_BARS)
         last_sim_date = None
@@ -801,6 +806,37 @@ class StrategyValidator:
         total_bars = max(end_idx - actual_start, 1)
         prog_range = bar_progress_end - bar_progress_start
         last_pct = bar_progress_start
+        day_start = actual_start
+
+        def ask(j: int):
+            """The strategy's signal at the close of bar j and the frames it read, or None where live does not ask."""
+            bar_indicators = {}
+            for col in ("atr", "rsi", "sma_20", "sma_50"):
+                if col in df_m15.columns:
+                    val = df_m15[col].iloc[j]
+                    if pd.notna(val):
+                        bar_indicators[col] = float(val)
+            kwargs = self._build_runtime_kwargs(
+                runtime_context=runtime_context,
+                current_time=df_m15.index[j],
+                tf_positions=tf_positions,
+                tf_indexes=tf_indexes,
+                tf_lengths=tf_lengths,
+                basket_positions=basket_positions,
+                basket_indexes=basket_indexes,
+                basket_lengths=basket_lengths,
+                smt_state=smt_state,
+            )
+            # Live and paper never analyse without these bars: no fallback on other ones here either
+            # (start of the history, a basket member's data ending earlier).
+            if StrategyFactory.missing_runtime_inputs(strategy_name, symbol, kwargs):
+                return None
+            try:
+                return strategy.analyze(df=df_m15.iloc[:j + 1], symbol=strategy.symbol, index=j,
+                                        indicators=bar_indicators, **kwargs), kwargs
+            except Exception as exc:
+                logger.debug(f"analyze() error at bar {j} for {strategy_name}: {exc}")
+                return None
 
         for i in range(actual_start, end_idx):
             # Abort coopératif : l'engine ne peut pas tuer ce thread au
@@ -827,6 +863,7 @@ class StrategyValidator:
             if sim_date != last_sim_date:
                 StrategyFactory.reset_strategy_daily_state()
                 last_sim_date = sim_date
+                day_start = i
 
             if position is not None:
                 exit_reason = self._check_exit(position, bar)
@@ -837,10 +874,10 @@ class StrategyValidator:
                         # A stop is a market order: a gap through it fills at the open.
                         exit_price = (
                             min(float(bar["open"]), position["sl"]) if position["direction"] == "buy"
-                            else max(float(bar["open"]), position["sl"])
+                            else max(float(bar["open"]) + spread, position["sl"])
                         )
                     else:
-                        exit_price = price
+                        exit_price = price if position["direction"] == "buy" else price + spread
                     pnl, ret = self._calc_pnl(position, exit_price, pv, current_time)
                     trades.append({
                         "entry_time": position["entry_time"],
@@ -858,57 +895,27 @@ class StrategyValidator:
                         "take_profit": position["tp"],
                     })
                     capital += pnl
+                    # As live (2026-11-29): the strategy is asked at every closed bar, in a position too, and the
+                    # refusals come after it (live_trading_engine _check_signals, _process_signal). A daily cap
+                    # counts the signals given while the position was open: skipping those bars let the backtest
+                    # take trades live's cap blocks. Only the exit day's count can still matter, the caps restart
+                    # each day: those bars are asked now, in order, before this one (asking every bar cost up
+                    # to 6.5 times the time, measured on SMC_ICT_BEST, for the same trades).
+                    for j in range(max(position["signal_bar"] + 1, day_start), i):
+                        ask(j)
                     position = None
+                    # No skip: the broker closed it inside the bar, live analyses this bar flat at its close.
+                else:
                     continue
-
-            # As live: one position at a time, no pause after a trade (live waits 5 min per symbol, under one
-            # M15 bar), no day of the week left out (only BTCUSD has Sunday bars on the server clock).
-            if position is not None:
-                continue
 
             # Needs a next bar to fill on (signal known at the close of bar i).
             if i + 1 >= end_idx:
                 continue
 
-            # FTMO gap trading: no new trade two hours or less before a closure.
-            if pre_close_block(symbol, df_m15.index[i + 1]):
+            asked = ask(i)   # no pause after a trade (live waits 5 min per symbol), every day of the week
+            if asked is None:
                 continue
-
-            bar_indicators = {}
-            for col in ("atr", "rsi", "sma_20", "sma_50"):
-                if col in df_m15.columns:
-                    val = df_m15[col].iloc[i]
-                    if pd.notna(val):
-                        bar_indicators[col] = float(val)
-
-            df_slice = df_m15.iloc[:i + 1]
-            kwargs = self._build_runtime_kwargs(
-                runtime_context=runtime_context,
-                current_time=current_time,
-                tf_positions=tf_positions,
-                tf_indexes=tf_indexes,
-                tf_lengths=tf_lengths,
-                basket_positions=basket_positions,
-                basket_indexes=basket_indexes,
-                basket_lengths=basket_lengths,
-                smt_state=smt_state,
-            )
-            # Live and paper never analyse without these bars: no fallback on other ones here either
-            # (start of the history, a basket member's data ending earlier).
-            if StrategyFactory.missing_runtime_inputs(strategy_name, symbol, kwargs):
-                continue
-
-            try:
-                sig = strategy.analyze(
-                    df=df_slice,
-                    symbol=strategy.symbol,
-                    index=i,
-                    indicators=bar_indicators,
-                    **kwargs,
-                )
-            except Exception as exc:
-                logger.debug(f"analyze() error at bar {i} for {strategy_name}: {exc}")
-                continue
+            sig, kwargs = asked
 
             sig_str = getattr(sig.signal, "value", str(sig.signal)).upper()
             if sig_str == "HOLD":
@@ -922,12 +929,20 @@ class StrategyValidator:
                 continue
 
             direction = "buy" if sig_str == "BUY" else "sell"
-            # Same fill as BacktestEngine: open of the next bar, plus half spread and slippage.
+            # Live's SignalValidator: same side under 900 s after an order. The next bar's analysis comes 15 min
+            # after the last one, a few seconds less after its order: refused.
+            if last_entry == (i - 1, direction):
+                continue
+
+            # FTMO gap trading (live's risk manager): no new trade two hours or less before a closure.
+            if pre_close_block(symbol, df_m15.index[i + 1]):
+                continue
+            # Same fill as BacktestEngine: open of the next bar, at the Ask for a buy, and slippage.
             next_open = float(df_m15["open"].iloc[i + 1])
             if direction == "buy":
-                entry = next_open + half_spread + slippage
+                entry = next_open + spread + slippage
             else:
-                entry = next_open - half_spread - slippage
+                entry = next_open - slippage
 
             # Garde-fou géométrie (audit P1) — miroir du funnel
             # backtesting/engine.py:_is_signal_geometry_valid. Sans ce check,
@@ -964,13 +979,16 @@ class StrategyValidator:
                 "lots": lots,
                 "entry_time": current_time,
                 "pip": pip,
-                # Exit costs: the other half of the spread, slippage, round-trip commission.
-                "exit_cost": half_spread + slippage,
+                # Exit costs: slippage (a sell's exit price is already an Ask), round-trip commission.
+                "exit_cost": slippage,
+                "ask_shift": 0.0 if direction == "buy" else spread,   # a sell's stop and target are Ask levels
                 "commission": commission_per_lot(symbol, entry) * lots,
                 # Exits a signal may ask for: LONDON_BREAKOUT_XAU, the only one so far.
                 "breakeven_r": sig.metadata.get("breakeven_r"),
                 "exit_server_time": sig.metadata.get("exit_server_time"),
+                "signal_bar": i,
             }
+            last_entry = (i, direction)
 
         if position is not None and end_idx > 0:
             trades.append(self._close_at(position, df_m15, end_idx - 1, pv, "end_of_period"))
@@ -978,7 +996,7 @@ class StrategyValidator:
         return trades
 
     def _close_at(self, position: Dict[str, Any], df_m15: pd.DataFrame, i: int, pip_value: float, reason: str) -> Dict[str, Any]:
-        exit_price = float(df_m15["close"].iloc[i])
+        exit_price = float(df_m15["close"].iloc[i]) + position.get("ask_shift", 0.0)
         pnl, ret = self._calc_pnl(position, exit_price, pip_value, df_m15.index[i])
         return {
             "entry_time": position["entry_time"],
@@ -998,8 +1016,9 @@ class StrategyValidator:
 
     def _check_exit(self, position: Dict[str, Any], bar: pd.Series) -> Optional[str]:
         """Return 'stop_loss', 'take_profit', or None."""
-        hi = float(bar["high"])
-        lo = float(bar["low"])
+        ask_shift = position.get("ask_shift", 0.0)   # bars are Bid: a sell is watched on the Ask
+        hi = float(bar["high"]) + ask_shift
+        lo = float(bar["low"]) + ask_shift
         sl = position["sl"]
         tp = position["tp"]
         if position["direction"] == "buy":
@@ -1033,6 +1052,7 @@ class StrategyValidator:
         if minutes is None:
             return "stop_loss"
         highs, lows = minutes
+        highs, lows = highs + position.get("ask_shift", 0.0), lows + position.get("ask_shift", 0.0)
         buying = position["direction"] == "buy"
         stop_hits = lows <= position["sl"] if buying else highs >= position["sl"]
         target_hits = highs >= position["tp"] if buying else lows <= position["tp"]

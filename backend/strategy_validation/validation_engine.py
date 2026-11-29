@@ -14,7 +14,9 @@ import queue
 from strategies import StrategyFactory
 
 # Max seconds to wait for a single strategy×symbol validation before skipping
-PER_TEST_TIMEOUT = 900  # JUAN_SWING_FIB x EURUSD takes 613 s alone (2026-11-18): never a result at 600
+# JUAN_SWING_FIB x EURUSD took 613 s (2026-11-18). Since 2026-11-29 the strategy is also asked during positions
+# (live's daily caps): one SMC_ICT_BEST x EURJPY pass went from 86 to 299 s, about 700 s a test.
+PER_TEST_TIMEOUT = 1200
 SLOW_TEST_TIMEOUT = 3600  # SLOW_STRATEGIES, run by name only
 
 logger = logging.getLogger("validation_engine")
