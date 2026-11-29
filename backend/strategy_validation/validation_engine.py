@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import asyncio
 import logging
 import multiprocessing
+import os
 import queue
 
 from strategies import StrategyFactory
@@ -88,9 +89,39 @@ SYMBOLS: List[str] = [
     "UKOIL.cash",
 ]
 
-# 18 symbols one after the other would take about 17 h a night. Each lane is its own child process and keeps the bars
-# of its own symbols only, so memory stays near one child holding all of them.
-WORKERS = 2
+# Each lane is its own child process and keeps the bars of its own symbols only (one symbol is never in two lanes).
+# The number of lanes is set at each run by lane_count: as many as the cores and the memory left hold (owner,
+# 2026-11-29: "use the PC to the full, by itself"). Memory of one lane, measured 2026-11-29 (EURUSD, XAUUSD, BTCUSD
+# loaded as validate() loads them, and the night's lanes of 9 symbols peaking at 1.9-2.0 GB): about 0.5 GB, plus
+# 0.13-0.2 GB a symbol, plus 0.35 GB while a symbol's M1 file is read.
+LANE_BASE_BYTES = 0.5e9
+LANE_SYMBOL_BYTES = 0.17e9
+MEMORY_RESERVE_BYTES = 1.0e9   # MongoDB's cache grows, paper and live keep running
+SPARE_CORES = 2                # the backend's own loop (paper, live, API) and MongoDB
+
+
+def _available_memory() -> int:
+    """Bytes the kernel can still hand out: MemAvailable, under the container's own limit when it has one."""
+    with open("/proc/meminfo") as fh:
+        available = next(int(line.split()[1]) * 1024 for line in fh if line.startswith("MemAvailable:"))
+    try:
+        limit = open("/sys/fs/cgroup/memory.max").read().strip()
+        if limit != "max":
+            available = min(available, int(limit) - int(open("/sys/fs/cgroup/memory.current").read()))
+    except (OSError, ValueError):
+        pass
+    return available
+
+
+def lane_count(n_symbols: int, cores: Optional[int] = None, available: Optional[int] = None) -> int:
+    """Lanes for a run: one per core left over, fewer while their memory would not fit in what is free now. Read at
+    the start of each run, with the last run's lanes already stopped: more memory given to Docker, more lanes."""
+    cores = (os.cpu_count() or 1) if cores is None else cores
+    budget = (_available_memory() if available is None else available) - MEMORY_RESERVE_BYTES
+    n = max(1, min(cores - SPARE_CORES, n_symbols))
+    while n > 1 and n * (LANE_BASE_BYTES + LANE_SYMBOL_BYTES * -(-n_symbols // n)) > budget:
+        n -= 1
+    return n
 
 
 def get_validation_strategies() -> List[str]:
@@ -123,6 +154,11 @@ def get_validation_strategy_options() -> List[Dict[str, Any]]:
 
 def _validation_worker(tasks, results, progress) -> None:
     """Child process: validations one after the other, keeping its loaded bars between tests."""
+    try:   # short of memory, the kernel kills a validation lane, not MongoDB or the backend running paper and live
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
     from strategy_validation.validator import StrategyValidator
 
     validator = StrategyValidator()
@@ -209,7 +245,12 @@ class ValidationEngine:
     }
 
     def __init__(self):
-        self._runners = [_ValidationProcess() for _ in range(WORKERS)]
+        self._runners: List[_ValidationProcess] = []
+
+    def _new_runners(self, n_symbols: int) -> List["_ValidationProcess"]:
+        n = lane_count(n_symbols)
+        logger.info(f"[Engine] {n} lanes: {os.cpu_count()} cores, {_available_memory() / 1e9:.1f} GB free")
+        return [_ValidationProcess() for _ in range(n)]
 
     def stop_current(self) -> None:
         """Kill the tests in progress (the run itself stops between tests)."""
@@ -248,6 +289,7 @@ class ValidationEngine:
         })
 
         results: List[Dict[str, Any]] = []
+        self._runners = self._new_runners(len(sym_list))
         lanes = [[c for c in combos if sym_list.index(c[1]) % len(self._runners) == k] for k in range(len(self._runners))]
         current: Dict[int, str] = {}
         pcts: Dict[int, int] = {}

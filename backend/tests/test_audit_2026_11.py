@@ -779,11 +779,22 @@ def test_night_validates_every_live_symbol_in_two_lanes_of_their_own():
         return SimpleNamespace(run=run, stop=lambda: None)
 
     engine = ve.ValidationEngine.__new__(ve.ValidationEngine)
-    engine._runners = [runner(0), runner(1)]
+    engine._new_runners = lambda n_symbols: [runner(0), runner(1)]
     asyncio.run(engine.run_all(None, strategies=["RSI_STRATEGY", "EMA_PULLBACK"]))
     symbols = [{s for _, s in seen[k]} for k in (0, 1)]
     assert not symbols[0] & symbols[1] and symbols[0] | symbols[1] == live   # a symbol's bars live in one child only
     assert len(seen[0]) + len(seen[1]) == 2 * len(live) and ve.ValidationEngine._progress["done"] == 2 * len(live)
+
+
+def test_lanes_fill_the_cores_while_the_memory_holds_them():
+    """Owner, 2026-11-29: use the PC to the full by itself. One lane per core left over, fewer while their memory
+    (0.5 GB + 0.17 GB a symbol each) would not fit in what is free, less 1 GB kept for MongoDB, paper and live."""
+    from strategy_validation.validation_engine import lane_count
+
+    assert lane_count(18, cores=16, available=6.0e9) == 3     # this PC: Docker's 8 GB, backend and MongoDB running
+    assert lane_count(18, cores=16, available=20e9) == 14     # given more memory, every core but two
+    assert lane_count(18, cores=16, available=3.0e9) == 1 and lane_count(18, cores=2, available=20e9) == 1
+    assert lane_count(1, cores=16, available=20e9) == 1       # never more lanes than symbols
 
 
 def test_default_run_skips_the_slow_strategies_and_a_named_run_gets_them():
@@ -795,7 +806,7 @@ def test_default_run_skips_the_slow_strategies_and_a_named_run_gets_them():
         return {}
 
     engine = ve.ValidationEngine.__new__(ve.ValidationEngine)
-    engine._runners = [SimpleNamespace(run=run, stop=lambda: None)]
+    engine._new_runners = lambda n_symbols: [SimpleNamespace(run=run, stop=lambda: None)]
     asyncio.run(engine.run_all(None, symbols=["EURUSD"]))
     assert seen == [s for s in ve.STRATEGIES if s not in ve.SLOW_STRATEGIES]
     assert set(waits) == {ve.PER_TEST_TIMEOUT}
