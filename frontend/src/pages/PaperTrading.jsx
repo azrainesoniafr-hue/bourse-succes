@@ -5,7 +5,7 @@ import {
   FlaskConical, TrendingUp, TrendingDown, RefreshCw, Plus, Trash2,
   RotateCcw, Play, Square, ChevronDown, ChevronUp, BarChart3,
   DollarSign, Target, Activity, AlertTriangle, CheckCircle, Zap,
-  Radio, Filter, Rocket, Trash,
+  Radio, Filter, Rocket, Trash, Trophy,
 } from "lucide-react";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:8000";
@@ -838,54 +838,181 @@ function SignalLogsTable({ logs, loading }) {
   );
 }
 
+// ── Sorting helpers (Comparison, Performance) ─────────────────────────────────
+const MIN_JUDGE_TRADES = 30;   // the forward test's floor: fewer trades say little either way
+
+const returnPct = (a) => {
+  const initial = numOr(a.initial_balance, 0);
+  return initial ? (numOr(a.total_pnl, 0) / initial) * 100 : 0;
+};
+const perTrade = (a) => (a.total_trades ? numOr(a.total_pnl, 0) / a.total_trades : null);
+const verdictOf = (a) => {
+  const n = a.total_trades ?? 0;
+  if (!n) return { label: "No trades yet", cls: "bg-gray-500/15 text-gray-400 border-gray-500/20", rank: 0 };
+  if (n < MIN_JUDGE_TRADES) {
+    return { label: `Too early (${n}/${MIN_JUDGE_TRADES})`, cls: "bg-blue-500/15 text-blue-300 border-blue-500/20", rank: 1 };
+  }
+  return numOr(a.total_pnl, 0) >= 0
+    ? { label: "In profit", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", rank: 3 }
+    : { label: "Losing", cls: "bg-red-500/15 text-red-300 border-red-500/30", rank: 2 };
+};
+
+const orderValue = (v) => (v === null || v === undefined || Number.isNaN(v) ? -Infinity : v);
+const sortRows = (rows, sort, value) => [...rows].sort((a, b) => {
+  const x = value(a, sort.key);
+  const y = value(b, sort.key);
+  const c = typeof x === "string"
+    ? x.localeCompare(y)
+    : orderValue(x) === orderValue(y) ? 0 : orderValue(x) < orderValue(y) ? -1 : 1;
+  return sort.dir === "desc" ? -c : c;
+});
+
+function SortHeader({ label, hint, col, sort, setSort }) {
+  const active = sort.key === col;
+  return (
+    <th title={hint}
+      onClick={() => setSort({ key: col, dir: active && sort.dir === "desc" ? "asc" : "desc" })}
+      className={`px-3 py-3 text-left text-xs font-medium uppercase tracking-wide cursor-pointer select-none whitespace-nowrap ${
+        active ? "text-blue-300" : "text-gray-400 hover:text-white"}`}>
+      {label}{active ? (sort.dir === "desc" ? " ▼" : " ▲") : ""}
+    </th>
+  );
+}
+
+const money = (v) => `${pnlPrefix(v)}$${Math.abs(v).toFixed(2)}`;
+
 // ── Strategy comparison ───────────────────────────────────────────────────────
+const compareValue = (a, key) => ({
+  strategy: a.strategy || "",
+  verdict:  verdictOf(a).rank,
+  pnl:      numOr(a.total_pnl, 0),
+  trades:   a.total_trades ?? 0,
+  win:      a.total_trades ? numOr(a.win_rate, 0) : null,
+  avg:      perTrade(a),
+  pf:       a.total_trades ? numOr(a.profit_factor, 0) : null,
+  dd:       numOr(a.max_drawdown_pct, 0),
+  open:     a.open_positions ?? 0,
+}[key]);
+
 function ComparisonTable({ data }) {
+  const [sort, setSort] = useState({ key: "pnl", dir: "desc" });
+  const [hideEmpty, setHideEmpty] = useState(false);
+  const [search, setSearch] = useState("");
+
   if (!data.length) return (
     <div className="text-center py-12 text-gray-500">
       <BarChart3 className="w-10 h-10 mx-auto mb-3 opacity-30" />
       <p>No accounts to compare</p>
     </div>
   );
+
+  const query = search.trim().toLowerCase();
+  const rows = sortRows(
+    data.filter((a) => (!hideEmpty || a.total_trades) && (a.strategy || "").toLowerCase().includes(query)),
+    sort, compareValue,
+  );
+  const traded = data.filter((a) => a.total_trades);
+  const inProfit = traded.filter((a) => numOr(a.total_pnl, 0) >= 0).length;
+  const totalPnl = data.reduce((s, a) => s + numOr(a.total_pnl, 0), 0);
+  const judged = data.filter((a) => (a.total_trades ?? 0) >= MIN_JUDGE_TRADES).length;
+  const head = { sort, setSort };
+
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-white/10">
-            {["Strategy","Trades","Win %","Total P&L","Max Drawdown","Profit Factor","Open"].map((h) => (
-              <th key={h} className="px-4 py-3 text-left text-xs text-gray-400 font-medium uppercase tracking-wide">{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-white/5">
-          {data.map((acc) => {
-            const winRate = numOr(acc.win_rate, 0);
-            const totalPnl = numOr(acc.total_pnl, 0);
-            const maxDrawdownPct = numOr(acc.max_drawdown_pct, 0);
-            const profitFactor = numOr(acc.profit_factor, 0);
-            return (
-              <tr key={acc.account_id} className="hover:bg-white/3 transition">
-                <td className="px-4 py-3 text-white font-medium">{acc.strategy}</td>
-                <td className="px-4 py-3 text-gray-300">{acc.total_trades ?? 0}</td>
-                <td className="px-4 py-3">
-                  <span className={`px-2 py-0.5 rounded border text-xs font-bold ${badgeWR(winRate)}`}>
-                    {formatFixed(winRate, 1, "0.0")}%
-                  </span>
-                </td>
-                <td className={`px-4 py-3 font-bold ${pnlColor(totalPnl)}`}>
-                  {pnlPrefix(totalPnl)}${Math.abs(totalPnl).toFixed(2)}
-                </td>
-                <td className={`px-4 py-3 ${maxDrawdownPct > 10 ? "text-red-400" : "text-yellow-400"}`}>
-                  {formatFixed(maxDrawdownPct, 1, "0.0")}%
-                </td>
-                <td className={`px-4 py-3 ${profitFactor >= 1.5 ? "text-emerald-400" : "text-yellow-400"}`}>
-                  {formatFixed(profitFactor, 2, "0.00")}
-                </td>
-                <td className="px-4 py-3 text-gray-300">{acc.open_positions ?? 0}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        {[
+          ["Accounts", `${data.length}`, `${traded.length} have traded`],
+          ["In profit", `${inProfit} / ${traded.length}`, "accounts that have traded"],
+          ["Total result", money(totalPnl), "all accounts together"],
+          ["Enough trades to judge", `${judged}`, `${MIN_JUDGE_TRADES} trades or more`],
+        ].map(([label, value, sub]) => (
+          <div key={label} className="bg-white/3 border border-white/10 rounded-xl p-3">
+            <div className="text-xs text-gray-400">{label}</div>
+            <div className="text-lg font-bold text-white">{value}</div>
+            <div className="text-[11px] text-gray-500">{sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <p className="text-gray-400 text-xs mb-3 leading-relaxed">
+        Each row is one paper account: one strategy on its symbols, started with $10,000. <b>Result</b> is what it has
+        gained or lost since then. Under {MIN_JUDGE_TRADES} trades a result is mostly luck, so the verdict says
+        "Too early". Click a column title to sort, hover it to see what it means.
+      </p>
+
+      <div className="flex flex-wrap items-center gap-3 mb-3">
+        <input placeholder="Search strategy…" value={search} onChange={(e) => setSearch(e.target.value)}
+          className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm w-48 focus:outline-none focus:border-blue-500" />
+        <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+          <input type="checkbox" checked={hideEmpty} onChange={(e) => setHideEmpty(e.target.checked)} />
+          Hide accounts without trades
+        </label>
+        <span className="text-gray-500 text-xs ml-auto">{rows.length} shown</span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-white/10">
+              <SortHeader {...head} col="strategy" label="Strategy" hint="Strategy of the account; the dot is green while it runs" />
+              <SortHeader {...head} col="verdict" label="Verdict" hint={`In profit / Losing once it has ${MIN_JUDGE_TRADES} trades; before that, too early to tell`} />
+              <SortHeader {...head} col="pnl" label="Result" hint="Gain or loss since the start, in $ and in % of the starting balance" />
+              <SortHeader {...head} col="trades" label="Trades" hint="Closed trades" />
+              <SortHeader {...head} col="win" label="Win rate" hint="Share of trades closed with a gain (a low win rate can still make money if winners are bigger)" />
+              <SortHeader {...head} col="avg" label="Per trade" hint="Average gain or loss of one trade, in $" />
+              <SortHeader {...head} col="pf" label="Profit factor" hint="Total gains divided by total losses: above 1 makes money, below 1 loses" />
+              <SortHeader {...head} col="dd" label="Max drawdown" hint="Largest fall from a peak, in % (FTMO closes an account at 10 %)" />
+              <SortHeader {...head} col="open" label="Open" hint="Positions open now" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/5">
+            {rows.map((acc) => {
+              const pnl = numOr(acc.total_pnl, 0);
+              const n = acc.total_trades ?? 0;
+              const dd = numOr(acc.max_drawdown_pct, 0);
+              const v = verdictOf(acc);
+              const avg = perTrade(acc);
+              const pf = numOr(acc.profit_factor, 0);
+              return (
+                <tr key={acc.account_id} className="hover:bg-white/3 transition">
+                  <td className="px-3 py-3">
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full ${acc.is_running ? "bg-emerald-400" : "bg-gray-600"}`} />
+                      <span className="text-white font-medium">{acc.strategy}</span>
+                    </div>
+                    <div className="text-[11px] text-gray-500 ml-4">{(acc.symbols || []).length} symbols</div>
+                  </td>
+                  <td className="px-3 py-3">
+                    <span className={`px-2 py-0.5 rounded border text-xs whitespace-nowrap ${v.cls}`}>{v.label}</span>
+                  </td>
+                  <td className="px-3 py-3 whitespace-nowrap">
+                    <div className={`font-bold ${pnlColor(pnl)}`}>{money(pnl)}</div>
+                    <div className="text-[11px] text-gray-500">{pnlPrefix(pnl)}{Math.abs(returnPct(acc)).toFixed(2)} %</div>
+                  </td>
+                  <td className="px-3 py-3 text-gray-300">{n}</td>
+                  <td className="px-3 py-3">
+                    {n ? (
+                      <span className={`px-2 py-0.5 rounded border text-xs font-bold ${badgeWR(numOr(acc.win_rate, 0))}`}>
+                        {formatFixed(acc.win_rate, 1, "0.0")}%
+                      </span>
+                    ) : <span className="text-gray-600">—</span>}
+                  </td>
+                  <td className={`px-3 py-3 whitespace-nowrap ${avg === null ? "text-gray-600" : pnlColor(avg)}`}>
+                    {avg === null ? "—" : money(avg)}
+                  </td>
+                  <td className={`px-3 py-3 ${!n ? "text-gray-600" : pf >= 1 ? "text-emerald-400" : "text-red-400"}`}>
+                    {!n ? "—" : !acc.losses ? "no loss" : formatFixed(pf, 2, "0.00")}
+                  </td>
+                  <td className={`px-3 py-3 ${dd >= 10 ? "text-red-400" : dd >= 5 ? "text-yellow-400" : "text-gray-300"}`}>
+                    {formatFixed(dd, 1, "0.0")}%
+                  </td>
+                  <td className="px-3 py-3 text-gray-300">{acc.open_positions ?? 0}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -921,10 +1048,18 @@ function MiniEquityChart({ curve, width = 320, height = 80 }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Performance Tab
 // ─────────────────────────────────────────────────────────────────────────────
-function PerformanceTab({ accounts, availableStrategies }) {
+const PERF_SORTS = [
+  ["period", "Result over the period"], ["pnl", "Total result"], ["win", "Win rate"],
+  ["trades", "Trades"], ["dd", "Max drawdown"], ["strategy", "Name"],
+];
+
+function PerformanceTab({ accounts }) {
   const [curves, setCurves]     = useState({});
   const [loading, setLoading]   = useState(false);
   const [days, setDays]         = useState(30);
+  const [sort, setSort]         = useState({ key: "period", dir: "desc" });
+  const [show, setShow]         = useState("all");   // all | running | traded
+  const [search, setSearch]     = useState("");
 
   const fetchCurves = useCallback(async () => {
     if (!accounts.length) return;
@@ -946,21 +1081,50 @@ function PerformanceTab({ accounts, availableStrategies }) {
 
   useEffect(() => { fetchCurves(); }, [fetchCurves]);
 
-  const STRATEGIES_INFO = [
-    { name: "TRADING_SASHA",           category: "Smart Money",    desc: "SMC/ICT H4→M15→M5" },
-    { name: "TJR",                     category: "Institutional",  desc: "6-step liquidity sweep" },
-    { name: "ICT_KILLZONE_JUDAS",      category: "ICT / Judas",    desc: "Killzone NY + Judas sweep + MSS + FVG/OTE" },
-    { name: "TRIPLE_RSI_MEAN_REVERSION", category: "Quantitative", desc: "RSI(2)<10 + SMA200" },
-    { name: "JUAN_SWING_FIB",          category: "Swing",          desc: "Fib 61.8% + SMA200 D1" },
-    { name: "PEPIJN_PYRAMID",          category: "Momentum",       desc: "BOS + FVG + Pyramid" },
-    { name: "PAUL_COT_FUNDAMENTAL",    category: "Macro",          desc: "Weekly RSI/MACD + divergence" },
-    { name: "CHOON_SCALP",             category: "Scalping",       desc: "BB + RSI div at S/R" },
-    { name: "MACRO_NEWS_SNIPER",       category: "News",           desc: "1:10-1:20 RRR news FVG" },
-  ];
+  // Result inside the period: last equity minus the equity before the period's first day with a trade.
+  const periodPnl = (acc) => {
+    const c = curves[acc.account_id]?.curve;
+    if (!c || !c.length) return null;
+    return c[c.length - 1].equity - (c[0].equity - c[0].pnl);
+  };
+  const perfValue = (a, key) => ({
+    strategy: a.strategy || "",
+    period:   periodPnl(a),
+    pnl:      numOr(a.total_pnl, 0),
+    win:      a.total_trades ? numOr(a.win_rate, 0) : null,
+    trades:   a.total_trades ?? 0,
+    dd:       numOr(a.max_drawdown_pct, 0),
+  }[key]);
+  const query = search.trim().toLowerCase();
+  const shown = sortRows(
+    accounts.filter((a) => (show !== "running" || a.is_running) && (show !== "traded" || a.total_trades)
+      && (a.strategy || "").toLowerCase().includes(query)),
+    sort, perfValue,
+  );
 
   return (
     <div>
       {/* Controls */}
+      <div className="flex flex-wrap items-center gap-3 mb-3">
+        <span className="text-gray-400 text-sm">Sort by:</span>
+        <select value={sort.key} onChange={(e) => setSort({ ...sort, key: e.target.value })}
+          className="bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-blue-500">
+          {PERF_SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <button onClick={() => setSort({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })}
+          className="px-3 py-1.5 rounded-lg text-sm bg-white/5 border border-white/10 text-gray-300 hover:text-white">
+          {sort.dir === "desc" ? "▼ Highest first" : "▲ Lowest first"}
+        </button>
+        <span className="text-gray-400 text-sm ml-2">Show:</span>
+        {[["all", "All"], ["running", "Running"], ["traded", "With trades"]].map(([key, label]) => (
+          <button key={key} onClick={() => setShow(key)}
+            className={`px-3 py-1 rounded-lg text-sm transition ${show === key
+              ? "bg-blue-500/20 text-blue-300 border border-blue-500/30"
+              : "text-gray-400 hover:text-white hover:bg-white/5"}`}>{label}</button>
+        ))}
+        <input placeholder="Search strategy…" value={search} onChange={(e) => setSearch(e.target.value)}
+          className="bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-white text-sm w-44 focus:outline-none focus:border-blue-500" />
+      </div>
       <div className="flex items-center gap-3 mb-6">
         <span className="text-gray-400 text-sm">Period:</span>
         {[7, 14, 30, 60, 90].map((d) => (
@@ -979,72 +1143,38 @@ function PerformanceTab({ accounts, availableStrategies }) {
         </button>
       </div>
 
-      {/* Strategy info grid (all known strategies) */}
-      <div className="mb-6">
-        <h3 className="text-white font-semibold mb-3 text-sm">Strategy Library</h3>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          {STRATEGIES_INFO.map((s) => {
-            const acc = accounts.find((a) => a.strategy === s.name);
-            const curve_data = acc ? curves[acc.account_id] : null;
-            const pnl = acc?.total_pnl ?? null;
-            return (
-              <div key={s.name}
-                className={`bg-white/3 border rounded-xl p-3 text-xs transition ${
-                  acc ? "border-white/10 hover:border-white/20" : "border-white/5 opacity-50"
-                }`}>
-                <div className="flex items-start justify-between mb-1">
-                  <span className="text-white font-medium truncate mr-1">{s.name}</span>
-                  {acc && (
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full border ${
-                      acc.is_running
-                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                        : "bg-gray-500/20 text-gray-400 border-gray-500/20"
-                    }`}>
-                      {acc.is_running ? "LIVE" : "OFF"}
-                    </span>
-                  )}
-                </div>
-                <div className="text-gray-500 mb-2">{s.desc}</div>
-                <span className="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded px-1">
-                  {s.category}
-                </span>
-                {acc && pnl !== null && (
-                  <div className={`mt-2 font-semibold ${pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                    {pnl >= 0 ? "+" : ""}{formatFixed(pnl, 2, "0.00")} USD
-                  </div>
-                )}
-                {!acc && (
-                  <div className="mt-2 text-gray-600 italic">No account</div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Equity curves for active accounts */}
-      <h3 className="text-white font-semibold mb-3 text-sm">Equity Curves ({days}d)</h3>
+      {/* Equity curves, in the chosen order */}
+      <h3 className="text-white font-semibold mb-3 text-sm">Equity Curves ({days}d) · {shown.length} accounts</h3>
       {accounts.length === 0 ? (
         <div className="text-gray-500 text-sm">Create accounts to see equity curves.</div>
+      ) : !shown.length ? (
+        <div className="text-gray-500 text-sm">No account matches these filters.</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {accounts.map((acc) => {
+          {shown.map((acc, rank) => {
             const cd = curves[acc.account_id];
             const curve = cd?.curve || [];
             const pnl = numOr(acc.total_pnl, 0);
             const equity = numOr(cd?.current_equity ?? acc.equity ?? acc.balance, 0);
             const initial = numOr(cd?.initial_balance ?? acc.initial_balance ?? acc.balance, 0);
             const pct = initial ? ((equity - initial) / initial * 100) : 0;
+            const period = periodPnl(acc);
             return (
               <div key={acc.account_id}
                 className="bg-white/3 border border-white/10 rounded-2xl p-4">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-white font-semibold text-sm">{acc.strategy}</span>
+                  <span className="text-white font-semibold text-sm flex items-center gap-2">
+                    <span className="text-gray-500 text-xs">#{rank + 1}</span>
+                    <span className={`w-2 h-2 rounded-full ${acc.is_running ? "bg-emerald-400" : "bg-gray-600"}`} />
+                    {acc.strategy}
+                  </span>
                   <span className={`text-xs font-medium ${pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                     {pnl >= 0 ? "+" : ""}{formatFixed(pnl, 2, "0.00")} USD ({pct >= 0 ? "+" : ""}{formatFixed(pct, 2, "0.00")}%)
                   </span>
                 </div>
                 <div className="flex items-center gap-4 text-xs text-gray-400 mb-3">
+                  <span>{days}d <b className={period === null ? "text-gray-500" : pnlColor(period)}>
+                    {period === null ? "…" : money(period)}</b></span>
                   <span>Equity <b className="text-white">${equity.toLocaleString()}</b></span>
                   <span>WR <b className="text-white">{formatFixed(acc.win_rate, 1, "0.0")}%</b></span>
                   <span>Trades <b className="text-white">{acc.total_trades ?? 0}</b></span>
@@ -1061,6 +1191,181 @@ function PerformanceTab({ accounts, availableStrategies }) {
             );
           })}
         </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Best strategy per symbol: one account, each symbol with its own strategy
+// ─────────────────────────────────────────────────────────────────────────────
+const BEST_ACCOUNT_ID = "PAPER_BEST_PER_SYMBOL";
+
+function BestPerSymbolTab({ onChanged }) {
+  const [data, setData]   = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy]   = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API}/best-per-symbol`);
+      setData(res.data);
+      setError("");
+    } catch (e) {
+      setError(e.response?.status === 404
+        ? "The backend runs older code without this page: restart it (docker restart trading-bot-backend) to load it."
+        : (e.response?.data?.detail || "Could not load the best strategy per symbol"));
+    }
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, POLL_MS); return () => clearInterval(t); }, [load]);
+
+  const act = async (request, done) => {
+    setBusy(true);
+    try { await request(); toast.success(done); await load(); onChanged?.(); }
+    catch (e) { toast.error(e.response?.data?.detail || "Request failed"); }
+    finally { setBusy(false); }
+  };
+  const start = () => act(() => axios.post(`${API}/best-per-symbol/start`),
+    "Best-per-symbol account running with today's table");
+  const stop = () => act(() => axios.post(`${API}/strategies/BEST_PER_SYMBOL/stop`, { account_id: BEST_ACCOUNT_ID }),
+    "Stopped: no new entries, open positions keep their stops");
+
+  if (error) return (
+    <div className="p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-xl text-yellow-300 text-sm flex items-center gap-2">
+      <AlertTriangle className="w-4 h-4 flex-shrink-0" />{error}
+    </div>
+  );
+  if (!data) return <div className="text-center py-12 text-gray-500">Loading…</div>;
+
+  const { mapping, account, by_symbol: bySymbol } = data;
+  const initial = numOr(account?.initial_balance, 10000);
+  const assigned = account?.assignments || {};
+  const today = Object.fromEntries(mapping.pairs.map((p) => [p.symbol, p.strategy]));
+  const changed = Boolean(account) && (
+    Object.keys(today).some((s) => assigned[s] !== today[s]) || Object.keys(assigned).some((s) => !today[s]));
+  const dropped = Object.keys({ ...assigned, ...bySymbol }).filter((s) => !today[s]);
+  const pnl = numOr(account?.total_pnl, 0);
+
+  return (
+    <div>
+      <div className="mb-4 p-3 bg-blue-500/10 border border-blue-500/20 rounded-xl text-blue-200 text-xs leading-relaxed">
+        <b>One paper account, each symbol traded by one strategy only</b>: the one whose backtest gains the most
+        reliably on that symbol. {mapping.rule} Live's rules apply (3 positions at most, risk 1 %, 0.5 % in drawdown).
+        <div className="mt-1 text-yellow-300">
+          A backtest gain chosen after the fact is no proof: the validation approved none of these pairs. This account
+          is here to see whether they keep gaining on new data.
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+        {[
+          ["Status", account ? (account.is_running ? "Running" : "Stopped") : "No account yet",
+            account?.is_running ? "text-emerald-400" : "text-gray-300"],
+          ["Result", account ? `${money(pnl)} (${pnlPrefix(pnl)}${Math.abs(returnPct(account)).toFixed(2)} %)` : "—",
+            account ? pnlColor(pnl) : "text-gray-300"],
+          ["Trades", account ? `${account.total_trades} · ${formatFixed(account.win_rate, 1, "0.0")} % won` : "—", "text-white"],
+          ["Open positions", account ? `${account.open_positions}` : "—", "text-white"],
+          ["Max drawdown", account ? `${formatFixed(account.max_drawdown_pct, 1, "0.0")} %` : "—",
+            numOr(account?.max_drawdown_pct, 0) >= 10 ? "text-red-400" : "text-white"],
+        ].map(([label, value, cls]) => (
+          <div key={label} className="bg-white/3 border border-white/10 rounded-xl p-3">
+            <div className="text-xs text-gray-400">{label}</div>
+            <div className={`text-sm font-bold ${cls}`}>{value}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        {(!account || !account.is_running) && (
+          <button onClick={start} disabled={busy || !mapping.pairs.length}
+            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition">
+            <Play className="w-4 h-4" />
+            {account ? "Start with today's table" : `Create and start (${mapping.pairs.length} symbols)`}
+          </button>
+        )}
+        {account?.is_running && changed && (
+          <button onClick={start} disabled={busy}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition">
+            <RefreshCw className="w-4 h-4" /> Switch to today's table
+          </button>
+        )}
+        {account?.is_running && (
+          <button onClick={stop} disabled={busy}
+            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition">
+            <Square className="w-4 h-4" /> Stop
+          </button>
+        )}
+        {changed && (
+          <span className="text-xs text-yellow-300">The latest validation picks other strategies for some symbols (marked below).</span>
+        )}
+        <button onClick={load} className="ml-auto p-2 text-gray-400 hover:text-white hover:bg-white/5 rounded-lg transition">
+          <RefreshCw className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-white/10 text-xs text-gray-400 uppercase tracking-wide">
+              <th className="px-3 py-2 text-left">Symbol</th>
+              <th className="px-3 py-2 text-left">Strategy</th>
+              <th className="px-3 py-2 text-left" title="Closed trades of the validation backtest, 2020 to Nov 2026, every cost paid">Backtest trades</th>
+              <th className="px-3 py-2 text-left" title="Average gain of one backtest trade, in % of the capital (1 % = about 1 R)">Gain / trade</th>
+              <th className="px-3 py-2 text-left" title="How far the gain is from luck: about 2 or more is unlikely to be luck alone; the validation asks about 5.8">t</th>
+              <th className="px-3 py-2 text-left" title="Largest backtest fall from a peak; FTMO closes an account at 10 %">Backtest max DD</th>
+              <th className="px-3 py-2 text-left" title="Closed trades of this paper account on the symbol">Paper trades</th>
+              <th className="px-3 py-2 text-left" title="Paper result on the symbol">Paper result</th>
+              <th className="px-3 py-2 text-left" title="What the backtest's average gain would give for the same number of paper trades">Backtest expects</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/5">
+            {mapping.pairs.map((p) => {
+              const s = bySymbol[p.symbol] || {};
+              const n = s.trades || 0;
+              const expected = (n * p.gain_per_trade_pct * initial) / 100;
+              const dd = numOr(p.max_drawdown_pct, 0);
+              const other = account && assigned[p.symbol] && assigned[p.symbol] !== p.strategy;
+              return (
+                <tr key={p.symbol} className="hover:bg-white/3">
+                  <td className="px-3 py-2 text-white font-medium">
+                    {p.symbol}{s.open && <span className="ml-2 text-[10px] text-cyan-300">open</span>}
+                  </td>
+                  <td className="px-3 py-2">
+                    <span className="text-white">{p.strategy}</span>
+                    {other && <div className="text-[11px] text-yellow-300">account still on {assigned[p.symbol]}</div>}
+                    {account && !assigned[p.symbol] && <div className="text-[11px] text-yellow-300">not in the account yet</div>}
+                  </td>
+                  <td className="px-3 py-2 text-gray-300">{p.trades}</td>
+                  <td className="px-3 py-2 text-emerald-400">+{formatFixed(p.gain_per_trade_pct, 3, "0")} %</td>
+                  <td className={`px-3 py-2 ${p.t >= 2 ? "text-emerald-400" : "text-gray-300"}`}>{formatFixed(p.t, 2, "0")}</td>
+                  <td className={`px-3 py-2 ${dd >= 10 ? "text-red-400" : "text-gray-300"}`}>{formatFixed(p.max_drawdown_pct, 1, "—")} %</td>
+                  <td className="px-3 py-2 text-gray-300">{n}{n ? ` · ${Math.round((s.wins / n) * 100)} % won` : ""}</td>
+                  <td className={`px-3 py-2 ${n ? pnlColor(s.profit) : "text-gray-600"}`}>{n ? money(s.profit) : "—"}</td>
+                  <td className="px-3 py-2 text-gray-400">{n ? money(expected) : "—"}</td>
+                </tr>
+              );
+            })}
+            {dropped.map((sym) => {
+              const s = bySymbol[sym] || {};
+              return (
+                <tr key={sym} className="opacity-60">
+                  <td className="px-3 py-2 text-white">{sym}</td>
+                  <td className="px-3 py-2 text-yellow-300 text-xs" colSpan={5}>
+                    {assigned[sym] || (s.strategies || []).join(", ")}: no longer picked by the latest validation
+                  </td>
+                  <td className="px-3 py-2 text-gray-300">{s.trades || 0}</td>
+                  <td className={`px-3 py-2 ${s.trades ? pnlColor(s.profit) : "text-gray-600"}`}>{s.trades ? money(s.profit) : "—"}</td>
+                  <td className="px-3 py-2" />
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {mapping.without.length > 0 && (
+        <p className="text-xs text-gray-500 mt-3">
+          Not traded (no strategy with a positive backtest and {mapping.min_trades}+ trades): {mapping.without.join(", ")}
+        </p>
       )}
     </div>
   );
@@ -1304,6 +1609,7 @@ export default function PaperTrading() {
     { id: "signals",     label: "Signals",                       icon: Zap },
     { id: "comparison",  label: "Comparison",                    icon: TrendingUp },
     { id: "performance", label: "Performance",                   icon: TrendingUp },
+    { id: "best",        label: "Best per symbol",               icon: Trophy },
   ];
 
   return (
@@ -1531,15 +1837,17 @@ export default function PaperTrading() {
 
           {/* COMPARISON */}
           {activeTab === "comparison" && (
-            <div>
-              <p className="text-gray-400 text-sm mb-4">Side-by-side performance of all paper strategies</p>
-              <ComparisonTable data={comparison} />
-            </div>
+            <ComparisonTable data={comparison} />
           )}
 
           {/* PERFORMANCE */}
           {activeTab === "performance" && (
             <PerformanceTab accounts={accounts} />
+          )}
+
+          {/* BEST STRATEGY PER SYMBOL */}
+          {activeTab === "best" && (
+            <BestPerSymbolTab onChanged={fetchAll} />
           )}
 
         </div>

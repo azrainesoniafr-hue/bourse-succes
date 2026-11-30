@@ -656,16 +656,17 @@ class PaperPositionMonitor:
         _today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         for account in running:
-            strategy_name = account.get("strategy", "")
+            account_strategy = account.get("strategy", "")
             symbols       = account.get("symbols", [])
             account_id    = account.get("account_id", "")
-
-            # Skip disabled strategies entirely
-            if strategy_name in _DISABLED_STRATEGIES:
-                logger.info(f"[PAPER] {strategy_name} is disabled — skipping")
-                continue
+            assignments   = account.get("assignments") or {}   # "best strategy a symbol" account: {symbol: strategy}
 
             for symbol in symbols:
+                strategy_name = assignments.get(symbol, account_strategy)
+                # Skip disabled strategies entirely
+                if strategy_name in _DISABLED_STRATEGIES:
+                    logger.debug(f"[PAPER] {strategy_name} is disabled — skipping {symbol}")
+                    continue
                 try:
                     logger.debug(f"[PAPER] Scanning {strategy_name} / {symbol} ...")
 

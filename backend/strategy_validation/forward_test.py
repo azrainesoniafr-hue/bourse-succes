@@ -168,11 +168,16 @@ def excursion_summary(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
 async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     years = max((now - datetime.fromisoformat(FORWARD_START)).days / 365.25, 1 / 52)
-    accounts = await db["paper_accounts"].find({}, {"strategy": 1, "initial_balance": 1}).to_list(None)
-    trades = await db["paper_trades"].find(
+    accounts = await db["paper_accounts"].find(
+        {}, {"strategy": 1, "initial_balance": 1, "account_id": 1, "assignments": 1}).to_list(None)
+    # The "best strategy a symbol" account takes the same signals as each strategy's own account: counted there, its
+    # trades would count twice. It is judged on its own page.
+    mixed = {a.get("account_id") for a in accounts if a.get("assignments")}
+    accounts = [a for a in accounts if a.get("account_id") not in mixed]
+    trades = [t for t in await db["paper_trades"].find(
         {"opened_at": {"$gte": FORWARD_START}},
-        {"strategy": 1, "symbol": 1, "profit": 1, "closed_at": 1},
-    ).sort("closed_at", 1).to_list(None)
+        {"strategy": 1, "symbol": 1, "profit": 1, "closed_at": 1, "account_id": 1},
+    ).sort("closed_at", 1).to_list(None) if t.get("account_id") not in mixed]
     refs = backtest_references(await db["strategy_validations"].find(
         {"controls.return_per_trade": {"$exists": True}},
         {"strategy_name": 1, "symbol": 1, "validated_at": 1, "controls.return_per_trade": 1},
@@ -180,8 +185,9 @@ async def forward_report(db, now: Optional[datetime] = None) -> Dict[str, Any]:
     followed = await db[SIGNAL_OUTCOMES].find({}, {"gate": 1, "closed_at": 1, "r": 1, "_id": 0}).to_list(None)
     excursion_docs: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     for d in await db[EXCURSIONS].find({}, {"source": 1, "strategy": 1, "mae_r": 1, "mfe_r": 1, "r": 1,
-                                             "_id": 0}).to_list(None):
-        excursion_docs.setdefault((d["source"], d.get("strategy", "")), []).append(d)
+                                             "account_id": 1, "_id": 0}).to_list(None):
+        if d.get("account_id") not in mixed:
+            excursion_docs.setdefault((d["source"], d.get("strategy", "")), []).append(d)
 
     by_strategy: Dict[str, List[Dict[str, Any]]] = {a.get("strategy", ""): [] for a in accounts}
     for t in trades:

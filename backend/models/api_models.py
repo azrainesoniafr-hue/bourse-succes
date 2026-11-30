@@ -11,6 +11,7 @@ class LiveTradingStatusResponse(BaseModel):
     is_running:         bool        = False
     active_strategies:   List[str]   = []
     active_symbols:     List[str]   = []
+    active_pairs:       Dict[str, List[str]] = {}
     open_positions:     int         = 0
     total_pnl:          float       = 0.0
     mt5_connected:      bool        = False
@@ -25,6 +26,7 @@ class StartLiveTradingRequest(BaseModel):
     strategies: List[str]
     symbols: List[str]
     risk_per_trade: float = 0.5
+    assignments: Optional[Dict[str, List[str]]] = None   # {symbol: [strategies]}: each symbol only with its own
 
 
 class StopLiveTradingRequest(BaseModel):

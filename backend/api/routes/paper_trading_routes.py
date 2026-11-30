@@ -297,6 +297,67 @@ async def stop_paper_strategy(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Best strategy a symbol: one account, each symbol with its own strategy (strategy_validation.best_per_symbol)
+# ─────────────────────────────────────────────────────────────────────────────
+
+BEST_ACCOUNT_ID = "PAPER_BEST_PER_SYMBOL"
+BEST_STRATEGY = "BEST_PER_SYMBOL"
+
+
+async def _best_mapping(db) -> Dict[str, Any]:
+    from config.settings import get_settings
+    from strategy_validation.best_per_symbol import load_best_per_symbol
+    return await load_best_per_symbol(db, get_settings().live_disabled_strategies)
+
+
+@router.get("/best-per-symbol")
+async def get_best_per_symbol(db=Depends(get_database)):
+    """The mapping the backtests give today, the paper account trading it, and its closed trades by symbol."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    engine = _get_engine()
+    mapping = await _best_mapping(db)
+    account = await engine.get_account(db, BEST_ACCOUNT_ID)
+    stats, by_symbol = None, {}
+    if account:
+        stats = await engine.get_account_stats(db, BEST_ACCOUNT_ID)
+        stats["assignments"] = account.get("assignments") or {}
+        for t in await db[engine.COL_TRADES].find({"account_id": BEST_ACCOUNT_ID},
+                                                  {"_id": 0, "symbol": 1, "profit": 1, "strategy": 1}).to_list(None):
+            row = by_symbol.setdefault(t["symbol"], {"trades": 0, "wins": 0, "profit": 0.0, "strategies": []})
+            row["trades"] += 1
+            row["wins"] += float(t.get("profit", 0.0)) >= 0
+            row["profit"] = round(row["profit"] + float(t.get("profit", 0.0)), 2)
+            if t.get("strategy") not in row["strategies"]:
+                row["strategies"].append(t.get("strategy"))
+        for p in await engine.get_open_positions(db, BEST_ACCOUNT_ID):
+            by_symbol.setdefault(p["symbol"], {"trades": 0, "wins": 0, "profit": 0.0, "strategies": []})["open"] = True
+    return {"success": True, "mapping": mapping, "account": stats, "by_symbol": by_symbol}
+
+
+@router.post("/best-per-symbol/start")
+async def start_best_per_symbol(
+    db=Depends(get_database),
+    mt5_conn: MT5ConnectionManager = Depends(get_mt5_connection),
+):
+    """Create or update the account with today's mapping and start it. Open positions keep their own strategy."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    engine, monitor = _get_engine(), _get_monitor()
+    mapping = await _best_mapping(db)
+    assignments = {p["symbol"]: p["strategy"] for p in mapping["pairs"]}
+    if not assignments:
+        raise HTTPException(status_code=400, detail="No strategy has a positive backtest on any symbol")
+    await engine.create_account(db, strategy_name=BEST_STRATEGY, account_id=BEST_ACCOUNT_ID,
+                                symbols=list(assignments), risk_pct=1.0)
+    await db[engine.COL_ACCOUNTS].update_one({"account_id": BEST_ACCOUNT_ID}, {"$set": {"assignments": assignments}})
+    await engine.set_running(db, BEST_ACCOUNT_ID, True, symbols=list(assignments))
+    await monitor.ensure_started(db=db, mt5_conn=mt5_conn)
+    logger.info(f"[PAPER] Best strategy a symbol started: {assignments}")
+    return {"success": True, "account_id": BEST_ACCOUNT_ID, "assignments": assignments}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Strategy comparison
 # ─────────────────────────────────────────────────────────────────────────────
 

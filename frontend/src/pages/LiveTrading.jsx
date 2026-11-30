@@ -304,6 +304,56 @@ const LiveTrading = () => {
     }
   };
 
+  // ── Best strategy per symbol: each symbol traded only by its strongest positive backtest ──
+  const [bestPlan, setBestPlan] = useState(null);
+  const [bestError, setBestError] = useState("");
+
+  const loadBestPlan = useCallback(async () => {
+    try {
+      const response = await axios.get(`${API}/live/best-per-symbol`);
+      setBestPlan(response.data);
+      setBestError("");
+    } catch (error) {
+      setBestError(error.response?.status === 404
+        ? "The backend runs older code without this mode: restart it (docker restart trading-bot-backend) to load it."
+        : (error.response?.data?.detail || "Could not load the best strategy per symbol"));
+    }
+  }, []);
+
+  useEffect(() => { loadBestPlan(); }, [loadBestPlan]);
+
+  const startBestPerSymbol = async () => {
+    if (starting || stopping || !bestPlan?.pairs?.length) {
+      return;
+    }
+    const lines = bestPlan.pairs.map((p) => `${p.symbol} → ${p.strategy}`).join("\n");
+    if (!window.confirm(
+      `Start LIVE trading on the MT5 account with one strategy per symbol?\n\n${lines}\n\n` +
+      "Risk 1 % a trade (0.5 % in drawdown), 3 positions at most. None of these pairs is approved by the validation."
+    )) {
+      return;
+    }
+    setStarting(true);
+    try {
+      const assignments = bestPlan.assignments;
+      const response = await axios.post(`${API}/live/start`, {
+        strategies: [...new Set(Object.values(assignments).flat())],
+        symbols: Object.keys(assignments),
+        assignments,
+        risk_per_trade: 0.5
+      });
+      toast.success(response.data?.message || "Live trading started (best strategy per symbol)");
+      setIsRunning(true);
+      await fetchLiveStatus();
+    } catch (error) {
+      console.error("Error starting best-per-symbol trading:", error);
+      toast.error(error.response?.data?.detail || "Failed to start live trading");
+      await fetchLiveStatus();
+    } finally {
+      setStarting(false);
+    }
+  };
+
   const stopTrading = async () => {
     if (starting || stopping) {
       return;
@@ -485,6 +535,92 @@ const LiveTrading = () => {
 
         {/* RIGHT COLUMN - Configuration (2/3 width) */}
         <div className="lg:col-span-2 space-y-6">
+          {/* Best strategy per symbol */}
+          <Card className="bg-white/5 border-white/10 backdrop-blur-sm" data-testid="best-per-symbol-card">
+            <CardHeader>
+              <CardTitle className="text-white">Best Strategy per Symbol</CardTitle>
+              <CardDescription className="text-gray-400">
+                Each symbol traded only by the strategy whose backtest gains the most reliably on it.
+                Replaces the pair and strategy choice below for this run.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {bestError ? (
+                <div className="flex items-center gap-3 text-yellow-300 text-sm">
+                  {bestError}
+                  <button onClick={loadBestPlan} className="p-2 text-gray-400 hover:text-white hover:bg-white/5 rounded-lg">
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : !bestPlan ? (
+                <Skeleton className="h-24 w-full bg-white/10" />
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs text-gray-400">{bestPlan.rule}</p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-white/10 text-xs text-gray-400 uppercase tracking-wide">
+                          <th className="px-2 py-2 text-left">Symbol</th>
+                          <th className="px-2 py-2 text-left">Strategy</th>
+                          <th className="px-2 py-2 text-left" title="Closed trades of the validation backtest, every cost paid">Trades</th>
+                          <th className="px-2 py-2 text-left" title="Average backtest gain of one trade, in % of the capital">Gain / trade</th>
+                          <th className="px-2 py-2 text-left" title="About 2 or more is unlikely to be luck alone; the validation asks about 5.8">t</th>
+                          <th className="px-2 py-2 text-left" title="Largest backtest fall from a peak; FTMO closes an account at 10 %">Max DD</th>
+                          <th className="px-2 py-2 text-left">Approved</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {bestPlan.pairs.map((p) => {
+                          const live = status?.active_pairs?.[p.symbol];
+                          return (
+                            <tr key={p.symbol}>
+                              <td className="px-2 py-2 text-white font-medium">
+                                {p.symbol}
+                                {isRunning && live && <span className="ml-2 text-[10px] text-emerald-400">live</span>}
+                              </td>
+                              <td className="px-2 py-2 text-gray-200">{p.strategy}</td>
+                              <td className="px-2 py-2 text-gray-300">{p.trades}</td>
+                              <td className="px-2 py-2 text-emerald-400">+{formatFixed(p.gain_per_trade_pct, 3)} %</td>
+                              <td className={`px-2 py-2 ${p.t >= 2 ? "text-emerald-400" : "text-gray-300"}`}>{formatFixed(p.t, 2)}</td>
+                              <td className={`px-2 py-2 ${(p.max_drawdown_pct ?? 0) >= 10 ? "text-red-400" : "text-gray-300"}`}>
+                                {formatFixed(p.max_drawdown_pct, 1)} %
+                              </td>
+                              <td className={`px-2 py-2 ${p.approved ? "text-emerald-400" : "text-gray-500"}`}>{p.approved ? "yes" : "no"}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {bestPlan.without?.length > 0 && (
+                    <p className="text-xs text-gray-500">Not traded: {bestPlan.without.join(", ")}</p>
+                  )}
+                  <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg text-yellow-300 text-xs leading-relaxed">
+                    A backtest gain picked after the fact is no proof: the validation approved none of these pairs.
+                    With DRY_RUN=false the validation gate refuses every unapproved signal: this mode only places
+                    orders on a demo account. Test it first in Paper Trading → Best per symbol.
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <Button
+                      onClick={startBestPerSymbol}
+                      disabled={isRunning || starting || stopping || !bestPlan.pairs.length}
+                      className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white"
+                      data-testid="start-best-per-symbol-btn"
+                    >
+                      <Play className="w-4 h-4 mr-2" />
+                      {starting ? "Starting..." : `Start live with these ${bestPlan.pairs.length} symbols`}
+                    </Button>
+                    <button onClick={loadBestPlan} className="p-2 text-gray-400 hover:text-white hover:bg-white/5 rounded-lg">
+                      <RefreshCw className="w-4 h-4" />
+                    </button>
+                    {isRunning && <span className="text-xs text-gray-400">Stop the current run to switch.</span>}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Forex Pairs Configuration */}
           <Card className="bg-white/5 border-white/10 backdrop-blur-sm" data-testid="pairs-card">
             <CardHeader>

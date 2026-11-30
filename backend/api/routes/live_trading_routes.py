@@ -162,7 +162,8 @@ async def start_live_trading(
         success = await engine.start(
             strategies=request.strategies,
             symbols=request.symbols,
-            risk_per_trade=request.risk_per_trade
+            risk_per_trade=request.risk_per_trade,
+            assignments=request.assignments,
         )
 
         if success:
@@ -187,6 +188,15 @@ async def start_live_trading(
     except Exception as e:
         logger.error(f"Error starting live trading: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/best-per-symbol")
+async def get_best_per_symbol(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
+    """Each symbol's strongest positive backtest (strategy_validation.best_per_symbol), for the live and paper mode."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database not available")
+    from strategy_validation.best_per_symbol import load_best_per_symbol
+    return await load_best_per_symbol(db, settings.live_disabled_strategies)
 
 
 @router.post("/stop")

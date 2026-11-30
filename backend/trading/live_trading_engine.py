@@ -171,16 +171,19 @@ class LiveTradingEngine:
         self,
         strategies: List[str],
         symbols: List[str],
-        risk_per_trade: float = 0.5
+        risk_per_trade: float = 0.5,
+        assignments: Optional[Dict[str, List[str]]] = None,
     ) -> bool:
         """
         Start live trading.
-        
+
         Args:
             strategies: List of strategy names to activate
             symbols: List of symbols to trade
             risk_per_trade: Risk percentage per trade
-            
+            assignments: {symbol: [strategies]}, each symbol traded only by its own strategies (the "best strategy
+                a symbol" mode); replaces every strategy on every symbol
+
         Returns:
             True if started successfully
         """
@@ -224,28 +227,24 @@ class LiveTradingEngine:
             disabled = {s.strip() for s in self.settings.live_disabled_strategies.split(",") if s.strip()}
 
             # Initialize strategies for each symbol
-            for symbol in symbols:
-                symbol_strategies = []
+            pairs = ([(symbol, name) for symbol, names in assignments.items() for name in names] if assignments
+                     else [(symbol, name) for symbol in symbols for name in strategies])
+            for symbol, strategy_name in pairs:
+                if StrategyFactory.resolve_name(strategy_name) in disabled:
+                    logger.warning(f"⛔ {strategy_name} is in LIVE_DISABLED_STRATEGIES: not activated")
+                    continue
+                strategy = StrategyFactory.create(
+                    strategy_name=strategy_name,
+                    symbol=symbol,
+                    timeframe=15,  # M15 default (most strategies use M15)
+                    parameters={"risk_per_trade": risk_per_trade}
+                )
 
-                for strategy_name in strategies:
-                    if StrategyFactory.resolve_name(strategy_name) in disabled:
-                        logger.warning(f"⛔ {strategy_name} is in LIVE_DISABLED_STRATEGIES: not activated")
-                        continue
-                    strategy = StrategyFactory.create(
-                        strategy_name=strategy_name,
-                        symbol=symbol,
-                        timeframe=15,  # M15 default (most strategies use M15)
-                        parameters={"risk_per_trade": risk_per_trade}
-                    )
-
-                    if strategy:
-                        symbol_strategies.append(strategy)
-                        logger.info(f"✅ Activated {strategy_name} for {symbol}")
-                    else:
-                        logger.warning(f"⚠️ Failed to create {strategy_name} for {symbol}")
-
-                if symbol_strategies:
-                    self._active_strategies[symbol] = symbol_strategies
+                if strategy:
+                    self._active_strategies.setdefault(symbol, []).append(strategy)
+                    logger.info(f"✅ Activated {strategy_name} for {symbol}")
+                else:
+                    logger.warning(f"⚠️ Failed to create {strategy_name} for {symbol}")
 
             if not self._active_strategies:
                 unknown = [s for s in strategies if s not in StrategyFactory._strategy_registry
@@ -1598,6 +1597,8 @@ class LiveTradingEngine:
             "is_running": self._is_running,
             "active_strategies": active_strategies,
             "active_symbols": active_symbols,
+            "active_pairs": {symbol: [s.get_name() for s in strategies]
+                             for symbol, strategies in self._active_strategies.items()},
             "open_positions": len(positions),
             "total_pnl": round(total_pnl, 2),
             "mt5_connected": mt5_connected,
