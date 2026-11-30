@@ -82,7 +82,8 @@ THRESHOLD_WF_PVALUE = 0.05    # bootstrap p-value on all OOS trades pooled
 THRESHOLD_DEFLATED_SHARPE = 0.95  # survives every trial made on these markets
 # Every trial ever made counts, not only tonight's pairs: 5 560 settings were tried in research/ up to 2026-11-25
 # (research/chalom/PLAN.md). With 270 the Deflated Sharpe forgave the search. Add each new study here.
-RESEARCH_TRIALS = 5_560
+# + 26 090 on 2026-11-30 (research/combos/PLAN.md): 25 680 same-symbol filters, 396 unions, 14 Chalom pairs.
+RESEARCH_TRIALS = 31_650
 N_VALIDATION_TRIALS = RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS)
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Controls of research/chalom/PLAN.md stage 1, with its thresholds (point 3 of the Discord list, 2026-11-26).
