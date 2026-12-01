@@ -128,3 +128,4 @@ backtest-data/**/*.json
 # strategy lab: lock and half-written files of the registry
 backend/strategy_lab/registry/.lock
 backend/strategy_lab/registry/*.tmp
+backend/strategy_lab/runs/

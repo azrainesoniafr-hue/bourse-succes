@@ -751,6 +751,8 @@ class StrategyValidator:
             self._cache_smc_swings(df_m15, symbol)
         if strategy_name == "QNN_REGIME":
             df_m15 = self._ensure_qnn_columns(df_m15, "M15")
+        if hasattr(strategy, "prepare_frame"):   # strategy_lab: its series once as columns, not at every bar
+            df_m15 = strategy.prepare_frame(df_m15)
 
         if end_idx is None:
             end_idx = len(df_m15)

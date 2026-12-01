@@ -32,6 +32,7 @@ logger = logging.getLogger("strategy_lab.ingest")
 
 INCOMING = Path(__file__).resolve().parents[1] / "strategies_incoming"
 PREFIX = "LAB_"
+MAX_CONFIGS = 100   # settings in a sheet's grid: the search simulates every one on every market
 RR_KEYS = frozenset({"rr", "risk_reward", "rr_ratio", "risk_reward_ratio"})
 
 
@@ -132,6 +133,9 @@ def issues(sheet: Dict[str, Any]) -> List[str]:
         if not (re.match(HHMM, a) and re.match(HHMM, b)) or minutes(a) >= minutes(b):
             out.append(f"hours {a}-{b}: HH:MM, start before end on the same day (server clock)")
     out += [f"parameter {p} is declared but never used" for p in sorted(set(params) - used)]
+    n_settings = int(np.prod([len(grid(p)) for p in params.values()])) if params else 1
+    if n_settings > MAX_CONFIGS:
+        out.append(f"{n_settings} settings in the grid (at most {MAX_CONFIGS}): fewer values or parameters")
     if "M15" not in sheet["timeframes"]:
         out.append("timeframes must include M15: the validator steps through M15 bars")
     out += [f"market {m} has no data in the validation" for m in sheet["markets"] if m not in SYMBOLS]

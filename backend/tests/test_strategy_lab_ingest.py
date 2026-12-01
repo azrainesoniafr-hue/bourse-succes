@@ -136,11 +136,18 @@ def test_the_validator_trades_the_sheet_levels_and_both_paths_agree(incoming):
                                    strategy_name=name, runtime_context=context, symbol="EURUSD")
 
     strategy = StrategyFactory.create(name, "EURUSD", 15)
-    fast, slow = run(strategy.prepare_frame(df)), run(df)   # columns read once / every series at every bar
-    key = [(t["entry_time"], t["direction"], t["initial_stop"], t["take_profit"]) for t in fast]
-    assert key and key == [(t["entry_time"], t["direction"], t["initial_stop"], t["take_profit"]) for t in slow]
+    trades = run(df)   # the validator's hook adds the series as columns once
+    assert trades
+    prepared = strategy.prepare_frame(df)
+    for i in [df.index.get_loc(t["entry_time"]) for t in trades] + list(range(400, 2000, 97)):
+        signals = []
+        for frame in (df, prepared):   # every series recomputed on the slice / read from the columns
+            StrategyFactory.reset_strategy_daily_state()   # the daily cap would hold the second call
+            s = strategy.analyze(df=frame.iloc[:i + 1])
+            signals.append((s.signal, s.stop_loss, s.take_profit))
+        assert signals[0] == signals[1], i
     values = adapter.series(df, strategy.RULES, strategy.PARAMS)
-    for t in fast:
+    for t in trades:
         i = df.index.get_loc(t["entry_time"])   # the signal bar: stop and target are known at its close
         buy = t["direction"] == "buy"
         assert t["initial_stop"] == values["range_lo" if buy else "range_hi"][i]
