@@ -343,7 +343,9 @@ class PaperPositionMonitor:
         self._purged_at = time.monotonic()
         cutoff = (datetime.now(timezone.utc) - timedelta(days=self.HOLD_LOG_DAYS)).isoformat()
         try:   # timestamps are ISO strings of one format: they compare in time order
-            result = await db[self.PAPER_SIGNAL_COL].delete_many({"signal": "HOLD", "timestamp": {"$lt": cutoff}})
+            import pymongo
+            with pymongo.timeout(300):   # the client's 2 s socket timeout is too short for this scan (failed 2026-12-01)
+                result = await db[self.PAPER_SIGNAL_COL].delete_many({"signal": "HOLD", "timestamp": {"$lt": cutoff}})
             logger.info(f"[PAPER] {result.deleted_count} HOLD signal rows older than {self.HOLD_LOG_DAYS} days deleted")
         except Exception as e:
             logger.warning(f"[PAPER] HOLD log purge failed: {e}")
