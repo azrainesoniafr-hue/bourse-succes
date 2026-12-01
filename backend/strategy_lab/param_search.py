@@ -132,24 +132,33 @@ def frame(rows: Iterable[list]) -> pd.DataFrame:
     return df
 
 
+def cache_path(record: Dict[str, Any], setting: Dict[str, float], symbol: str) -> Path:
+    sheet = record["versions"][-1]["sheet"]
+    return RUNS_DIR / sheet["name"] / f"v{len(record['versions'])}" / f"{registry.fingerprint(setting)[:12]}_{symbol}.json"
+
+
+def simulate_one(validator: StrategyValidator, record: Dict[str, Any], setting: Dict[str, float], symbol: str) -> None:
+    """One setting on one market before HOLDOUT_START, its trades saved; nothing to do when already saved."""
+    path = cache_path(record, setting, symbol)
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = ingest.register(record["versions"][-1]["sheet"], setting)
+    got = [_row(t, symbol) for t in _trades(validator, name, symbol)]
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(got), encoding="utf-8")
+    tmp.replace(path)   # a simulation killed at its time limit leaves no half file
+
+
 def collect(record: Dict[str, Any], markets: Optional[Sequence[str]] = None) -> pd.DataFrame:
     """Trades of every setting on every market before HOLDOUT_START; read back when already simulated."""
-    sheet, version = record["versions"][-1]["sheet"], len(record["versions"])
-    folder = RUNS_DIR / sheet["name"] / f"v{version}"
-    folder.mkdir(parents=True, exist_ok=True)
+    sheet = record["versions"][-1]["sheet"]
     validator = StrategyValidator(CutLoader(HOLDOUT_START))
     rows = []
     for setting in settings(sheet):
-        name = ingest.register(sheet, setting)
         for symbol in markets or sheet["markets"]:
-            path = folder / f"{registry.fingerprint(setting)[:12]}_{symbol}.json"
-            if path.exists():
-                got = json.loads(path.read_text(encoding="utf-8"))
-            else:
-                got = [_row(t, symbol) for t in _trades(validator, name, symbol)]
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(got), encoding="utf-8")
-                tmp.replace(path)
+            simulate_one(validator, record, setting, symbol)
+            got = json.loads(cache_path(record, setting, symbol).read_text(encoding="utf-8"))
             rows += [[key(setting), *r] for r in got]
     return frame(rows)
 

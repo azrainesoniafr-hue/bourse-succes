@@ -1,0 +1,243 @@
+"""The lab's runs: each candidate's settings simulated in child processes, as many lanes as validation_engine's
+lane_count allows and each simulation under its PER_TEST_TIMEOUT, then the judge (param_search.run) in a child too.
+
+Weekly, Saturday 12:00 UTC (markets shut) to Sunday 01:30 UTC, half an hour before the nightly validation. Any run,
+manual ones included, stops starting work at the next 01:30 UTC and never runs next to a validation. What a run
+did not finish resumes the next time from the saved trades. Child processes, as the validation's: in the backend's
+own process they would share the GIL with paper and live.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from strategies.strategy_factory import StrategyFactory
+from strategy_validation.best_per_symbol import live_available_strategies
+from strategy_validation.validation_engine import (
+    PER_TEST_TIMEOUT, ValidationEngine, _ValidationProcess, lane_count,
+)
+
+from . import param_search, registry
+
+logger = logging.getLogger("strategy_lab.job")
+
+SLOT_LENGTH = timedelta(hours=13, minutes=30)   # Saturday 12:00 to Sunday 01:30 UTC
+JUDGE_TIMEOUT = 3600       # the validator's controls on each market and the final period
+JUDGE_MIN_TIME = 600       # not started with less left before the deadline
+ORDER = {"paper": 0, "forward": 1, "validated": 2, "candidate": 3, "to_clarify": 4, "rejected": 5}
+
+_progress: Dict[str, Any] = {"running": False, "current": "", "done": 0, "total": 0, "started_at": None,
+                             "deadline": None, "finished": [], "errors": []}
+_lanes: List["_LabProcess"] = []
+
+
+def _lab_worker(tasks, results, progress) -> None:
+    """Child process: lab jobs one after the other. A job: (strategy, JSON of {"kind": "simulate", "setting",
+    "symbol"} or {"kind": "judge", "family"})."""
+    try:   # short of memory, the kernel kills a lab lane, not MongoDB or the backend running paper and live
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
+    from strategy_validation.validator import StrategyValidator
+
+    validator = StrategyValidator(param_search.CutLoader(param_search.HOLDOUT_START))
+    while True:
+        job = tasks.get()
+        if job is None:
+            return
+        try:
+            name, payload = job[0], json.loads(job[1])
+            if payload["kind"] == "simulate":
+                param_search.simulate_one(validator, registry.load(name), payload["setting"], payload["symbol"])
+                results.put(("ok", {}))
+            else:
+                results.put(("ok", param_search.run(name, payload["family"])))
+        except Exception as exc:
+            results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+
+class _LabProcess(_ValidationProcess):
+    """The validation's child process (time limit, kill, restart), running lab jobs."""
+
+    def _start(self) -> None:
+        self._tasks, self._results = self._ctx.Queue(), self._ctx.Queue()
+        self._progress = self._ctx.Value("i", 0)
+        self._proc = self._ctx.Process(target=_lab_worker, args=(self._tasks, self._results, self._progress),
+                                       daemon=True, name="strategy-lab")
+        self._proc.start()
+
+
+# ── time ──────────────────────────────────────────────────────────────────────
+
+def next_slot(now: datetime) -> datetime:
+    """Start of the weekly slot: now when inside it, else the next Saturday 12:00 UTC."""
+    base = (now + timedelta(days=5 - now.weekday())).replace(hour=12, minute=0, second=0, microsecond=0)
+    for k in (-1, 0, 1):
+        start = base + timedelta(weeks=k)
+        if now < start + SLOT_LENGTH:
+            return max(start, now)
+    raise AssertionError("unreachable: next week's slot always ends after now")
+
+
+def deadline(now: datetime) -> datetime:
+    """The next 01:30 UTC: half an hour before the nightly validation."""
+    t = now.replace(hour=1, minute=30, second=0, microsecond=0)
+    return t if t > now else t + timedelta(days=1)
+
+
+def _may_go_on(until: datetime) -> bool:
+    return (_progress["running"] and datetime.now(timezone.utc) < until
+            and not ValidationEngine.get_progress()["running"])
+
+
+# ── runs ──────────────────────────────────────────────────────────────────────
+
+async def family_p_values(db, disabled_csv: str) -> List[float]:
+    """Walk-forward p of the latest validation of every pair best_per_symbol picks from (its strategies live may
+    run): the lab's Benjamini-Hochberg counts that selection too."""
+    validations = await db["strategy_validations"].find(
+        {"tests.walk_forward_p_value": {"$exists": True}},
+        {"strategy_name": 1, "symbol": 1, "validated_at": 1, "tests.walk_forward_p_value": 1, "_id": 0},
+    ).to_list(None)
+    available, latest = set(live_available_strategies(disabled_csv)), {}
+    for v in sorted(validations, key=lambda v: str(v.get("validated_at", ""))):
+        latest[(StrategyFactory.resolve_name(v["strategy_name"]), v["symbol"])] = v
+    return [float(v["tests"]["walk_forward_p_value"]) for (s, _), v in latest.items() if s in available]
+
+
+async def _search(record: Dict[str, Any], family: List[float], until: datetime) -> None:
+    name, sheet = record["name"], record["versions"][-1]["sheet"]
+    todo = [(s, m) for s in param_search.settings(sheet) for m in sheet["markets"]
+            if not param_search.cache_path(record, s, m).exists()]
+    _progress["total"] += len(todo)
+    _lanes[:] = [_LabProcess() for _ in range(max(1, min(lane_count(len(sheet["markets"])), len(todo) or 1)))]
+    failed: List[str] = []
+
+    async def lane(proc: _LabProcess) -> None:
+        while todo and _may_go_on(until):
+            setting, symbol = todo.pop(0)
+            _progress["current"] = f"{name}: {param_search.key(setting)} on {symbol}"
+            try:
+                await proc.run(name, json.dumps({"kind": "simulate", "setting": setting, "symbol": symbol}),
+                               PER_TEST_TIMEOUT)
+            except Exception as exc:
+                failed.append(f"{param_search.key(setting)} on {symbol}: {type(exc).__name__} {exc}")
+            _progress["done"] += 1
+
+    try:
+        await asyncio.gather(*(lane(p) for p in _lanes))
+        if not _progress["running"] or todo:   # stopped, out of time or a validation started: resumes later
+            return
+        if failed:
+            _progress["errors"] += failed
+            registry.record_verdict(name, "simulation_failed", f"{len(failed)} simulation(s) failed, the search "
+                                    f"waits for the next run: {'; '.join(failed[:3])}", details={"failed": failed})
+            return
+        left = (until - datetime.now(timezone.utc)).total_seconds()
+        if left < JUDGE_MIN_TIME or not _may_go_on(until):
+            return
+        _progress["current"] = f"{name}: judging"
+        await _lanes[0].run(name, json.dumps({"kind": "judge", "family": family}), min(JUDGE_TIMEOUT, left))
+        record = registry.load(name)
+        _progress["finished"].append({"name": name, "status": record["status"],
+                                      "reason": record["history"][-1]["reason"]})
+    except Exception as exc:
+        _progress["errors"].append(f"{name}: {type(exc).__name__} {exc}")
+        logger.error(f"[Lab] {name}: {exc!r}")
+    finally:
+        for p in _lanes:
+            p.stop()
+        _lanes.clear()
+
+
+async def run_all(db, names: Optional[List[str]] = None, until: Optional[datetime] = None,
+                  disabled_csv: str = "") -> None:
+    """Search every candidate (or those named) until `until`, the next 01:30 UTC by default."""
+    if _progress["running"] or ValidationEngine.get_progress()["running"]:
+        logger.info("[Lab] not started: a lab run or a validation is in progress")
+        return
+    now = datetime.now(timezone.utc)
+    until = until or deadline(now)
+    _progress.update(running=True, current="", done=0, total=0, started_at=now.isoformat(timespec="seconds"),
+                     deadline=until.isoformat(timespec="seconds"), finished=[], errors=[])
+    try:
+        family = await family_p_values(db, disabled_csv) if db is not None else []
+        for record in registry.all_records():
+            if record["status"] == "candidate" and (not names or record["name"] in names) and _may_go_on(until):
+                await _search(record, family, until)
+    finally:
+        _progress.update(running=False, current="")
+
+
+def stop() -> None:
+    _progress["running"] = False
+    _progress["current"] = "Stopping…"
+    for p in list(_lanes):
+        p.stop()
+
+
+def progress() -> Dict[str, Any]:
+    return dict(_progress)
+
+
+def leaderboard(records: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Every lab strategy: status, last verdict and its reason, the search's figures, versions and history."""
+    rows = []
+    for r in registry.all_records() if records is None else records:
+        sheet, last = r["versions"][-1]["sheet"], r["history"][-1]
+        search = next((h["details"] for h in reversed(r["history"]) if h["verdict"] == "search"), {})
+        oos = search.get("oos") or {}
+        rows.append({
+            "name": r["name"], "status": r["status"], "version": len(r["versions"]), "source": sheet["source"],
+            "idea": sheet["idea"], "markets": sheet["markets"], "verdict": last["verdict"], "reason": last["reason"],
+            "at": last["at"], "setting": search.get("final"), "kept_default": search.get("kept_default"),
+            "test_trades": oos.get("trades"), "test_mean_pct": oos.get("mean_pct"), "p_value": oos.get("p_value"),
+            "deflated_sharpe": oos.get("deflated_sharpe"), "good_markets": oos.get("good_markets"),
+            "holdout": search.get("holdout"), "trials": registry.trials_total([r]),
+            "versions": [{k: v[k] for k in ("version", "at", "fingerprint")} for v in r["versions"]],
+            "history": [{k: h[k] for k in ("at", "version", "verdict", "status_from", "status_to", "reason")}
+                        for h in r["history"]],
+        })
+    return sorted(rows, key=lambda x: (ORDER.get(x["status"], 9), -(x["test_mean_pct"] or -1e9), x["name"]))
+
+
+class LabScheduler:
+    """The weekly slot, as validation_scheduler's daily one."""
+
+    def __init__(self, db, disabled_csv: str = ""):
+        self.db, self.disabled_csv = db, disabled_csv
+        self._task: Optional[asyncio.Task] = None
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._loop())
+
+    def stop(self) -> None:
+        if self._task and not self._task.done():
+            self._task.cancel()
+        self._task = None
+        stop()
+
+    @property
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def _loop(self) -> None:
+        while True:
+            now = datetime.now(timezone.utc)
+            start = next_slot(now)
+            logger.info(f"[Lab] next run {start.isoformat(timespec='minutes')}")
+            try:
+                await asyncio.sleep(max((start - now).total_seconds(), 1.0))
+                await run_all(self.db, disabled_csv=self.disabled_csv)
+                # once a slot: wait for its end, so the next start is next week's
+                left = (deadline(start) - datetime.now(timezone.utc)).total_seconds()
+                await asyncio.sleep(max(left, 0.0) + 60)
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                logger.error(f"[Lab] scheduled run failed: {exc!r}")

@@ -153,6 +153,15 @@ async def lifespan(app: FastAPI):
         logger.warning(f"[WARN] Validation scheduler failed to start: {e}")
     app.state.validation_scheduler = _validation_scheduler
 
+    _lab_scheduler = None
+    try:   # strategy lab: Saturday 12:00 to Sunday 01:30 UTC, never next to a validation
+        from strategy_lab.job import LabScheduler
+        _lab_scheduler = LabScheduler(_val_db, settings.live_disabled_strategies)
+        _lab_scheduler.start()
+        logger.info("[OK] Strategy lab scheduler started (Saturday 12:00 UTC)")
+    except Exception as e:
+        logger.warning(f"[WARN] Strategy lab scheduler failed to start: {e}")
+
     logger.info("[OK] Application startup complete")
 
     yield
@@ -165,6 +174,11 @@ async def lifespan(app: FastAPI):
         if _validation_scheduler is not None:
             _validation_scheduler.stop()
             logger.info("[OK] Validation scheduler stopped")
+    except Exception:
+        pass
+    try:
+        if _lab_scheduler is not None:
+            _lab_scheduler.stop()
     except Exception:
         pass
 
@@ -283,6 +297,8 @@ app.include_router(user_settings_router, prefix="/api")
 app.include_router(optimization_router, prefix="/api")
 app.include_router(paper_trading_router, prefix="/api")
 app.include_router(validation_router, prefix="/api")
+from api.routes.strategy_lab_routes import router as strategy_lab_router  # noqa: E402
+app.include_router(strategy_lab_router, prefix="/api")
 
 
 if __name__ == "__main__":

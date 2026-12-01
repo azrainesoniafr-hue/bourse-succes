@@ -14,6 +14,7 @@ const PaperTrading = lazy(() => import("@/pages/PaperTrading"));
 const ReplayTV = lazy(() => import("@/pages/ReplayTV"));
 const News = lazy(() => import("@/pages/News"));
 const StrategyValidation = lazy(() => import("@/pages/StrategyValidation"));
+const StrategyLab = lazy(() => import("@/pages/StrategyLab"));
 // Loading fallback component
 const PageLoader = () => (
   <div className="p-8 space-y-4">
@@ -43,6 +44,7 @@ function App() {
               <Route path="strategies" element={<Strategies />} />
               <Route path="settings" element={<Settings />} />
               <Route path="strategy-validation" element={<StrategyValidation />} />
+              <Route path="strategy-lab" element={<StrategyLab />} />
             </Route>
           </Routes>
         </Suspense>

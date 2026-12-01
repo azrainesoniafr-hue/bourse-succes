@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { Outlet, Link, useLocation } from "react-router-dom";
-import { Activity, TrendingUp, PlayCircle, Layers, Settings, Menu, X, Tv, Newspaper, FlaskConical, ShieldCheck } from "lucide-react";
+import { Activity, TrendingUp, PlayCircle, Layers, Settings, Menu, X, Tv, Newspaper, FlaskConical, ShieldCheck, Microscope } from "lucide-react";
 
 const Layout = () => {
   const location = useLocation();
@@ -31,6 +31,7 @@ const Layout = () => {
     { path: "/news", label: "News", icon: Newspaper },
     { path: "/strategies", label: "Strategies", icon: Layers },
     { path: "/strategy-validation", label: "Validation", icon: ShieldCheck },
+    { path: "/strategy-lab", label: "Strategy Lab", icon: Microscope },
     { path: "/settings", label: "Settings", icon: Settings },
   ];
 
