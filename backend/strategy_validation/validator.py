@@ -39,6 +39,7 @@ from backtesting.engine import (
 )
 
 from backtesting.sizing import live_lots
+from strategy_lab import registry as lab_registry
 from . import optimizer
 from .data_loader import CSVDataLoader, ShuffledLoader
 from .validation_engine import PER_TEST_TIMEOUT, SLOW_STRATEGIES, SLOW_TEST_TIMEOUT, STRATEGIES, SYMBOLS
@@ -83,8 +84,21 @@ THRESHOLD_DEFLATED_SHARPE = 0.95  # survives every trial made on these markets
 # Every trial ever made counts, not only tonight's pairs: 5 560 settings were tried in research/ up to 2026-11-25
 # (research/chalom/PLAN.md). With 270 the Deflated Sharpe forgave the search. Add each new study here.
 # + 26 090 on 2026-11-30 (research/combos/PLAN.md): 25 680 same-symbol filters, 396 unions, 14 Chalom pairs.
+# The strategy lab's trials are counted from its registry (owner, 2026-12-01): no need to add them here.
 RESEARCH_TRIALS = 31_650
-N_VALIDATION_TRIALS = RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS)
+
+
+def validation_trials() -> int:
+    """Every trial made on these markets: research, tonight's pairs and the strategy lab's settings so far."""
+    try:
+        lab = lab_registry.trials_total()
+    except Exception as exc:   # a lab file must not stop the night's validation
+        logger.warning(f"[Validator] strategy lab trials not counted: {exc!r}")
+        lab = 0
+    return RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS) + lab
+
+
+N_VALIDATION_TRIALS = validation_trials()
 THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
 # Controls of research/chalom/PLAN.md stage 1, with its thresholds (point 3 of the Discord list, 2026-11-26).
 THRESHOLD_YEARS_POSITIVE = 0.6    # share of the years with 10 trades or more whose mean trade is positive

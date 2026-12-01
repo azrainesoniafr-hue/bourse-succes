@@ -32,7 +32,7 @@ from strategy_validation.data_loader import CSVDataLoader
 from strategy_validation.forward_test import FORWARD_START
 from strategy_validation.performance_calculator import N_PERMUTATIONS_DEFAULT, deflated_sharpe, run_permutation_test
 from strategy_validation.validator import (
-    _DEFAULT_SPEC, _SYMBOL_SPECS, INITIAL_CAPITAL, N_VALIDATION_TRIALS, THRESHOLD_DEFLATED_SHARPE, StrategyValidator,
+    _DEFAULT_SPEC, _SYMBOL_SPECS, INITIAL_CAPITAL, THRESHOLD_DEFLATED_SHARPE, StrategyValidator, validation_trials,
 )
 
 from . import ingest, registry
@@ -198,7 +198,9 @@ def _p(returns: Sequence[float]) -> float:
 
 
 def judge(trades: pd.DataFrame, sheet: Dict[str, Any], prior_trials: int, family: Sequence[float]) -> Dict[str, Any]:
-    """Verdict of the walk-forward and of the selection; reasons empty when every criterion passes."""
+    """Verdict of the walk-forward and of the selection; reasons empty when every criterion passes.
+
+    prior_trials: every trial made before this run (validator.validation_trials(), the lab's included)."""
     all_settings = settings(sheet)
     near = {key(s): neighbours(s, sheet) for s in all_settings}
     default = key(defaults(sheet))
@@ -227,7 +229,7 @@ def judge(trades: pd.DataFrame, sheet: Dict[str, Any], prior_trials: int, family
         reasons.append(f"with costs x{optimizer.COST_STRESS}: {_r(stress)} % a trade")
 
     trials = len(all_settings) * len(sheet["markets"])
-    total_trials = N_VALIDATION_TRIALS + prior_trials + trials
+    total_trials = prior_trials + trials
     dsr = float(deflated_sharpe(oos["ret"].tolist(), total_trials)) if len(oos) >= MIN_TRADES else 0.0
     if dsr < THRESHOLD_DEFLATED_SHARPE:
         reasons.append(f"Deflated Sharpe {dsr:.3f} at {total_trials} trials (needs {THRESHOLD_DEFLATED_SHARPE})")
@@ -252,10 +254,6 @@ def judge(trades: pd.DataFrame, sheet: Dict[str, Any], prior_trials: int, family
 
 
 # ── run ───────────────────────────────────────────────────────────────────────
-
-def lab_trials(records: Iterable[Dict[str, Any]]) -> int:
-    return sum(int(h["details"].get("trials", 0)) for r in records for h in r["history"])
-
 
 def lab_p_values(records: Iterable[Dict[str, Any]]) -> List[float]:
     return [float(p) for r in records for h in r["history"] for p in (h["details"].get("p_values") or {}).values()]
@@ -286,7 +284,7 @@ def run(name: str, family: Sequence[float] = (), markets: Optional[Sequence[str]
     sheet = record["versions"][-1]["sheet"]
     others = registry.all_records()   # every earlier run, this strategy's older versions included
     trades = collect_fn(record, markets)
-    verdict = judge(trades, sheet, lab_trials(others), [*family, *lab_p_values(others)])
+    verdict = judge(trades, sheet, validation_trials(), [*family, *lab_p_values(others)])
     reasons = verdict["reasons"]
     chosen = next(s for s in settings(sheet) if key(s) == verdict["final"])
 

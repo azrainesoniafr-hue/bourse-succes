@@ -34,7 +34,7 @@ def _synthetic(edge, per_month=12, sd=1.0, extra_cost=0.05, seed=1, end=ps.HOLDO
     return df
 
 
-def _judge(trades, prior=0, family=()):
+def _judge(trades, prior=N_VALIDATION_TRIALS, family=()):
     return ps.judge(trades, SHEET, prior, family)
 
 
@@ -129,7 +129,8 @@ def test_a_validated_strategy_used_the_final_period_once_and_a_new_version_canno
     record = registry.load("ASIA_RANGE_BREAK")
     assert record["status"] == "validated", record["history"][-1]["reason"]
     assert details["holdout"]["trades"] >= ps.MIN_TRADES and lab["holdout_calls"] == len(MARKETS)
-    assert details["trials"] == 50 and ps.lab_trials([record]) == 50 and ps.holdout_seen(record) == 1
+    assert details["trials"] == 50 and registry.trials_total([record]) == 50 and ps.holdout_seen(record) == 1
+    assert details["total_trials"] == N_VALIDATION_TRIALS + 50
     assert len(list((ps.RUNS_DIR / "ASIA_RANGE_BREAK" / "v1").glob("*.json"))) == 50
 
     calls = lab["calls"]
@@ -140,10 +141,11 @@ def test_a_validated_strategy_used_the_final_period_once_and_a_new_version_canno
 
     registry.record_verdict("ASIA_RANGE_BREAK", "drift", "rejected to test a second version", status="rejected")
     registry.submit({**SHEET, "idea": SHEET["idea"] + " Second version."}, "candidate", "a second version")
-    ps.run("ASIA_RANGE_BREAK")
+    details = ps.run("ASIA_RANGE_BREAK")
     record = registry.load("ASIA_RANGE_BREAK")
     assert record["status"] == "rejected" and "already used by version 1" in record["history"][-1]["reason"]
-    assert lab["holdout_calls"] == len(MARKETS) and ps.lab_trials([record]) == 100
+    assert details["total_trials"] == N_VALIDATION_TRIALS + 100   # the first run's 50 trials count too
+    assert lab["holdout_calls"] == len(MARKETS) and registry.trials_total([record]) == 100
 
 
 def test_a_rejected_strategy_leaves_the_final_period_unused(lab):

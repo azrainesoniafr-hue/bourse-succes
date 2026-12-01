@@ -128,6 +128,12 @@ def all_records() -> List[Dict[str, Any]]:
     return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(REGISTRY_DIR.glob("*.json"))]
 
 
+def trials_total(records: Optional[List[Dict[str, Any]]] = None) -> int:
+    """Every trial the lab has made (one setting on one market), from the verdicts' details."""
+    return sum(int(h["details"].get("trials", 0)) for r in (all_records() if records is None else records)
+               for h in r["history"])
+
+
 def submit(sheet: Dict[str, Any], status: str, reason: str) -> Dict[str, Any]:
     """A new strategy, or a new version of one, at status candidate or to_clarify."""
     if status not in NEW_VERSION_STATUSES:

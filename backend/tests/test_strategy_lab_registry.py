@@ -93,6 +93,17 @@ def test_bad_sheets_are_refused(change, message):
     assert registry.all_records() == []
 
 
+def test_the_nightly_validation_counts_every_lab_trial():
+    from strategy_validation import validator
+    base = validator.validation_trials()   # empty registry
+    registry.submit(_sheet(), "candidate", "imported from the watch list")
+    registry.record_verdict("TEST_BREAKOUT", "search", "no setting passed the rules", status="rejected",
+                            details={"trials": 40})
+    assert registry.trials_total() == 40 and validator.validation_trials() == base + 40
+    (registry.REGISTRY_DIR / "BROKEN_ONE.json").write_text("{not json", encoding="utf-8")
+    assert validator.validation_trials() == base   # a broken lab file never stops the night's validation
+
+
 def test_every_verdict_needs_a_written_reason_and_a_new_version_starts_low():
     with pytest.raises(ValueError, match="reason"):
         registry.submit(_sheet(), "candidate", "ok")
