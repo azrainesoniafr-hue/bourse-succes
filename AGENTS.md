@@ -20,25 +20,12 @@ Code financier en production potentielle → **argent réel en jeu**.
 
 ## Workflow systématique
 - Planifier avec TodoWrite dès qu'il y a ≥ 3 étapes.
-- Pour les changements non triviaux : lancer les tests (`/test-all`) après modification.
-- Pour les backtests : utiliser `/backtest-all` ou `/backtest-1y` avant de valider un changement de stratégie.
-- Pour la validation : utiliser `/validate-strategy`
-- Docker : `/docker-status` pour vérifier les services
+- Pour les changements non triviaux : lancer les tests après modification, dans un conteneur isolé (`docker run --rm --network none -e USE_REAL_MT5=false` sur l'image backend, `python -m pytest tests -q` depuis `backend/`), jamais dans le conteneur qui trade.
+- Pour juger une stratégie : la validation (`POST /api/strategy-validation/run`, avec `{"strategies": [...], "symbols": [...]}` en option ; suivi par `GET /api/strategy-validation/status`). Elle tourne aussi chaque nuit à 02:00 UTC.
+- Ne jamais redémarrer le backend pendant une validation (elle est coupée), et un redémarrage arrête le live, qui ne repart pas seul.
+- Docker : `docker compose ps`, `docker logs trading-bot-backend --tail 30`, `curl http://localhost:8000/health`.
 
-## Commandes disponibles
-| Commande | Action |
-|----------|--------|
-| `/rebuild-backend` | Rebuild Docker backend (no cache) |
-| `/backtest-all` | Run quick backtest |
-| `/backtest-1y` | Run 1-year advanced backtest |
-| `/smc-backtest` | Run ICT/SMC Liquidity strategy backtest |
-| `/mtf-analyze` | Analyse symbol H4/M15/M5 |
-| `/validate-strategy` | Run validation suite |
-| `/docker-status` | Check Docker services health |
-| `/test-all` | Run pytest suite |
-| `/market-status` | Check Forex market open/closed + sessions |
-| `/calc-size` | Calculate position size with ATR-based SL |
-| `/dd-check` | Check drawdown status & risk levels |
+Les anciennes commandes slash (`/test-all`, `/backtest-all`, etc.) étaient dans `.kilo/`, supprimé le 2026-12-01 : elles n'existent plus.
 
 ## Skills actifs (16 total)
 
