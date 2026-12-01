@@ -8,6 +8,8 @@ reads them in O(1) instead of recomputing every series at every bar.
 """
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 import numpy as np
@@ -16,6 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from strategies.base_strategy import BaseStrategy, Signal, StrategySignal
 from strategies.research import rules as ta
+
+from . import registry
 
 TF_MINUTES = {"M15": 15, "H1": 60, "H4": 240, "D1": 1440}
 NEEDS_N = frozenset({"ema", "sma", "rsi", "atr", "adx", "highest", "lowest"})
@@ -165,8 +169,15 @@ def _naive(ts: pd.Timestamp) -> pd.Timestamp:
 class LabStrategy(BaseStrategy):
     """Set by ingest.register on each generated class."""
     SHEET_NAME: str = ""
+    SHEET: Dict[str, Any] = {}
     RULES: Optional[Rules] = None
     PARAMS: Dict[str, float] = {}
+
+    @classmethod
+    def fingerprint(cls) -> str:
+        """What the forward test freezes: this adapter's code, the sheet and the setting (forward_test calls it)."""
+        code = hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        return code + "+" + registry.fingerprint({"sheet": cls.SHEET, "params": cls.PARAMS})
 
     def _column(self, name: str) -> str:
         return f"{self.get_name()}|{name}"

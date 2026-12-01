@@ -101,6 +101,14 @@ async def lifespan(app: FastAPI):
         logger.info("[OK] Telegram bot disabled by configuration")
     app.state.telegram_bot_task = telegram_bot_task
     
+    try:   # frozen lab strategies (forward, paper): paper and the forward report find them by name
+        from strategy_lab.promotion import register_promoted
+        names = register_promoted()
+        if names:
+            logger.info(f"[OK] Strategy lab: {len(names)} frozen strategies registered ({', '.join(names)})")
+    except Exception as e:
+        logger.warning(f"[WARN] Strategy lab strategies not registered: {e}")
+
     # Auto-start paper trading monitor if there are active accounts
     try:
         from database.connection import get_database

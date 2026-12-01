@@ -744,7 +744,7 @@ class PaperPositionMonitor:
                         "bos": [], "mss": [], "sweeps": [],
                     }
 
-                    if strategy_name in _RESEARCH_LONG:
+                    if strategy_name in _RESEARCH_LONG or strategy_name.startswith("LAB_"):
                         df_m15 = await self._research_m15(symbol, df_m15)
                         if df_m15 is None:   # long history unreadable: asked again next cycle
                             self._last_analyzed_bar.pop(bar_key, None)

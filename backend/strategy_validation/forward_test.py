@@ -51,6 +51,8 @@ def strategy_fingerprint(name: str) -> Optional[str]:
     cls = StrategyFactory._strategy_registry.get(name)
     if cls is None:
         return None
+    if hasattr(cls, "fingerprint"):   # strategy_lab: the adapter's code, the sheet and the setting
+        return cls.fingerprint()
     source = Path(inspect.getsourcefile(cls))
     parts = [_hash_file(source)]
     if "FTMO_SMC_ICT_BEST" in source.read_text(encoding="utf-8") and _FTMO_FILE.exists():

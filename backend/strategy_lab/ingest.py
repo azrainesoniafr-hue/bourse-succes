@@ -154,8 +154,8 @@ def register(sheet: Dict[str, Any], params: Optional[Dict[str, float]] = None) -
             raise ValueError(f"{sheet['name']}: {k}={v} is not on a declared parameter's grid")
     chosen = {**defaults, **params}
     name = PREFIX + sheet["name"] + ("" if chosen == defaults else "__" + registry.fingerprint(chosen)[:8])
-    cls = type(f"Lab_{name}", (LabStrategy,), {"SHEET_NAME": sheet["name"], "RULES": rules, "PARAMS": chosen,
-                                                "MAX_SIGNALS_PER_DAY": rules.max_per_day})
+    cls = type(f"Lab_{name}", (LabStrategy,), {"SHEET_NAME": sheet["name"], "SHEET": sheet, "RULES": rules,
+                                                "PARAMS": chosen, "MAX_SIGNALS_PER_DAY": rules.max_per_day})
     StrategyFactory.register(name)(cls)
     StrategyFactory._RUNTIME_SPECS[name] = {}   # higher timeframes are built from the M15 bars it is given
     StrategyFactory._STRATEGY_INDICATOR_MAP[name] = {k: False for k in StrategyFactory._FALLBACK_INDICATOR_DEFAULTS}
