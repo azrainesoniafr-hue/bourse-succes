@@ -124,3 +124,7 @@ backups/
 
 # Backtest result dumps: kept on disk, not in git (2026-12-01)
 backtest-data/**/*.json
+
+# strategy lab: lock and half-written files of the registry
+backend/strategy_lab/registry/.lock
+backend/strategy_lab/registry/*.tmp
