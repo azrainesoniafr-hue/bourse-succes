@@ -140,7 +140,8 @@ async def get_live_trading_status(
 async def start_live_trading(
     request: StartLiveTradingRequest,
     background_tasks: BackgroundTasks,
-    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+    engine: LiveTradingEngine = Depends(get_live_trading_engine),
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database),
 ):
     """
     Start live trading with specified strategies.
@@ -167,6 +168,7 @@ async def start_live_trading(
         )
 
         if success:
+            await _remember_run(db, True, {s: [x.get_name() for x in v] for s, v in engine._active_strategies.items()})
             return {
                 "success": True,
                 "message": "Live trading started",
@@ -199,17 +201,28 @@ async def get_best_per_symbol(db: Optional[AsyncIOMotorDatabase] = Depends(get_d
     return await load_best_per_symbol(db, settings.live_disabled_strategies)
 
 
+async def _remember_run(db, running: bool, pairs: Dict[str, List[str]]) -> None:
+    """Kept for the startup warning (live_trading_engine.warn_if_restart_stopped_live); never blocks start or stop."""
+    from trading.live_trading_engine import remember_live_run
+    try:
+        await remember_live_run(db, running, pairs)
+    except Exception as e:
+        logger.warning(f"Could not record the live run state: {e}")
+
+
 @router.post("/stop")
 async def stop_live_trading(
     request: StopLiveTradingRequest,
-    engine: LiveTradingEngine = Depends(get_live_trading_engine)
+    engine: LiveTradingEngine = Depends(get_live_trading_engine),
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database),
 ):
     """
     Stop live trading.
     """
     try:
         await engine.stop(close_positions=request.close_positions)
-        
+        await _remember_run(db, False, {})
+
         return {
             "success": True,
             "message": "Live trading stopped",

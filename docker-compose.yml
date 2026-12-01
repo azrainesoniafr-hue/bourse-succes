@@ -13,6 +13,29 @@ services:
     networks:
       - msi-meta5-network
 
+  # Daily dump of every database (paper trades, validations, live history) to ./backups/mongodb, 7 days kept.
+  # Restore: docker exec -i trading-bot-mongodb mongorestore --gzip --archive < backups/mongodb/<file>
+  mongo-backup:
+    image: mongo:7
+    container_name: trading-bot-mongo-backup
+    restart: unless-stopped
+    depends_on:
+      - mongodb
+    volumes:
+      - ./backups/mongodb:/backups
+    networks:
+      - msi-meta5-network
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          f=/backups/mongo_$$(date -u +%Y%m%d_%H%M).archive.gz
+          if mongodump --uri=mongodb://mongodb:27017 --gzip --archive=$$f --quiet; then echo "backup ok $$f"; else echo "backup FAILED $$f"; rm -f $$f; fi
+          find /backups -name 'mongo_*.archive.gz' -mtime +7 -delete
+          sleep 86400
+        done
+
   backend:
     build:
       context: ./backend

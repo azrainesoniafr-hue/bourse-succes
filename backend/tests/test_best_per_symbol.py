@@ -79,3 +79,71 @@ def test_forward_report_leaves_out_the_best_per_symbol_account():
           "trade_excursions": Collection([])}
     report = run(forward_report(db, now=datetime(2026, 12, 1, tzinfo=timezone.utc)))
     assert [(r["strategy"], r["trades"]) for r in report["strategies"]] == [("RSI", 1)]
+
+
+def test_live_refuses_a_signal_it_cannot_close_like_paper():
+    from trading.live_trading_engine import LiveTradingEngine
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine._processed_signals = set()
+    logged = []
+
+    async def log(symbol, strategy, signal, executed, reason=None):
+        logged.append((executed, reason))
+
+    engine._log_signal = log
+    strategy = SimpleNamespace(get_name=lambda: "LONDON_BREAKOUT_XAU")
+    signal = SimpleNamespace(signal=SimpleNamespace(value="BUY"), confidence=60.0,
+                             metadata={"exit_server_time": "2026-12-01T23:00:00"})
+    assert run(engine._process_signal("XAUUSD", strategy, signal, market_data={"df": None})) is False
+    assert logged and logged[0][0] is False and "exit_server_time" in logged[0][1]
+
+
+class _Settings:
+    def __init__(self, doc):
+        self.doc, self.saved = doc, None
+
+    async def find_one(self, query):
+        return self.doc
+
+    async def update_one(self, query, update, upsert=False):
+        self.saved = update["$set"]["value"]
+
+
+def test_restart_that_stopped_live_warns_once_and_never_restarts_it():
+    from trading.live_trading_engine import warn_if_restart_stopped_live
+
+    sent = []
+
+    class Engine:
+        is_running = False
+
+        async def _send_telegram_text(self, session, text):
+            sent.append(text)
+
+    db = SimpleNamespace(user_settings=_Settings({"value": {"running": True, "pairs": {"XAUUSD": ["EMA_PULLBACK_TREND"]}}}))
+    engine = Engine()
+    assert run(warn_if_restart_stopped_live(engine, db)) is True
+    assert len(sent) == 1 and "stopped" in sent[0] and engine.is_running is False
+    assert db.user_settings.saved["running"] is False          # the next restart says nothing
+
+    quiet = SimpleNamespace(user_settings=_Settings({"value": {"running": False}}))
+    assert run(warn_if_restart_stopped_live(engine, quiet)) is False and len(sent) == 1
+
+
+def test_paper_purge_deletes_old_hold_rows_only_once_a_day():
+    from paper_trading.paper_monitor import PaperPositionMonitor
+
+    calls = []
+
+    class Logs:
+        async def delete_many(self, query):
+            calls.append(query)
+            return SimpleNamespace(deleted_count=3)
+
+    monitor = PaperPositionMonitor()
+    db = {monitor.PAPER_SIGNAL_COL: Logs()}
+    run(monitor._purge_hold_logs(db))
+    run(monitor._purge_hold_logs(db))                          # same day: nothing
+    assert len(calls) == 1 and calls[0]["signal"] == "HOLD"    # BUY/SELL rows are never deleted
+    assert set(calls[0]["timestamp"]) == {"$lt"}

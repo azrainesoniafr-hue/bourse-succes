@@ -75,9 +75,12 @@ async def lifespan(app: FastAPI):
     
     # Pre-create the live trading engine so first /start is fast
     try:
-        from trading.live_trading_engine import get_live_trading_engine
-        await get_live_trading_engine()
+        from trading.live_trading_engine import get_live_trading_engine, warn_if_restart_stopped_live
+        from database.connection import get_database as _get_db_for_live
+        _engine = await get_live_trading_engine()
         logger.info("[OK] Live trading engine pre-initialized")
+        if await warn_if_restart_stopped_live(_engine, await _get_db_for_live()):
+            logger.warning("[WARN] Live was running before this restart: it stays stopped, Telegram warned")
     except Exception as e:
         logger.warning(f"[WARN] Engine pre-init: {e}")
     
@@ -132,6 +135,8 @@ async def lifespan(app: FastAPI):
             await _val_repo.ensure_indexes()
             # Without it, reading the signal log of one paper account scans about 5M documents (13 s).
             await _val_db["paper_signal_logs"].create_index([("account_id", 1), ("timestamp", -1)])
+            # Each account's history and stats were a full scan of paper_trades, twice a page refresh.
+            await _val_db["paper_trades"].create_index([("account_id", 1), ("closed_at", -1)])
 
         _validation_scheduler = ValidationScheduler(_val_engine, _val_db)
         _validation_scheduler.start()

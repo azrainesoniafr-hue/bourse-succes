@@ -18,7 +18,7 @@ import importlib.util
 import logging
 import math
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -310,6 +310,7 @@ class PaperPositionMonitor:
                 await self._check_all_positions()
                 await self._resolve_followed(self._db)
                 await self._record_excursions(self._db)
+                await self._purge_hold_logs(self._db)
 
                 now = time.monotonic()
                 if now - self._last_signal_check >= self.SIGNAL_INTERVAL:
@@ -330,6 +331,22 @@ class PaperPositionMonitor:
     EXCURSIONS_COL = "trade_excursions"   # read by forward_test.excursion_summary
     EXCURSION_SYMBOLS = 3   # symbols a pass: the first passes read about 3 weeks of M1 bars a symbol from the bridge
     MOMENTUM_REBALANCE_COL = "paper_momentum_rebalance"  # FIX 4: track rebalance dates
+    # HOLD rows are 99 % of the log (about 115 000 a day, 7.4 M rows on 2026-12-01). BUY/SELL rows, taken or refused
+    # with their reason, are kept for good: they show whether trades are taken as they should be.
+    HOLD_LOG_DAYS = 7
+    PURGE_EVERY = 86_400   # seconds
+
+    async def _purge_hold_logs(self, db) -> None:
+        import time
+        if db is None or time.monotonic() - getattr(self, "_purged_at", -self.PURGE_EVERY) < self.PURGE_EVERY:
+            return
+        self._purged_at = time.monotonic()
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=self.HOLD_LOG_DAYS)).isoformat()
+        try:   # timestamps are ISO strings of one format: they compare in time order
+            result = await db[self.PAPER_SIGNAL_COL].delete_many({"signal": "HOLD", "timestamp": {"$lt": cutoff}})
+            logger.info(f"[PAPER] {result.deleted_count} HOLD signal rows older than {self.HOLD_LOG_DAYS} days deleted")
+        except Exception as e:
+            logger.warning(f"[PAPER] HOLD log purge failed: {e}")
 
     async def _log_paper_signal(
         self,

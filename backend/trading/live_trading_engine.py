@@ -718,7 +718,16 @@ class LiveTradingEngine:
         
         if signal_id in self._processed_signals:
             return False  # Already processed
-        
+
+        # Paper and validation close these trades at a set time or move their stop to the entry; live does neither,
+        # so it would hold them until the stop or target instead.
+        unmanaged = [k for k in ("exit_server_time", "breakeven_r") if (getattr(signal, "metadata", None) or {}).get(k)]
+        if unmanaged:
+            reason = f"Live cannot apply {' and '.join(unmanaged)} (paper and validation do): signal refused"
+            logger.warning(f"🚫 {symbol} {strategy.get_name()}: {reason}")
+            await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+            return False
+
         logger.info(
             f"📊 Signal detected: {symbol} {signal.signal.value} "
             f"from {strategy.get_name()} (confidence: {signal.confidence:.1f}%)"
@@ -1666,3 +1675,31 @@ async def get_live_trading_engine() -> LiveTradingEngine:
             )
 
     return _live_trading_engine
+
+
+# Whether live was on, kept in user_settings: live never restarts by itself (its Start arms orders), so a backend
+# restart that stops it must at least be reported.
+LIVE_RUN_KEY = "live_run"
+
+
+async def remember_live_run(db, running: bool, pairs: Dict[str, List[str]]) -> None:
+    if db is None:
+        return
+    value = {"running": running, "pairs": pairs, "at": datetime.now(timezone.utc).isoformat()}
+    await db.user_settings.update_one({"key": LIVE_RUN_KEY}, {"$set": {"key": LIVE_RUN_KEY, "value": value}},
+                                      upsert=True)
+
+
+async def warn_if_restart_stopped_live(engine: LiveTradingEngine, db) -> bool:
+    """At startup: if live was on before the restart, send one Telegram warning. Live itself stays stopped."""
+    doc = await db.user_settings.find_one({"key": LIVE_RUN_KEY}) if db is not None else None
+    value = (doc or {}).get("value") or {}
+    if not value.get("running") or engine.is_running:
+        return False
+    pairs = value.get("pairs") or {}
+    text = ("⚠️ The backend restarted while live trading was on: live is now stopped and will not restart by itself. "
+            f"It was trading {len(pairs)} symbols. Start it again from the Live page.")
+    async with aiohttp.ClientSession() as session:
+        await engine._send_telegram_text(session, text)
+    await remember_live_run(db, False, pairs)
+    return True

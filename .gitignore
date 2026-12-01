@@ -118,3 +118,9 @@ config.json
 backup/
 backtest-data/m1/raw/
 backtest-data/m1/*.csv.gz
+
+# Daily MongoDB dumps (docker-compose service mongo-backup)
+backups/
+
+# Backtest result dumps: kept on disk, not in git (2026-12-01)
+backtest-data/**/*.json

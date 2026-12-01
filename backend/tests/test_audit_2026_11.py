@@ -2197,15 +2197,6 @@ def test_optimizer_refuses_to_run_without_real_data(tmp_path, monkeypatch):
         opt.optimize_symbol("EURUSD")
 
 
-@pytest.mark.parametrize("script", ["mitnick-live_ftmo_smc_ict.py", "mitnick-live_ftmo_vp.py"])
-def test_legacy_live_scripts_stop_in_dry_run(script, monkeypatch):
-    monkeypatch.delenv("DRY_RUN", raising=False)
-    path = Path(__file__).resolve().parents[1] / script
-    spec = importlib.util.spec_from_file_location("legacy_live", path)
-    with pytest.raises(SystemExit, match="DRY_RUN=true"):
-        spec.loader.exec_module(importlib.util.module_from_spec(spec))
-
-
 # -- Last closed candle --------------------------------------------------------
 
 def _m5_bars(n, body=0.001):

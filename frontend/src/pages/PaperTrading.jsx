@@ -1382,7 +1382,6 @@ export default function PaperTrading() {
   const [accounts,            setAccounts]            = useState(lastAccounts ?? []);
   const [allPositions,        setAllPositions]        = useState([]);
   const [allTrades,           setAllTrades]           = useState([]);
-  const [comparison,          setComparison]          = useState([]);
   const [signalLogs,          setSignalLogs]          = useState([]);
   const [signalLogsLoading,   setSignalLogsLoading]   = useState(false);
   const [activeTab,           setActiveTab]           = useState("accounts");
@@ -1467,12 +1466,9 @@ export default function PaperTrading() {
         ? (accsOverride ?? (await axios.get(`${API}/accounts`)).data.accounts ?? [])
         : [{ account_id: selectedAccount }];
 
-      const all = [];
-      for (const acc of accs) {
-        const r = await axios.get(`${API}/accounts/${acc.account_id}/positions`);
-        if (r.data.success) all.push(...r.data.positions);
-      }
-      setAllPositions(all);
+      const lists = await Promise.all(accs.map((acc) => axios.get(`${API}/accounts/${acc.account_id}/positions`)
+        .then((r) => (r.data.success ? r.data.positions : [])).catch(() => [])));
+      setAllPositions(lists.flat());
     } catch { /* silent */ }
   }, [selectedAccount]);
 
@@ -1482,22 +1478,13 @@ export default function PaperTrading() {
         ? (accsOverride ?? (await axios.get(`${API}/accounts`)).data.accounts ?? [])
         : [{ account_id: selectedAccount }];
 
-      const all = [];
-      for (const acc of accs) {
-        const r = await axios.get(`${API}/accounts/${acc.account_id}/history?limit=200`);
-        if (r.data.success) all.push(...r.data.trades);
-      }
+      const lists = await Promise.all(accs.map((acc) => axios.get(`${API}/accounts/${acc.account_id}/history?limit=200`)
+        .then((r) => (r.data.success ? r.data.trades : [])).catch(() => [])));
+      const all = lists.flat();
       all.sort((a, b) => new Date(b.closed_at) - new Date(a.closed_at));
       setAllTrades(all);
     } catch { /* silent */ }
   }, [selectedAccount]);
-
-  const fetchComparison = useCallback(async () => {
-    try {
-      const res = await axios.get(`${API}/compare`);
-      if (res.data.success) setComparison(res.data.comparison);
-    } catch { /* silent */ }
-  }, []);
 
   const fetchSignals = useCallback(async () => {
     if (activeTab !== "signals") return;
@@ -1538,14 +1525,18 @@ export default function PaperTrading() {
     refreshing.current = true;
     setLoading(true);
     try {
-      // Fetch accounts first, then pass them to positions/trades to avoid triple-fetching
+      // Positions and history are read on their own tab only: on every tab they cost 2 requests an account
+      // (about 110 every 15 s). The accounts list already carries each account's open-position count.
       const accsRes = await fetchAccounts();
-      await Promise.all([fetchPositions(accsRes), fetchTrades(accsRes), fetchComparison()]);
+      await Promise.all([
+        activeTab === "positions" ? fetchPositions(accsRes) : null,
+        activeTab === "history" ? fetchTrades(accsRes) : null,
+      ]);
     } finally {
       refreshing.current = false;
       setLoading(false);
     }
-  }, [fetchAccounts, fetchPositions, fetchTrades, fetchComparison]);
+  }, [fetchAccounts, fetchPositions, fetchTrades, activeTab]);
 
   useEffect(() => { fetchAll(); const t = setInterval(fetchAll, POLL_MS); return () => clearInterval(t); }, [fetchAll]);
   useEffect(() => { fetchSignals(); const t = setInterval(fetchSignals, POLL_MS); return () => clearInterval(t); }, [fetchSignals]);
@@ -1598,13 +1589,14 @@ export default function PaperTrading() {
     0
   );
   const totalPnl     = accounts.reduce((s, a) => s + numOr(a.total_pnl, 0), 0);
+  const openCount    = accounts.reduce((s, a) => s + numOr(a.open_positions, 0), 0);
   const avgWR        = accounts.length
     ? formatFixed(accounts.reduce((s, a) => s + numOr(a.win_rate, 0), 0) / accounts.length, 1, "0.0")
     : "—";
 
   const tabs = [
     { id: "accounts",    label: "Accounts",                      icon: FlaskConical },
-    { id: "positions",   label: `Open (${allPositions.length})`, icon: Activity },
+    { id: "positions",   label: `Open (${openCount})`,           icon: Activity },
     { id: "history",     label: "History",                       icon: BarChart3 },
     { id: "signals",     label: "Signals",                       icon: Zap },
     { id: "comparison",  label: "Comparison",                    icon: TrendingUp },
@@ -1662,7 +1654,7 @@ export default function PaperTrading() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <StatCard label="Total Virtual Balance" value={`$${totalBalance.toFixed(2)}`}                                 icon={DollarSign}                             color="blue"    />
         <StatCard label="Total P&L"             value={`${pnlPrefix(totalPnl)}$${Math.abs(totalPnl).toFixed(2)}`}    icon={totalPnl >= 0 ? TrendingUp : TrendingDown} color={totalPnl >= 0 ? "emerald" : "red"} />
-        <StatCard label="Open Positions"        value={allPositions.length}                                           icon={Activity}                               color="cyan"    />
+        <StatCard label="Open Positions"        value={openCount}                                        icon={Activity}                               color="cyan"    />
         <StatCard label="Avg Win Rate"          value={`${avgWR}%`}                                                   icon={Target}                                 color="yellow"  />
       </div>
 
@@ -1837,7 +1829,7 @@ export default function PaperTrading() {
 
           {/* COMPARISON */}
           {activeTab === "comparison" && (
-            <ComparisonTable data={comparison} />
+            <ComparisonTable data={accounts} />
           )}
 
           {/* PERFORMANCE */}
