@@ -308,7 +308,7 @@ class StrategyFactory:
             "ICT_KILLZONE_JUDAS":  ["M15", "H4", "M5"],
             "TREND_RSI_PULLBACK":  ["M15", "H4"],
         }
-        return tf_map.get(strategy_name, ["M15"])
+        return tf_map.get(strategy_name) or tf_map.get(cls.base_name(strategy_name), ["M15"])
 
     _RUNTIME_BAR_COUNTS: Dict[str, int] = {
         "M5": 300,
@@ -325,11 +325,17 @@ class StrategyFactory:
         """Resolve UI/API aliases to the registered canonical name."""
         return cls._ALIASES.get(strategy_name, strategy_name)
 
+    @staticmethod
+    def base_name(strategy_name: str) -> str:
+        """The strategy a strategy_lab variant (NAME__hash) or CHALOM copy (NAME_CHALOM_SYMBOL) was made from: they
+        get its bars, precomputations and special cases, wherever those are keyed by name."""
+        return strategy_name.split("__")[0].split("_CHALOM_")[0]
+
     @classmethod
     def get_runtime_spec(cls, strategy_name: str) -> Dict[str, Any]:
         """Return the canonical runtime requirements for a strategy."""
         resolved_name = cls.resolve_name(strategy_name)
-        raw = cls._RUNTIME_SPECS.get(resolved_name, {})
+        raw = cls._RUNTIME_SPECS.get(resolved_name) or cls._RUNTIME_SPECS.get(cls.base_name(resolved_name), {})
 
         basket = raw.get("basket")
         smt = raw.get("smt")
@@ -412,16 +418,22 @@ class StrategyFactory:
                 except Exception as exc:
                     logger.debug("Daily state scan skipped for %s: %s", info.name, exc)
                     continue
-                for name in ("_daily_signals", "_daily_traded"):
-                    if hasattr(mod, name):
-                        scoped = _SimulationScoped(getattr(mod, name))
-                        setattr(mod, name, scoped)
-                        dicts.append(scoped)
-                daily_state = getattr(mod, "_DailyState", None)
-                if daily_state is not None and hasattr(daily_state, "_data"):
-                    daily_state._data = _SimulationScoped(daily_state._data)
-                    dicts.append(daily_state._data)
+                cls.scope_module(mod, dicts)
             cls._daily_state_dicts = dicts
+
+    @classmethod
+    def scope_module(cls, mod, dicts: Optional[List[MutableMapping]] = None) -> None:
+        """Simulation views of one module's daily counters. strategy_lab loads its variants after the scan above."""
+        dicts = cls._daily_state_dicts if dicts is None else dicts
+        for name in ("_daily_signals", "_daily_traded"):
+            if hasattr(mod, name):
+                scoped = _SimulationScoped(getattr(mod, name))
+                setattr(mod, name, scoped)
+                dicts.append(scoped)
+        daily_state = getattr(mod, "_DailyState", None)
+        if daily_state is not None and hasattr(daily_state, "_data"):
+            daily_state._data = _SimulationScoped(daily_state._data)
+            dicts.append(daily_state._data)
 
     @classmethod
     def reset_strategy_daily_state(cls) -> None:

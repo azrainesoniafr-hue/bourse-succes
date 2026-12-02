@@ -25,6 +25,7 @@ except ImportError:   # Windows checkout: the backend and the tests run on Linux
     fcntl = None
 
 REGISTRY_DIR = Path(__file__).with_name("registry")
+TUNE_DIR = Path(__file__).with_name("tune")   # strategy_lab.tune's results, one file per bot strategy
 
 STATUSES = ("to_clarify", "candidate", "rejected", "validated", "forward", "paper")
 NEW_VERSION_STATUSES = ("to_clarify", "candidate")
@@ -129,9 +130,14 @@ def all_records() -> List[Dict[str, Any]]:
 
 
 def trials_total(records: Optional[List[Dict[str, Any]]] = None) -> int:
-    """Every trial the lab has made (one setting on one market), from the verdicts' details."""
-    return sum(int(h["details"].get("trials", 0)) for r in (all_records() if records is None else records)
-               for h in r["history"])
+    """Every trial the lab has made (one setting on one market), from the verdicts' details. Without records: the
+    sheets' and the tuning of the bot's own strategies (strategy_lab/tune/)."""
+    sheets = sum(int(h["details"].get("trials", 0)) for r in (all_records() if records is None else records)
+                 for h in r["history"])
+    if records is not None or not TUNE_DIR.exists():
+        return sheets
+    return sheets + sum(int(h.get("trials", 0)) for p in TUNE_DIR.glob("*.json")
+                        for h in json.loads(p.read_text(encoding="utf-8"))["history"])
 
 
 def submit(sheet: Dict[str, Any], status: str, reason: str) -> Dict[str, Any]:

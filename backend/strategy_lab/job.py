@@ -27,16 +27,17 @@ logger = logging.getLogger("strategy_lab.job")
 SLOT_LENGTH = timedelta(hours=13, minutes=30)   # Saturday 12:00 to Sunday 01:30 UTC
 JUDGE_TIMEOUT = 3600       # the validator's controls on each market and the final period
 JUDGE_MIN_TIME = 600       # not started with less left before the deadline
+TUNE_TIMEOUT = 72 * 3600   # one strategy on one symbol: hundreds of settings for the slow ones; saved as it goes
 ORDER = {"paper": 0, "forward": 1, "validated": 2, "candidate": 3, "to_clarify": 4, "rejected": 5}
 
-_progress: Dict[str, Any] = {"running": False, "current": "", "done": 0, "total": 0, "started_at": None,
+_progress: Dict[str, Any] = {"running": False, "kind": None, "current": "", "done": 0, "total": 0, "started_at": None,
                              "deadline": None, "finished": [], "errors": []}
 _lanes: List["_LabProcess"] = []
 
 
 def _lab_worker(tasks, results, progress) -> None:
     """Child process: lab jobs one after the other. A job: (strategy, JSON of {"kind": "simulate", "setting",
-    "symbol"} or {"kind": "judge", "family"})."""
+    "symbol"}, {"kind": "judge", "family"} or {"kind": "tune", "symbol", "family"})."""
     try:   # short of memory, the kernel kills a lab lane, not MongoDB or the backend running paper and live
         with open("/proc/self/oom_score_adj", "w") as fh:
             fh.write("1000")
@@ -54,6 +55,9 @@ def _lab_worker(tasks, results, progress) -> None:
             if payload["kind"] == "simulate":
                 param_search.simulate_one(validator, registry.load(name), payload["setting"], payload["symbol"])
                 results.put(("ok", {}))
+            elif payload["kind"] == "tune":
+                from . import tune
+                results.put(("ok", tune.run_unit(name, payload["symbol"], payload["family"])))
             else:
                 results.put(("ok", param_search.run(name, payload["family"])))
         except Exception as exc:
@@ -162,7 +166,7 @@ async def run_all(db, names: Optional[List[str]] = None, until: Optional[datetim
         return
     now = datetime.now(timezone.utc)
     until = until or deadline(now)
-    _progress.update(running=True, current="", done=0, total=0, started_at=now.isoformat(timespec="seconds"),
+    _progress.update(running=True, kind="sheets", current="", done=0, total=0, started_at=now.isoformat(timespec="seconds"),
                      deadline=until.isoformat(timespec="seconds"), finished=[], errors=[])
     try:
         family = await family_p_values(db, disabled_csv) if db is not None else []
@@ -170,6 +174,52 @@ async def run_all(db, names: Optional[List[str]] = None, until: Optional[datetim
             if record["status"] == "candidate" and (not names or record["name"] in names) and _may_go_on(until):
                 await _search(record, family, until)
     finally:
+        _progress.update(running=False, current="")
+
+
+async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
+    """Tune the named bot strategies on every symbol, until done (owner: it may run day and night). A new search
+    waits while the nightly validation runs. Lanes keep their symbols, so a child holds the bars of a few only."""
+    from strategy_validation.validation_engine import SYMBOLS
+    from . import tune
+
+    if _progress["running"]:
+        logger.info("[Lab] tuning not started: a lab run is in progress")
+        return
+    now = datetime.now(timezone.utc)
+    _progress.update(running=True, kind="tune", current="", done=0, total=0,
+                     started_at=now.isoformat(timespec="seconds"), deadline=None, finished=[], errors=[])
+    try:
+        family = await family_p_values(db, disabled_csv) if db is not None else []
+        units = [(n, s) for n in names for s in SYMBOLS if not tune.done(n, s)]
+        _progress["total"] = len(units)
+        n = max(1, min(lane_count(len(SYMBOLS)), len(units) or 1))
+        _lanes[:] = [_LabProcess() for _ in range(n)]
+
+        async def lane(k: int) -> None:
+            for name, symbol in [u for u in units if SYMBOLS.index(u[1]) % n == k]:
+                while _progress["running"] and ValidationEngine.get_progress()["running"]:
+                    _progress["current"] = "waiting for the nightly validation to finish"
+                    await asyncio.sleep(60)
+                if not _progress["running"]:
+                    return
+                _progress["current"] = f"{name} on {symbol}"
+                try:
+                    out = await _lanes[k].run(name, json.dumps({"kind": "tune", "symbol": symbol, "family": family}),
+                                              TUNE_TIMEOUT)
+                    if out.get("copy"):
+                        tune.import_copy(out["copy"])   # paper, live and best_per_symbol see it at once
+                    _progress["finished"].append({"name": name, "symbol": symbol, "status": out.get("status"),
+                                                  "reason": out.get("reason")})
+                except Exception as exc:
+                    _progress["errors"].append(f"{name} on {symbol}: {type(exc).__name__} {exc}")
+                _progress["done"] += 1
+
+        await asyncio.gather(*(lane(k) for k in range(n)))
+    finally:
+        for p in _lanes:
+            p.stop()
+        _lanes.clear()
         _progress.update(running=False, current="")
 
 

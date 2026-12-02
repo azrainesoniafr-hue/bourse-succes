@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from config.settings import get_settings
 from database.connection import get_database
-from strategy_lab import ingest, job
+from strategy_lab import ingest, job, tune
 from strategy_validation.validation_engine import ValidationEngine
 
 router = APIRouter(prefix="/strategy-lab", tags=["Strategy Lab"])
@@ -60,3 +60,27 @@ async def lab_status():
 async def lab_leaderboard():
     rows = await asyncio.to_thread(job.leaderboard)
     return {"strategies": rows, "lab_trials": sum(r["trials"] for r in rows)}
+
+
+# ── tuning of the bot's own strategies (strategy_lab.tune) ────────────────────
+
+@router.get("/tune/options", summary="Bot strategies the tuning can search, with their parameters")
+async def tune_options():
+    return {"strategies": await asyncio.to_thread(tune.options)}
+
+
+@router.post("/tune/run", summary="Tune the chosen bot strategies on every symbol, in the background")
+async def tune_run(body: LabRunRequest, background_tasks: BackgroundTasks, db=Depends(get_database)):
+    if job.progress()["running"]:
+        return {"status": "already_running", "progress": job.progress()}
+    usable = {o["name"] for o in await asyncio.to_thread(tune.options) if o["usable"]}
+    names = [n for n in (body.strategies or []) if n in usable]
+    if not names:
+        return {"status": "nothing_to_run", "message": "Choose at least one strategy whose parameters apply"}
+    background_tasks.add_task(job.run_tune, db, names, get_settings().live_disabled_strategies)
+    return {"status": "started", "strategies": names}
+
+
+@router.get("/tune/results", summary="Tuning verdicts by strategy and symbol")
+async def tune_results():
+    return {"results": await asyncio.to_thread(tune.results)}

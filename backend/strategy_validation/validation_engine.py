@@ -124,6 +124,14 @@ def lane_count(n_symbols: int, cores: Optional[int] = None, available: Optional[
     return n
 
 
+def chalom_pairs() -> List[tuple]:
+    """(copy, symbol) of every registered CHALOM copy (strategy_lab.tune) but those of slow strategies."""
+    by_tag = {s.upper().replace(".", "_"): s for s in SYMBOLS}
+    return [(n, by_tag[n.split("_CHALOM_", 1)[1]]) for n in sorted(StrategyFactory.list_strategies())
+            if "_CHALOM_" in n and n.split("_CHALOM_", 1)[1] in by_tag
+            and StrategyFactory.base_name(n) not in SLOW_STRATEGIES]
+
+
 def get_validation_strategies() -> List[str]:
     """Return the normalized list of strategy names exposed by validation APIs/UI."""
     return list(STRATEGIES)
@@ -277,6 +285,8 @@ class ValidationEngine:
         strat_list = strategies if strategies else [s for s in STRATEGIES if s not in SLOW_STRATEGIES]
         sym_list   = symbols   if symbols   else SYMBOLS
         combos     = [(s, sym) for s in strat_list for sym in sym_list]
+        if not strategies:   # strategy_lab: each CHALOM copy, on the one symbol it was made for
+            combos += [pair for pair in chalom_pairs() if pair[1] in sym_list]
 
         ValidationEngine._progress.update({
             "total":       len(combos),
@@ -308,7 +318,7 @@ class ValidationEngine:
 
                 current[lane], pcts[lane] = f"{strategy_name} × {symbol}", 0
                 ValidationEngine._progress["current"] = " | ".join(current[k] for k in sorted(current))
-                timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
+                timeout = SLOW_TEST_TIMEOUT if StrategyFactory.base_name(strategy_name) in SLOW_STRATEGIES else PER_TEST_TIMEOUT
                 try:
                     result = await runner.run(strategy_name, symbol, timeout, lambda pct: _bar_progress(lane, pct))
                     results.append(result)

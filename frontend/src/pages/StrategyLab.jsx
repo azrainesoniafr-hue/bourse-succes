@@ -68,6 +68,104 @@ function Details({ row }) {
   );
 }
 
+const TUNE_STYLE = { copied: "bg-emerald-700 text-white", rejected: "bg-red-800 text-white", kept: "bg-slate-600 text-white" };
+
+// Tuning of the bot's own strategies: one setting a symbol; a winner becomes a CHALOM copy, the original untouched.
+function TuneSection({ running, kind, onStarted }) {
+  const [options, setOptions] = useState([]);
+  const [results, setResults] = useState([]);
+  const [chosen, setChosen] = useState({});
+
+  const load = useCallback(async () => {
+    try {
+      const [o, r] = await Promise.all([axios.get(`${API}/tune/options`), axios.get(`${API}/tune/results`)]);
+      setOptions(o.data.strategies || []);
+      setResults(r.data.results || []);
+    } catch (e) {
+      toast.error(`Tuning data unavailable: ${e.message}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, running && kind === "tune" ? 15000 : 60000);
+    return () => clearInterval(id);
+  }, [load, running, kind]);
+
+  const usable = options.filter((o) => o.usable);
+  const picked = usable.filter((o) => chosen[o.name]).map((o) => o.name);
+
+  const start = async () => {
+    try {
+      const { data } = await axios.post(`${API}/tune/run`, { strategies: picked });
+      toast.info(`Tuning: ${data.status}${data.message ? ` — ${data.message}` : ""}`);
+      onStarted();
+    } catch (e) {
+      toast.error(`Tuning failed to start: ${e.message}`);
+    }
+  };
+
+  return (
+    <Card className="bg-slate-900/50 border-white/10">
+      <CardHeader>
+        <CardTitle className="text-white text-base">Tune the bot's strategies (CHALOM copies)</CardTitle>
+        <p className="text-sm text-slate-400">
+          Each strategy is searched symbol by symbol, one parameter at a time until nothing improves, then judged by
+          walk-forward, plateau, costs x1.5, Deflated Sharpe and Benjamini-Hochberg over every setting tried, random
+          entries and the final period once. A better setting becomes NAME_CHALOM_SYMBOL; the original file is never
+          changed. Copies join the nightly validation and the best strategy per symbol.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4 text-sm">
+        <div className="flex gap-2 flex-wrap">
+          <Button variant="outline" onClick={() => setChosen(Object.fromEntries(usable.map((o) => [o.name, true])))}>Choose all</Button>
+          <Button variant="outline" onClick={() => setChosen({})}>None</Button>
+          <Button onClick={start} disabled={running || picked.length === 0}>
+            <Play className="w-4 h-4 mr-1" />Tune {picked.length} strateg{picked.length === 1 ? "y" : "ies"}
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+          {options.map((o) => (
+            <label key={o.name} title={[o.note, ...o.left_out].filter(Boolean).join("\n")}
+                   className={`flex items-start gap-2 p-2 rounded border border-white/10 ${o.usable ? "cursor-pointer hover:bg-white/5" : "opacity-50"}`}>
+              <input type="checkbox" disabled={!o.usable} checked={!!chosen[o.name]}
+                     onChange={(e) => setChosen((c) => ({ ...c, [o.name]: e.target.checked }))} className="mt-1" />
+              <span>
+                <span className="text-white">{o.name}</span>
+                <span className="text-slate-500"> · {o.params.length} parameters · {o.done}/18 symbols done</span>
+                {o.left_out.length > 0 && <span className="block text-amber-400 text-xs">{o.left_out.length} parameter(s) left out (hover for why)</span>}
+              </span>
+            </label>
+          ))}
+        </div>
+        {results.length > 0 && (
+          <table className="w-full text-xs">
+            <thead className="text-slate-400">
+              <tr className="text-left"><th>Strategy</th><th>Symbol</th><th>Result</th><th>Setting found</th>
+                <th className="text-right">Test trades</th><th className="text-right">Test % / own %</th>
+                <th className="text-right">Settings tried</th><th className="pl-3">Reason</th></tr>
+            </thead>
+            <tbody>
+              {results.map((r) => (
+                <tr key={`${r.strategy}-${r.symbol}`} className="border-t border-white/10 align-top">
+                  <td className="py-1 text-white">{r.strategy}</td>
+                  <td>{r.symbol}</td>
+                  <td><Badge className={TUNE_STYLE[r.status] || "bg-slate-700 text-white"}>{r.status}</Badge></td>
+                  <td className="text-slate-300">{r.status === "kept" ? "file's own" : r.setting}</td>
+                  <td className="text-right">{r.test_trades ?? "—"}</td>
+                  <td className="text-right">{fmt(r.test_mean_pct)} / {fmt(r.own_mean_pct)}</td>
+                  <td className="text-right">{r.trials}</td>
+                  <td className="pl-3 text-slate-300">{r.copy ? <b className="text-emerald-400">{r.copy}</b> : r.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function StrategyLab() {
   const [rows, setRows] = useState([]);
   const [trials, setTrials] = useState(0);
@@ -132,8 +230,14 @@ export default function StrategyLab() {
         <CardContent className="text-sm text-slate-300 space-y-1">
           {status?.running ? (
             <>
-              <div>Running: {status.current || "starting"} — {status.done}/{status.total} simulations</div>
-              <div className="text-slate-500">Stops starting work at {status.deadline} (before the nightly validation)</div>
+              <div>
+                Running{status.kind === "tune" ? " (tuning)" : ""}: {status.current || "starting"} — {status.done}/{status.total}{" "}
+                {status.kind === "tune" ? "strategy x symbol searches" : "simulations"}
+              </div>
+              <div className="text-slate-500">
+                {status.deadline ? `Stops starting work at ${status.deadline} (before the nightly validation)`
+                  : "Runs until done; waits while the nightly validation runs"}
+              </div>
             </>
           ) : (
             <div>
@@ -148,6 +252,8 @@ export default function StrategyLab() {
           {(status?.errors || []).map((e, i) => <div key={i} className="text-red-400">{e}</div>)}
         </CardContent>
       </Card>
+
+      <TuneSection running={!!status?.running} kind={status?.kind} onStarted={load} />
 
       <Card className="bg-slate-900/50 border-white/10">
         <CardHeader><CardTitle className="text-white text-base">Strategies ({rows.length})</CardTitle></CardHeader>

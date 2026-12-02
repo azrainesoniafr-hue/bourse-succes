@@ -758,9 +758,11 @@ def test_deflated_sharpe_rewards_edge_and_punishes_many_trials():
 def test_trial_count_counts_every_trial_ever_made():
     """Discord study, 2026-11-26: the Deflated Sharpe counts the research's trials too, not only tonight's pairs."""
     from strategy_validation.validation_engine import STRATEGIES, SYMBOLS
+    from strategy_lab import registry
     from strategy_validation.validator import N_VALIDATION_TRIALS, RESEARCH_TRIALS
     assert RESEARCH_TRIALS >= 5_560
-    assert N_VALIDATION_TRIALS == RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS)
+    # and the strategy lab's settings (owner, 2026-12-01), as many as its registry holds when the module loads
+    assert N_VALIDATION_TRIALS == RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS) + registry.trials_total()
 
 
 def test_night_validates_every_live_symbol_in_two_lanes_of_their_own():

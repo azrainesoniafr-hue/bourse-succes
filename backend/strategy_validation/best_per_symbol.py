@@ -55,7 +55,7 @@ def best_per_symbol(validations: Iterable[Dict[str, Any]], available: Iterable[s
 
 def live_available_strategies(disabled_csv: str) -> List[str]:
     disabled = {s.strip() for s in disabled_csv.split(",") if s.strip()}
-    return [name for name in StrategyFactory.list_strategies() if name not in disabled]
+    return [name for name in StrategyFactory.list_strategies() if StrategyFactory.base_name(name) not in disabled]
 
 
 async def load_best_per_symbol(db, disabled_csv: str) -> Dict[str, Any]:

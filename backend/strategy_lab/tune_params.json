@@ -1,0 +1,2528 @@
+{
+ "ASIAN_RANGE_BREAKOUT": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     50,
+     55,
+     60,
+     65,
+     70,
+     75
+    ],
+    "why": "Confidence floor; base 55 + H4 alignment + range and RR bonuses."
+   },
+   "max_daily_signals": {
+    "const": "MAX_DAILY_SIGNALS",
+    "values": [
+     1,
+     2,
+     3,
+     4,
+     6
+    ],
+    "why": "Signals per day, shared across all symbols."
+   },
+   "asian_start_hour": {
+    "line": "(df.index.hour >= 1)",
+    "old": "1",
+    "values": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "why": "First server hour of the Asian range."
+   },
+   "asian_end_hour": {
+    "line": "(df.index.hour < 9)",
+    "old": "9",
+    "values": [
+     7,
+     8,
+     9,
+     10
+    ],
+    "why": "Server hour the Asian range stops (exclusive)."
+   },
+   "window_start_hour": {
+    "line": "if not (8 * 60 + 45",
+    "old": "8",
+    "values": [
+     7,
+     8,
+     9,
+     10
+    ],
+    "why": "Hour of the entry window start (minute stays 45)."
+   },
+   "window_end_hour": {
+    "line": "<= 12 * 60 + 0",
+    "old": "12",
+    "values": [
+     11,
+     12,
+     13,
+     14,
+     16
+    ],
+    "why": "Hour the entry window closes."
+   },
+   "breakout_buf_atr": {
+    "line": "buf = atr_val * 0.15",
+    "old": "0.15",
+    "values": [
+     0.05,
+     0.1,
+     0.15,
+     0.25,
+     0.35
+    ],
+    "why": "ATR multiple the close must clear beyond the range to count as a breakout."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":    {\"pip\": 0.0001, \"min_range_pips\": 15,  \"min_rr\": 2.5",
+     "\"GBPUSD\":    {\"pip\": 0.0001, \"min_range_pips\": 18,  \"min_rr\": 2.5",
+     "\"USDJPY\":    {\"pip\": 0.01,   \"min_range_pips\": 15,  \"min_rr\": 2.5",
+     "\"GBPJPY\":    {\"pip\": 0.01,   \"min_range_pips\": 25,  \"min_rr\": 2.5",
+     "\"EURJPY\":    {\"pip\": 0.01,   \"min_range_pips\": 20,  \"min_rr\": 2.5",
+     "\"XAUUSD\":    {\"pip\": 0.1,    \"min_range_pips\": 150, \"min_rr\": 2.5",
+     "\"AUDUSD\":    {\"pip\": 0.0001, \"min_range_pips\": 12,  \"min_rr\": 2.5",
+     "_DEFAULT_CFG: Dict[str, Any] = {\"pip\": 0.0001, \"min_range_pips\": 15, \"min_rr\": 2.5"
+    ],
+    "old": "2.5",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Minimum target in R (TP = max of H4 swing and this)."
+   }
+  },
+  "note": "Daily cap is one counter for all symbols. Stop buffer and min range differ per symbol, left out."
+ },
+ "BB_SQUEEZE_SCALPING": {
+  "params": {
+   "squeeze_ratio": {
+    "const": "SQUEEZE_RATIO",
+    "values": [
+     0.5,
+     0.55,
+     0.65,
+     0.75,
+     0.85
+    ],
+    "why": "Recent min band width must be below this fraction of the mean width."
+   },
+   "expansion_ratio": {
+    "const": "EXPANSION_RATIO",
+    "values": [
+     1.0,
+     1.02,
+     1.04,
+     1.08,
+     1.12
+    ],
+    "why": "Band width growth vs previous bar required to enter."
+   },
+   "sl_atr_mult": {
+    "const": "SL_ATR_MULT",
+    "values": [
+     0.5,
+     0.75,
+     1.0,
+     1.5,
+     2.0
+    ],
+    "why": "Stop distance in ATR of the working frame (M5 when given)."
+   },
+   "tp_atr_mult": {
+    "const": "TP_ATR_MULT",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     3.0,
+     4.0
+    ],
+    "why": "Target distance in ATR."
+   },
+   "bb_period": {
+    "const": "BB_PERIOD",
+    "values": [
+     14,
+     20,
+     30,
+     40
+    ],
+    "why": "Bollinger period."
+   },
+   "bb_std": {
+    "const": "BB_STD",
+    "values": [
+     1.5,
+     1.8,
+     2.0,
+     2.2,
+     2.5
+    ],
+    "why": "Bollinger band width in standard deviations."
+   },
+   "squeeze_lookback": {
+    "const": "SQUEEZE_LOOKBACK",
+    "values": [
+     10,
+     20,
+     30,
+     50
+    ],
+    "why": "Bars over which the squeeze reference width and minimum are taken."
+   },
+   "min_conf": {
+    "const": "MIN_CONF",
+    "values": [
+     45,
+     52,
+     58,
+     64,
+     70
+    ],
+    "why": "Score floor (40 + squeeze depth + H4 alignment + high-vol bonus + 5)."
+   }
+  },
+  "note": "Runs on M5 when df_m5 is passed (the validator passes it). The H4 low-volatility gate lives in volatility_regime_filter.py."
+ },
+ "CHOON_SCALP": {
+  "params": {
+   "sl_pips": {
+    "const": "SL_PIPS",
+    "values": [
+     6,
+     8,
+     12,
+     16,
+     20,
+     25
+    ],
+    "why": "Fixed stop distance in pips."
+   },
+   "tp_pips": {
+    "const": "TP_PIPS",
+    "values": [
+     6,
+     8,
+     12,
+     16,
+     20,
+     25
+    ],
+    "why": "Fixed target distance in pips."
+   },
+   "sr_tol_pips": {
+    "const": "SR_TOL_PIPS",
+    "values": [
+     3,
+     5,
+     8,
+     12
+    ],
+    "why": "Distance to a support/resistance level for a trade."
+   },
+   "max_daily_trades": {
+    "const": "MAX_DAILY_TRADES",
+    "values": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "why": "Signals per symbol per day."
+   },
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     60,
+     80,
+     85,
+     90
+    ],
+    "why": "Confidence floor; 85 requires the bounce candle."
+   },
+   "bb_k": {
+    "line": "k=2.0)",
+    "old": "2.0",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Bollinger band width price must touch on M5."
+   },
+   "rsi_div_lookback": {
+    "line": "direction, lb=12)",
+    "old": "12",
+    "values": [
+     6,
+     8,
+     12,
+     16,
+     20
+    ],
+    "why": "M5 bars in the RSI divergence window."
+   },
+   "h1_ema_period": {
+    "line": "_ema(h1[\"close\"], 20)",
+    "old": "20",
+    "values": [
+     10,
+     20,
+     34,
+     50
+    ],
+    "why": "H1 EMA period giving the long/short bias."
+   }
+  },
+  "note": "Needs df_h1 and df_m5. SL/TP are the same pip count on every symbol."
+ },
+ "EMA_PULLBACK_TREND": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     62,
+     66,
+     70,
+     74,
+     78
+    ],
+    "why": "Confidence floor; with an M5 reversal the score is 65-87."
+   },
+   "max_daily_signals": {
+    "const": "MAX_DAILY_SIGNALS",
+    "values": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "why": "Signals per symbol per day."
+   },
+   "session_start_hour": {
+    "line": "if not (8 <= hour",
+    "old": "8",
+    "values": [
+     6,
+     7,
+     8,
+     9,
+     10
+    ],
+    "why": "First server hour entries are allowed."
+   },
+   "session_end_hour": {
+    "line": "<= hour < 21)",
+    "old": "21",
+    "values": [
+     17,
+     19,
+     21,
+     23
+    ],
+    "why": "Server hour entries stop (exclusive)."
+   },
+   "sl_atr_mult": {
+    "line": "sl_buf = atr_h4 * 1.5",
+    "old": "1.5",
+    "values": [
+     0.5,
+     1.0,
+     1.5,
+     2.0,
+     2.5
+    ],
+    "why": "Stop = H4 EMA50 minus/plus this many H4 ATR."
+   },
+   "zone_tol_frac": {
+    "line": "abs(ema20 - ema50) * 0.3",
+    "old": "0.3",
+    "values": [
+     0.1,
+     0.2,
+     0.3,
+     0.5,
+     0.75
+    ],
+    "why": "Pullback zone tolerance as a fraction of the EMA20-EMA50 gap."
+   },
+   "zone_floor_pct": {
+    "line": "pip_floor = abs(ema20) * 0.0008",
+    "old": "0.0008",
+    "values": [
+     0.0003,
+     0.0005,
+     0.0008,
+     0.0012,
+     0.0016
+    ],
+    "why": "Minimum pullback zone tolerance as a fraction of price."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 12,  \"min_rr\": 2.5",
+     "\"GBPUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 12,  \"min_rr\": 2.5",
+     "\"USDJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 12,  \"min_rr\": 2.5",
+     "\"GBPJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 20,  \"min_rr\": 2.5",
+     "\"EURJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 15,  \"min_rr\": 2.5",
+     "\"XAUUSD\":     {\"pip\": 0.1,    \"min_sl_pips\": 40,  \"min_rr\": 2.5",
+     "\"XAGUSD\":     {\"pip\": 0.01,   \"min_sl_pips\": 25,  \"min_rr\": 2.5",
+     "\"US30.CASH\":  {\"pip\": 1.0,    \"min_sl_pips\": 50,  \"min_rr\": 2.5",
+     "\"US30\":       {\"pip\": 1.0,    \"min_sl_pips\": 50,  \"min_rr\": 2.5",
+     "\"AUDUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 12,  \"min_rr\": 2.5",
+     "\"US100.CASH\": {\"pip\": 1.0,    \"min_sl_pips\": 30,  \"min_rr\": 2.5",
+     "\"US100\":      {\"pip\": 1.0,    \"min_sl_pips\": 30,  \"min_rr\": 2.5",
+     "\"US500.CASH\": {\"pip\": 1.0,    \"min_sl_pips\": 20,  \"min_rr\": 2.5",
+     "\"US500\":      {\"pip\": 1.0,    \"min_sl_pips\": 20,  \"min_rr\": 2.5",
+     "\"NZDUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 10,  \"min_rr\": 2.5",
+     "\"BTCUSD\":     {\"pip\": 1.0,    \"min_sl_pips\": 200, \"min_rr\": 2.5",
+     "_DEFAULT_CFG: Dict[str, Any] = {\"pip\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.5"
+    ],
+    "old": "2.5",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Minimum target in R (TP = max of H4 swing and this)."
+   }
+  },
+  "note": "Needs df_m5. The ADX threshold differs per symbol in SYMBOL_CONFIGS, left out."
+ },
+ "ICHIMOKU_XAU_H1": {
+  "params": {
+   "tenkan": {
+    "const": "TENKAN",
+    "values": [
+     6,
+     7,
+     9,
+     12
+    ],
+    "why": "Tenkan (fast) mid-range length on H1."
+   },
+   "kijun": {
+    "const": "KIJUN",
+    "values": [
+     20,
+     26,
+     30,
+     40
+    ],
+    "why": "Kijun length; also the lookback of the swing stop."
+   },
+   "senkou_b": {
+    "const": "SENKOU_B",
+    "values": [
+     44,
+     52,
+     60,
+     78
+    ],
+    "why": "Senkou span B length (cloud)."
+   },
+   "shift": {
+    "const": "SHIFT",
+    "values": [
+     13,
+     20,
+     26,
+     30
+    ],
+    "why": "Cloud displacement and the past-close comparison lag."
+   },
+   "rr": {
+    "const": "RR",
+    "values": [
+     2.0,
+     3.0,
+     5.0,
+     10.0,
+     20.0
+    ],
+    "why": "Target in R; outside paper it is the only exit besides the stop."
+   },
+   "max_daily": {
+    "const": "MAX_DAILY",
+    "values": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "why": "Signals allowed per day."
+   }
+  },
+  "note": "Gold only, H1 frame. The Tenkan/Kijun re-cross exit is applied only by paper: validation exits on stop or RR target."
+ },
+ "ICT_KILLZONE_JUDAS": {
+  "params": {
+   "max_signals_per_day": {
+    "const": "MAX_SIGNALS_PER_DAY",
+    "values": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "why": "Signals per symbol per day."
+   },
+   "mss_pivot_lookback": {
+    "line": "sweep_idx - 10):sweep_idx]",
+    "old": "10",
+    "values": [
+     5,
+     8,
+     10,
+     15,
+     20
+    ],
+    "why": "M5 bars before the sweep whose extreme the close must break for the MSS."
+   },
+   "disp_atr_mult": {
+    "line": "int(mss[\"index\"]), atr_mult=1.2)",
+    "old": "1.2",
+    "values": [
+     0.8,
+     1.0,
+     1.2,
+     1.5,
+     2.0
+    ],
+    "why": "Displacement candle body needed after the MSS, in M5 ATR."
+   },
+   "disp_window_bars": {
+    "line": "mss_idx + 8)",
+    "old": "8",
+    "values": [
+     4,
+     6,
+     8,
+     12,
+     16
+    ],
+    "why": "M5 bars after the MSS allowed for the displacement candle."
+   },
+   "fvg_retest_tol": {
+    "line": "fvg_tol = (fvg[\"high\"] - fvg[\"low\"]) * 0.2",
+    "old": "0.2",
+    "values": [
+     0.1,
+     0.2,
+     0.35,
+     0.5
+    ],
+    "why": "Tolerance around the FVG, as a fraction of its height, to count as a retest."
+   },
+   "ote_shallow": {
+    "line": [
+     "ote_low = mss_level + move * 0.62",
+     "ote_high = mss_level - move * 0.62"
+    ],
+    "old": "0.62",
+    "values": [
+     0.5,
+     0.55,
+     0.62,
+     0.68
+    ],
+    "why": "Shallow edge of the OTE retracement zone."
+   },
+   "ote_deep": {
+    "line": [
+     "ote_high = mss_level + move * 0.79",
+     "ote_low = mss_level - move * 0.79"
+    ],
+    "old": "0.79",
+    "values": [
+     0.72,
+     0.79,
+     0.86,
+     0.95
+    ],
+    "why": "Deep edge of the OTE retracement zone."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\": {\"pip\": 0.0001, \"sl_buffer\": 0.0005, \"min_sl_pips\": 10, \"rr\": 2.5",
+     "\"USDJPY\": {\"pip\": 0.01, \"sl_buffer\": 0.05, \"min_sl_pips\": 10, \"rr\": 2.5",
+     "\"XAUUSD\": {\"pip\": 0.1, \"sl_buffer\": 2.0, \"min_sl_pips\": 25, \"rr\": 2.5",
+     "\"XAGUSD\": {\"pip\": 0.01, \"sl_buffer\": 0.2, \"min_sl_pips\": 20, \"rr\": 2.5",
+     "\"GBPUSD\": {\"pip\": 0.0001, \"sl_buffer\": 0.0005, \"min_sl_pips\": 12, \"rr\": 2.5",
+     "\"GBPJPY\": {\"pip\": 0.01, \"sl_buffer\": 0.05, \"min_sl_pips\": 18, \"rr\": 2.5",
+     "\"US30.CASH\": {\"pip\": 1.0, \"sl_buffer\": 20.0, \"min_sl_pips\": 40, \"rr\": 2.5",
+     "\"EURJPY\": {\"pip\": 0.01, \"sl_buffer\": 0.05, \"min_sl_pips\": 12, \"rr\": 2.5",
+     "DEFAULT_CONFIG = {\"pip\": 0.0001, \"sl_buffer\": 0.0005, \"min_sl_pips\": 10, \"rr\": 2.5",
+     "if rr < 2.5:",
+     "tp2 = entry + sl_distance * 2.5",
+     "tp2 = entry - sl_distance * 2.5",
+     "rr = 2.5"
+    ],
+    "old": "2.5",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Minimum target in R (config rr and the hard 2.5 floor change together)."
+   }
+  },
+  "note": "Needs 80 M5 bars and 60 H4 bars or more. Kill zones are New York local hours."
+ },
+ "ICT_SILVER_BULLET": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     55,
+     60,
+     65,
+     70,
+     75
+    ],
+    "why": "Confidence floor; score 51-89 from window, FVG retest, RR and H4 bias."
+   },
+   "sweep_lookback": {
+    "const": "SWEEP_LOOKBACK",
+    "values": [
+     10,
+     15,
+     20,
+     30,
+     40
+    ],
+    "why": "M5 bars scanned for the swing high/low that gets swept."
+   },
+   "fvg_lookback": {
+    "const": "FVG_LOOKBACK",
+    "values": [
+     3,
+     4,
+     6,
+     9,
+     12
+    ],
+    "why": "M5 bars scanned back for the fair value gap."
+   },
+   "max_daily_total": {
+    "const": "MAX_DAILY_TOTAL",
+    "values": [
+     1,
+     2,
+     4,
+     6,
+     8
+    ],
+    "why": "Signals per day across all symbols."
+   },
+   "fvg_retest_tol": {
+    "line": "fvg_tol  = (fvg[\"high\"] - fvg[\"low\"]) * 0.2",
+    "old": "0.2",
+    "values": [
+     0.1,
+     0.2,
+     0.35,
+     0.5
+    ],
+    "why": "Tolerance around the FVG, as a fraction of its height, to count as a retest."
+   },
+   "fvg_max_dist": {
+    "line": "if dist_to_fvg > fvg_range * 2:",
+    "old": "2",
+    "values": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "why": "Max distance from the FVG, in FVG heights, still allowed to enter."
+   },
+   "sl_buf_atr": {
+    "line": "sl_buf  = max(atr_val * 0.2",
+    "old": "0.2",
+    "values": [
+     0.1,
+     0.2,
+     0.3,
+     0.5,
+     0.75
+    ],
+    "why": "Stop buffer beyond the sweep extreme, in M5 ATR."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 8,   \"min_rr\": 2.5",
+     "\"GBPUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 10,  \"min_rr\": 2.5",
+     "\"USDJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 8,   \"min_rr\": 2.5",
+     "\"GBPJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 18,  \"min_rr\": 2.5",
+     "\"EURJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 12,  \"min_rr\": 2.5",
+     "\"XAUUSD\":     {\"pip\": 0.1,    \"min_sl_pips\": 25,  \"min_rr\": 2.5",
+     "\"XAGUSD\":     {\"pip\": 0.01,   \"min_sl_pips\": 20,  \"min_rr\": 2.5",
+     "\"US100.CASH\": {\"pip\": 1.0,    \"min_sl_pips\": 30,  \"min_rr\": 2.5",
+     "\"US100\":      {\"pip\": 1.0,    \"min_sl_pips\": 30,  \"min_rr\": 2.5",
+     "\"AUDUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 8,   \"min_rr\": 2.5",
+     "\"NZDUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 8,   \"min_rr\": 2.5",
+     "_DEFAULT_CFG: Dict[str, Any] = {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.5"
+    ],
+    "old": "2.5",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Minimum target in R."
+   }
+  },
+  "note": "Works on df_m5 (falls back to M15). Windows 10-11, 17-18, 21-22 server."
+ },
+ "JUAN_SWING_FIB": {
+  "params": {
+   "fib_zone_tol": {
+    "const": "FIB_ZONE_TOL",
+    "values": [
+     0.001,
+     0.002,
+     0.003,
+     0.004,
+     0.005,
+     0.006
+    ],
+    "why": "Relative tolerance around the entry Fibonacci level."
+   },
+   "fib_entry_level": {
+    "line": [
+     "\"fib_618\": swing_hi - rng * 0.618,",
+     "\"fib_618\": swing_lo + rng * 0.618,"
+    ],
+    "old": "0.618",
+    "values": [
+     0.382,
+     0.5,
+     0.618,
+     0.705
+    ],
+    "why": "Retracement level of the H4 swing where entries are taken."
+   },
+   "swing_lb": {
+    "line": "highs_h4, lows_h4 = _swing_points(h4.iloc[-60:], lb=5)",
+    "old": "5",
+    "values": [
+     2,
+     3,
+     4,
+     5,
+     6,
+     8
+    ],
+    "why": "Fractal width of the H4 swings that define the Fibonacci range."
+   },
+   "sma_period": {
+    "const": "SMA200_PERIOD",
+    "values": [
+     50,
+     100,
+     150,
+     200
+    ],
+    "why": "D1 SMA period for the long/short bias."
+   },
+   "sl_atr_buffer": {
+    "line": [
+     "sl    = fib[\"fib_786\"] - atr_val * 0.5",
+     "sl    = fib[\"fib_786\"] + atr_val * 0.5"
+    ],
+    "old": "0.5",
+    "values": [
+     0.25,
+     0.5,
+     0.75,
+     1.0,
+     1.5
+    ],
+    "why": "M15 ATR multiple added beyond the 78.6% level for the stop."
+   },
+   "tp1_extension": {
+    "line": [
+     "tp1   = swing_hi + sl_d * 0.5",
+     "tp1   = swing_lo - sl_d * 0.5"
+    ],
+    "old": "0.5",
+    "values": [
+     0.25,
+     0.5,
+     1.0,
+     1.5,
+     2.0
+    ],
+    "why": "Target = swing extreme plus this multiple of the stop distance."
+   },
+   "min_rr": {
+    "const": "MIN_RR",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Minimum reward/risk from the market price to TP1 and SL."
+   },
+   "min_confidence": {
+    "line": "if confidence < 55:",
+    "old": "55",
+    "values": [
+     55,
+     65,
+     70,
+     75,
+     80,
+     85
+    ],
+    "why": "Confidence floor; higher values require the H1 sweep and/or M15 BOS."
+   }
+  },
+  "note": "No external data (D1/H4/H1 frames). A slow strategy: about 10 minutes a simulation."
+ },
+ "KILLZONE_ORDER_BLOCK": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     62,
+     72,
+     75,
+     78,
+     81
+    ],
+    "why": "Confidence floor; with M5 displacement the score is 71-86."
+   },
+   "ob_lookback": {
+    "const": "OB_LOOKBACK",
+    "values": [
+     20,
+     30,
+     50,
+     75,
+     100
+    ],
+    "why": "M15 bars searched for an unmitigated order block."
+   },
+   "max_daily_per_symbol": {
+    "const": "MAX_DAILY_PER_SYMBOL",
+    "values": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "why": "Signals per symbol per day."
+   },
+   "disp_atr_mult": {
+    "line": "direction, atr_mult=1.5)",
+    "old": "1.5",
+    "values": [
+     0.75,
+     1.0,
+     1.25,
+     1.5,
+     2.0
+    ],
+    "why": "M5 displacement candle body needed, in M5 ATR."
+   },
+   "ob_tolerance": {
+    "line": "tolerance_pct: float = 0.3",
+    "old": "0.3",
+    "values": [
+     0.1,
+     0.2,
+     0.3,
+     0.5,
+     0.75
+    ],
+    "why": "How far outside the OB price may be to count as inside."
+   },
+   "sl_buf_atr": {
+    "line": "sl_buffer = atr_val * 0.2 + spread",
+    "old": "0.2",
+    "values": [
+     0.1,
+     0.2,
+     0.3,
+     0.5,
+     0.75
+    ],
+    "why": "Stop buffer beyond the OB, in M15 ATR."
+   },
+   "ny_kz_start": {
+    "line": "_NY_KZ      = (15,",
+    "old": "15",
+    "values": [
+     14,
+     15,
+     16,
+     17
+    ],
+    "why": "First server hour of the New York killzone."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":  {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.5",
+     "\"GBPUSD\":  {\"pip\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.5",
+     "\"USDJPY\":  {\"pip\": 0.01,   \"min_sl_pips\": 10, \"min_rr\": 2.5",
+     "\"GBPJPY\":  {\"pip\": 0.01,   \"min_sl_pips\": 20, \"min_rr\": 2.5",
+     "\"EURJPY\":  {\"pip\": 0.01,   \"min_sl_pips\": 15, \"min_rr\": 2.5",
+     "\"XAUUSD\":  {\"pip\": 0.1,    \"min_sl_pips\": 30, \"min_rr\": 2.5",
+     "\"XAGUSD\":  {\"pip\": 0.01,   \"min_sl_pips\": 20, \"min_rr\": 2.5",
+     "\"AUDUSD\":  {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.5",
+     "    \"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.5"
+    ],
+    "old": "2.5",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Minimum target in R."
+   }
+  },
+  "note": "Needs df_m5 for the displacement step."
+ },
+ "LIQUIDITY_SWEEP_REVERSAL": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     55,
+     58,
+     62,
+     66,
+     70,
+     75
+    ],
+    "why": "Confidence floor; score 31-93."
+   },
+   "max_daily": {
+    "const": "MAX_DAILY",
+    "values": [
+     1,
+     2,
+     4,
+     6,
+     8
+    ],
+    "why": "Signals per day across all symbols."
+   },
+   "session_start_hour": {
+    "line": "if not (9 <= hour",
+    "old": "9",
+    "values": [
+     7,
+     8,
+     9,
+     10,
+     12
+    ],
+    "why": "First server hour entries are allowed."
+   },
+   "session_end_hour": {
+    "line": "<= hour < 22)",
+    "old": "22",
+    "values": [
+     17,
+     19,
+     21,
+     22,
+     23
+    ],
+    "why": "Server hour entries stop (exclusive)."
+   },
+   "sl_buf_atr": {
+    "line": "sl_buf  = max(atr_val * 0.15",
+    "old": "0.15",
+    "values": [
+     0.05,
+     0.1,
+     0.15,
+     0.25,
+     0.4
+    ],
+    "why": "Stop buffer beyond the sweep extreme, in M15 ATR."
+   },
+   "eq_level_tol_atr": {
+    "line": "tol     = atr_val * 0.5",
+    "old": "0.5",
+    "values": [
+     0.2,
+     0.35,
+     0.5,
+     0.75,
+     1.0
+    ],
+    "why": "Two swing highs/lows within this many ATR form an equal-high/low liquidity level."
+   },
+   "fvg_lookback_m5": {
+    "line": "fvg = _find_fvg_m5(df_m5, direction, lookback=8)",
+    "old": "8",
+    "values": [
+     3,
+     5,
+     8,
+     12,
+     16
+    ],
+    "why": "M5 bars searched for the FVG."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":  {\"pip\": 0.0001, \"min_sl_pips\": 8,  \"min_rr\": 3.0",
+     "\"GBPUSD\":  {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 3.0",
+     "\"USDJPY\":  {\"pip\": 0.01,   \"min_sl_pips\": 8,  \"min_rr\": 3.0",
+     "\"GBPJPY\":  {\"pip\": 0.01,   \"min_sl_pips\": 18, \"min_rr\": 3.0",
+     "\"EURJPY\":  {\"pip\": 0.01,   \"min_sl_pips\": 12, \"min_rr\": 3.0",
+     "\"XAUUSD\":  {\"pip\": 0.1,    \"min_sl_pips\": 20, \"min_rr\": 3.0",
+     "\"XAGUSD\":  {\"pip\": 0.01,   \"min_sl_pips\": 15, \"min_rr\": 3.0",
+     "\"USOIL.cash\": {\"pip\": 0.01, \"min_sl_pips\": 40, \"min_rr\": 3.0",
+     "\"UKOIL.cash\": {\"pip\": 0.01, \"min_sl_pips\": 40, \"min_rr\": 3.0",
+     "\"AUDUSD\":  {\"pip\": 0.0001, \"min_sl_pips\": 8,  \"min_rr\": 3.0",
+     "\"NZDUSD\":  {\"pip\": 0.0001, \"min_sl_pips\": 8,  \"min_rr\": 3.0",
+     "\"USDCAD\":  {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 3.0",
+     "\"USDCHF\":  {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 3.0",
+     "    \"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 3.0"
+    ],
+    "old": "3.0",
+    "values": [
+     2.0,
+     2.5,
+     3.0,
+     3.5,
+     4.0
+    ],
+    "why": "Minimum target in R."
+   }
+  },
+  "note": "Needs 205 H4 bars or more. The 40 % wick rule is not patchable (repeated line)."
+ },
+ "LONDON_BREAKOUT_XAU": {
+  "params": {
+   "range_start_hour": {
+    "const": "RANGE_START_HOUR",
+    "values": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "why": "Server hour the pre-London range starts."
+   },
+   "entry_start_hour": {
+    "const": "ENTRY_START_HOUR",
+    "values": [
+     8,
+     9,
+     10,
+     11
+    ],
+    "why": "Range end and first entry hour (server)."
+   },
+   "entry_end_hour": {
+    "const": "ENTRY_END_HOUR",
+    "values": [
+     15,
+     17,
+     19,
+     21
+    ],
+    "why": "Server hour entries stop; keep <= 21 (forced exit 21:15)."
+   },
+   "min_range_pct": {
+    "const": "MIN_RANGE_PCT",
+    "values": [
+     0.001,
+     0.002,
+     0.003,
+     0.004,
+     0.005
+    ],
+    "why": "Skip the day if the range is smaller than this fraction of price."
+   },
+   "breakout_buffer": {
+    "const": "BREAKOUT_BUFFER",
+    "values": [
+     0.1,
+     0.2,
+     0.5,
+     1.0,
+     2.0
+    ],
+    "why": "Distance in price units the close must clear beyond the range."
+   },
+   "max_stop_pct": {
+    "const": "MAX_STOP_PCT",
+    "values": [
+     0.003,
+     0.004,
+     0.006,
+     0.008,
+     0.01
+    ],
+    "why": "Stop cap as a fraction of price (otherwise the other side of the range)."
+   },
+   "rr": {
+    "const": "RR",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Target in R."
+   },
+   "breakeven_r": {
+    "const": "BREAKEVEN_R",
+    "values": [
+     0.75,
+     1.0,
+     1.5,
+     2.0
+    ],
+    "why": "Profit in R at which the stop moves to entry (applied by validation and paper)."
+   }
+  },
+  "note": "Gold only. Breakeven and 21:15 exit travel in metadata: paper and validation only, live refuses them."
+ },
+ "MOMENTUM_CROSS_ASSET": {
+  "params": {
+   "momentum_days": {
+    "const": "MOMENTUM_DAYS",
+    "values": [
+     63,
+     126,
+     189,
+     252
+    ],
+    "why": "D1 lookback of the reference price of the momentum score."
+   },
+   "skip_days": {
+    "const": "SKIP_DAYS",
+    "values": [
+     1,
+     5,
+     10,
+     21,
+     42
+    ],
+    "why": "Recent D1 bars skipped; keep >= 1."
+   },
+   "long_slots": {
+    "const": "LONG_SLOTS",
+    "values": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "why": "How many top-ranked symbols go long; keep >= 1."
+   },
+   "short_slots": {
+    "const": "SHORT_SLOTS",
+    "values": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "why": "How many bottom-ranked symbols go short (0 = long only)."
+   },
+   "sl_pct": {
+    "const": "SL_PCT",
+    "values": [
+     0.01,
+     0.02,
+     0.03,
+     0.05
+    ],
+    "why": "Stop as a fraction of entry price."
+   },
+   "tp_pct": {
+    "const": "TP_PCT",
+    "values": [
+     0.03,
+     0.06,
+     0.09,
+     0.12,
+     0.15
+    ],
+    "why": "Target as a fraction of entry price."
+   },
+   "rebalance_hour": {
+    "const": "REBALANCE_HOUR",
+    "values": [
+     1,
+     3,
+     10,
+     16
+    ],
+    "why": "Server hour of the monthly entry on the first weekday."
+   }
+  },
+  "note": "Needs D1 bars of the whole basket and trades once a month: very few trades a symbol."
+ },
+ "MovingAverage": {
+  "params": {
+   "pullback_zone_atr": {
+    "const": "PULLBACK_ZONE_ATR",
+    "values": [
+     0.3,
+     0.45,
+     0.6,
+     0.8,
+     1.0
+    ],
+    "why": "How close (in ATR) price must come to the fast MA for a pullback entry."
+   },
+   "sl_slow_buffer_atr": {
+    "const": "SL_SLOW_BUFFER_ATR",
+    "values": [
+     0.1,
+     0.3,
+     0.5,
+     1.0
+    ],
+    "why": "ATR buffer beyond the slow MA where the pullback stop sits."
+   },
+   "min_sl_atr": {
+    "line": [
+     "sl = min(sl_below_slow, entry - atr_val * 1.2)",
+     "sl = max(sl_above_slow, entry + atr_val * 1.2)"
+    ],
+    "old": "1.2",
+    "values": [
+     0.8,
+     1.0,
+     1.2,
+     1.5,
+     2.0
+    ],
+    "why": "Minimum pullback stop distance in ATR."
+   },
+   "pullback_rr": {
+    "line": [
+     "tp = entry + sl_dist * 2.5",
+     "tp = entry - sl_dist * 2.5",
+     "rr = 2.5"
+    ],
+    "old": "2.5",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Reward ratio of pullback trades."
+   },
+   "cross_rr": {
+    "line": [
+     "tp = entry + abs(entry - sl) * 3.0",
+     "tp = entry - abs(sl - entry) * 3.0"
+    ],
+    "old": "3.0",
+    "values": [
+     2.0,
+     2.5,
+     3.0,
+     4.0,
+     5.0
+    ],
+    "why": "Reward ratio of crossover trades."
+   },
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     45,
+     55,
+     65,
+     76
+    ],
+    "why": "Score floor: 45 takes all pullbacks, 65 needs both bounce and slope, 76 keeps confirmed crossovers only."
+   },
+   "session_start": {
+    "line": "if not (8 <= hour",
+    "old": "8",
+    "values": [
+     7,
+     8,
+     9,
+     10,
+     12
+    ],
+    "why": "First server hour allowed for entries."
+   },
+   "session_end": {
+    "line": "<= hour < 21):",
+    "old": "21",
+    "values": [
+     17,
+     19,
+     21,
+     23
+    ],
+    "why": "Server hour at which entries stop (exclusive)."
+   }
+  },
+  "note": "SMA20/SMA50 and ATR(14) come from columns precomputed by the data loader: their periods are not tunable here. MAX_DAILY=3 left out."
+ },
+ "ORB_LONDON_OPEN": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     50,
+     55,
+     58,
+     62,
+     66,
+     70
+    ],
+    "why": "Confidence floor; base 52 + H4 EMA50 + range bonus."
+   },
+   "tp_mult": {
+    "line": [
+     "\"EURUSD\":  {\"pip\": 0.0001, \"min_range_pips\": 8,   \"tp_mult\": 1.5",
+     "\"GBPUSD\":  {\"pip\": 0.0001, \"min_range_pips\": 10,  \"tp_mult\": 1.5",
+     "\"USDJPY\":  {\"pip\": 0.01,   \"min_range_pips\": 8,   \"tp_mult\": 1.5",
+     "\"GBPJPY\":  {\"pip\": 0.01,   \"min_range_pips\": 15,  \"tp_mult\": 1.5",
+     "\"EURJPY\":  {\"pip\": 0.01,   \"min_range_pips\": 12,  \"tp_mult\": 1.5",
+     "\"XAUUSD\":  {\"pip\": 0.1,    \"min_range_pips\": 80,  \"tp_mult\": 1.5",
+     "\"XAGUSD\":  {\"pip\": 0.01,   \"min_range_pips\": 40,  \"tp_mult\": 1.5",
+     "\"AUDUSD\":  {\"pip\": 0.0001, \"min_range_pips\": 7,   \"tp_mult\": 1.5",
+     "\"NZDUSD\":  {\"pip\": 0.0001, \"min_range_pips\": 7,   \"tp_mult\": 1.5",
+     "\"pip\": 0.0001, \"min_range_pips\": 8, \"tp_mult\": 1.5"
+    ],
+    "old": "1.5",
+    "values": [
+     1.0,
+     1.25,
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Target = this multiple of the opening range height."
+   },
+   "range_hour": {
+    "line": [
+     "start = today.replace(hour=7",
+     "end   = today.replace(hour=7",
+     "if not (7 * 60"
+    ],
+    "old": "7",
+    "values": [
+     6,
+     7,
+     8
+    ],
+    "why": "Server hour the opening range starts; the entry window start moves with it."
+   },
+   "range_end_minute": {
+    "line": "minute=15)",
+    "old": "15",
+    "values": [
+     10,
+     15,
+     30,
+     45
+    ],
+    "why": "Minute the opening range ends (length of the range)."
+   },
+   "window_end_hour": {
+    "line": "<= total_min <= 10 * 60",
+    "old": "10",
+    "values": [
+     10,
+     11,
+     12,
+     13
+    ],
+    "why": "Server hour the entry window closes."
+   },
+   "sl_floor_mult": {
+    "line": "cfg[\"pip\"] * 0.6",
+    "old": "0.6",
+    "values": [
+     0.4,
+     0.6,
+     0.8,
+     1.0
+    ],
+    "why": "Minimum stop = this fraction of the symbol's min range."
+   }
+  },
+  "note": "Owner's standing rule: ORB_LONDON_OPEN itself is never modified; only a CHALOM copy carries another setting."
+ },
+ "PAUL_COT_FUNDAMENTAL": {
+  "params": {
+   "weekly_bars": {
+    "const": "WEEKLY_BARS",
+    "values": [
+     3,
+     6,
+     12,
+     18,
+     24
+    ],
+    "why": "H4 sampling step of the weekly proxy series used for the RSI/MACD bias."
+   },
+   "rsi_long_max": {
+    "line": "v_w_rsi < 60",
+    "old": "60",
+    "values": [
+     50,
+     55,
+     60,
+     65,
+     70
+    ],
+    "why": "Long bias needs the weekly-proxy RSI below this."
+   },
+   "rsi_short_min": {
+    "line": "v_w_rsi > 40",
+    "old": "40",
+    "values": [
+     30,
+     35,
+     40,
+     45,
+     50
+    ],
+    "why": "Short bias needs the weekly-proxy RSI above this."
+   },
+   "displacement_lookback": {
+    "line": "lookback_idx = min(120, len(h4) - 1)",
+    "old": "120",
+    "values": [
+     30,
+     60,
+     120,
+     180,
+     240
+    ],
+    "why": "H4 bars over which net price change must agree with the bias."
+   },
+   "divergence_lookback": {
+    "line": "divergence = _rsi_divergence(h4, h4_rsi, direction, lookback=40)",
+    "old": "40",
+    "values": [
+     20,
+     30,
+     40,
+     60,
+     80
+    ],
+    "why": "H4 window split in two halves to find the required RSI divergence."
+   },
+   "sl_atr_buffer": {
+    "line": [
+     "sl    = (swing_lo - atr_val * 0.3)",
+     "sl    = (swing_hi + atr_val * 0.3)"
+    ],
+    "old": "0.3",
+    "values": [
+     0.1,
+     0.2,
+     0.3,
+     0.5,
+     1.0
+    ],
+    "why": "H4 ATR multiple added beyond the last H4 swing for the stop."
+   },
+   "tp1_rr": {
+    "line": [
+     "(entry + sl_dist * 1.5)",
+     "(entry - sl_dist * 1.5)"
+    ],
+    "old": "1.5",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     3.0,
+     4.0
+    ],
+    "why": "Take-profit as a multiple of the stop distance."
+   },
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     55,
+     85,
+     90,
+     95
+    ],
+    "why": "Confidence floor; 90 effectively requires the H1 MACD cross."
+   }
+  },
+  "note": "No real COT data: a technical proxy on H4 and H1."
+ },
+ "PEPIJN_PYRAMID": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     58,
+     70,
+     75,
+     80,
+     85
+    ],
+    "why": "Confidence floor; higher values require the M5 CHoCH and/or price inside the zone."
+   },
+   "session_start_min": {
+    "line": "if 615 <= minutes < 1140:",
+    "old": "615",
+    "values": [
+     540,
+     600,
+     615,
+     660,
+     720
+    ],
+    "why": "Start of the trading window in server-clock minutes (615 = 10:15)."
+   },
+   "h4_bos_swing_lb": {
+    "line": "highs, lows = _swing_points(sub, lb=4)",
+    "old": "4",
+    "values": [
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "why": "Fractal width of the H4 swings whose break sets the direction and the target anchor."
+   },
+   "zone_lookback": {
+    "line": [
+     "fvg = _find_fvg(h1, direction, lookback=30)",
+     "ob  = _find_ob(h1, direction, lookback=30)"
+    ],
+    "old": "30",
+    "values": [
+     10,
+     20,
+     30,
+     50,
+     80
+    ],
+    "why": "How many H1 bars back an FVG/OB may be to count as the entry zone."
+   },
+   "sl_atr_buffer": {
+    "line": [
+     "- atr_val * 0.2) if swing_l",
+     "+ atr_val * 0.2) if swing_h"
+    ],
+    "old": "0.2",
+    "values": [
+     0.1,
+     0.2,
+     0.3,
+     0.5,
+     1.0
+    ],
+    "why": "M15 ATR multiple added beyond the last M5 swing for the stop."
+   },
+   "tp_atr_beyond_bos": {
+    "line": [
+     "tp    = bos[\"level\"] + atr_val * 2",
+     "tp    = bos[\"level\"] - atr_val * 2"
+    ],
+    "old": "2",
+    "values": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "why": "Target = broken H4 level plus this many M15 ATRs."
+   },
+   "rr_floor": {
+    "line": "if rr < 1.5:",
+    "old": "1.5",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Below this reward/risk the target is replaced by the fallback multiple of the stop."
+   },
+   "fallback_rr": {
+    "line": [
+     "(entry + sl_dist * 2.5)",
+     "(entry - sl_dist * 2.5)",
+     "rr = 2.5"
+    ],
+    "old": "2.5",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0,
+     4.0
+    ],
+    "why": "Target multiple of the stop distance used when the BOS-based target is too close."
+   }
+  },
+  "note": "No external data (H4/H1/M5 frames). Pyramid levels are metadata only."
+ },
+ "RSI": {
+  "params": {
+   "oversold": {
+    "const": "OVERSOLD",
+    "values": [
+     20,
+     25,
+     30,
+     35
+    ],
+    "why": "RSI level the previous bar must reach for a BUY reversal."
+   },
+   "overbought": {
+    "const": "OVERBOUGHT",
+    "values": [
+     65,
+     70,
+     75,
+     80
+    ],
+    "why": "RSI level the previous bar must reach for a SELL reversal."
+   },
+   "sl_atr": {
+    "const": "SL_ATR",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5
+    ],
+    "why": "Stop distance in M15 ATR."
+   },
+   "tp_atr": {
+    "const": "TP_ATR",
+    "values": [
+     2.0,
+     2.5,
+     3.0,
+     3.5,
+     4.5
+    ],
+    "why": "Target in ATR; reward ratio is TP_ATR / SL_ATR."
+   },
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     55,
+     60,
+     65,
+     70,
+     75
+    ],
+    "why": "Score floor (60 + RSI depth + H4 alignment + reversal candle)."
+   },
+   "session_start": {
+    "line": "if not (8 <= hour",
+    "old": "8",
+    "values": [
+     7,
+     8,
+     9,
+     10,
+     12
+    ],
+    "why": "First server hour allowed for entries."
+   },
+   "session_end": {
+    "line": "<= hour < 21):",
+    "old": "21",
+    "values": [
+     17,
+     19,
+     21,
+     23
+    ],
+    "why": "Server hour at which entries stop (exclusive)."
+   },
+   "h4_ema_span": {
+    "line": "close.ewm(span=50, adjust=False)",
+    "old": "50",
+    "values": [
+     20,
+     50,
+     100,
+     200
+    ],
+    "why": "H4 EMA period of the trend filter that blocks counter-trend trades."
+   }
+  },
+  "note": "RSI(14) and ATR(14) are read from columns precomputed by strategy_validation/data_loader.py:254-266, so their periods cannot be tuned from this file. RSI_EXIT_BAND is unused. MAX_DAILY=2 left out."
+ },
+ "SMC_ICT_BEST": {
+  "params": {
+   "min_confidence": {
+    "line": "self.min_confidence = 50  # Higher threshold for quality",
+    "old": "50",
+    "values": [
+     40,
+     45,
+     50,
+     55,
+     60,
+     70
+    ],
+    "why": "Confidence floor applied to the external module's BUY/SELL."
+   },
+   "max_signals_per_day": {
+    "const": "MAX_SIGNALS_PER_DAY",
+    "values": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "why": "Daily signal cap per symbol."
+   },
+   "fallback_sl_pct": {
+    "line": "sl_pct = 0.01  # 1% SL",
+    "old": "0.01",
+    "values": [
+     0.005,
+     0.0075,
+     0.01,
+     0.015,
+     0.02
+    ],
+    "why": "Stop distance as a fraction of price when the module's own SL/TP is rejected."
+   }
+  },
+  "note": "Signal, SL/TP and reward ratio come from smc_ict_liquidity_strategy.py and FTMO_SMC_ICT_BEST.py, not tuned here: its own file only has the confidence floor, the daily cap and a fallback stop."
+ },
+ "SMC_ICT_LIQUIDITY": {
+  "params": {
+   "min_confidence": {
+    "line": "self.min_confidence = self.parameters.get('min_confidence', 40)",
+    "old": "40",
+    "values": [
+     30,
+     35,
+     40,
+     45,
+     50,
+     60
+    ],
+    "why": "Confidence floor applied to the external module's BUY/SELL."
+   },
+   "max_signals_per_day": {
+    "const": "MAX_SIGNALS_PER_DAY",
+    "values": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "why": "Daily signal cap per symbol."
+   },
+   "fallback_sl_pct": {
+    "line": "sl_pct = 0.01  # 1% SL",
+    "old": "0.01",
+    "values": [
+     0.005,
+     0.0075,
+     0.01,
+     0.015,
+     0.02
+    ],
+    "why": "Stop distance as a fraction of price when the module's own SL/TP is rejected."
+   }
+  },
+  "note": "Same delegation to smc_ict_liquidity_strategy.py and FTMO_SMC_ICT_BEST.py, not tuned here."
+ },
+ "STATISTICAL_ARBITRAGE": {
+  "params": {
+   "z_entry": {
+    "const": "Z_ENTRY",
+    "values": [
+     1.5,
+     1.75,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Absolute z-score of the symbol's spread vs the basket mean needed to fade it."
+   },
+   "z_window": {
+    "line": [
+     "rolling_mean = spread.rolling(60, min_periods=20)",
+     "rolling_std  = spread.rolling(60, min_periods=20)",
+     "rolling_mean = returns.rolling(60, min_periods=20)",
+     "rolling_std  = returns.rolling(60, min_periods=20)"
+    ],
+    "old": "60",
+    "values": [
+     20,
+     30,
+     40,
+     50,
+     60
+    ],
+    "why": "Rolling window of the z-score mean and sd."
+   },
+   "sl_atr_mult": {
+    "const": "SL_ATR_MULT",
+    "values": [
+     1.0,
+     1.25,
+     1.5,
+     2.0,
+     2.5
+    ],
+    "why": "Stop = H1 ATR x this."
+   },
+   "tp_atr_mult": {
+    "const": "TP_ATR_MULT",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     3.0,
+     4.0
+    ],
+    "why": "Target = H1 ATR x this."
+   },
+   "max_signals_per_day": {
+    "const": "MAX_SIGNALS_PER_DAY",
+    "values": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "why": "Daily signal cap per symbol."
+   }
+  },
+  "note": "Needs other symbols' H1 bars (basket). Disabled in paper."
+ },
+ "TJR": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE_ENTRY",
+    "values": [
+     45,
+     50,
+     55,
+     60,
+     65,
+     70,
+     75
+    ],
+    "why": "Confidence floor on the summed step scores."
+   },
+   "max_signals_per_day": {
+    "const": "MAX_SIGNALS_PER_DAY",
+    "values": [
+     1,
+     2,
+     3,
+     4,
+     6
+    ],
+    "why": "Signals per symbol per day."
+   },
+   "h4_sweep_lookback": {
+    "const": "H4_SWEEP_LOOKBACK",
+    "values": [
+     8,
+     10,
+     15,
+     20,
+     30
+    ],
+    "why": "H4 candles scanned for the swing high/low the last candle sweeps."
+   },
+   "dol_lookback": {
+    "const": "DOL_LOOKBACK",
+    "values": [
+     10,
+     15,
+     20,
+     30,
+     40
+    ],
+    "why": "H4 bars searched for the draw-on-liquidity target."
+   },
+   "sl_buf_atr": {
+    "line": "sl_buf   = atr_val * 0.15",
+    "old": "0.15",
+    "values": [
+     0.05,
+     0.1,
+     0.15,
+     0.25,
+     0.4
+    ],
+    "why": "Stop buffer beyond the H4 sweep candle extreme, in M15 ATR."
+   },
+   "session_start_hour": {
+    "line": "_LONDON_END    = 10",
+    "old": "10",
+    "values": [
+     8,
+     9,
+     10,
+     11,
+     12
+    ],
+    "why": "First server hour of trading."
+   },
+   "session_end_hour": {
+    "line": "_NY_END        = 15, 23",
+    "old": "23",
+    "values": [
+     19,
+     20,
+     21,
+     22,
+     23
+    ],
+    "why": "Server hour trading stops (exclusive)."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":   {\"pip_size\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.0",
+     "\"GBPUSD\":   {\"pip_size\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.0",
+     "\"USDJPY\":   {\"pip_size\": 0.01,   \"min_sl_pips\": 12, \"min_rr\": 2.0",
+     "\"GBPJPY\":   {\"pip_size\": 0.01,   \"min_sl_pips\": 20, \"min_rr\": 2.0",
+     "\"EURJPY\":   {\"pip_size\": 0.01,   \"min_sl_pips\": 15, \"min_rr\": 2.0",
+     "\"XAUUSD\":   {\"pip_size\": 0.1,    \"min_sl_pips\": 40, \"min_rr\": 2.0",
+     "\"XAGUSD\":   {\"pip_size\": 0.01,   \"min_sl_pips\": 25, \"min_rr\": 2.0",
+     "\"US30.CASH\":{\"pip_size\": 1.0,    \"min_sl_pips\": 40, \"min_rr\": 2.0",
+     "\"AUDUSD\":   {\"pip_size\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.0",
+     "\"NZDUSD\":   {\"pip_size\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.0",
+     "\"US100.CASH\":{\"pip_size\": 1.0,   \"min_sl_pips\": 40, \"min_rr\": 2.0",
+     "_DEFAULT_CFG: Dict[str, Any] = {\"pip_size\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.0"
+    ],
+    "old": "2.0",
+    "values": [
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Minimum RR at the market fill; below it the signal is dropped."
+   }
+  },
+  "note": "The SMT bonus needs the correlated pair's H4 frame."
+ },
+ "TRADING_SASHA": {
+  "params": {
+   "max_signals_per_day": {
+    "const": "MAX_SIGNALS_PER_DAY",
+    "values": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "why": "Daily signal cap per symbol."
+   },
+   "h4_premium_block": {
+    "line": "result[\"direction\"] == \"BULLISH\" and pd_pct > 75",
+    "old": "75",
+    "values": [
+     60,
+     65,
+     70,
+     75,
+     80,
+     90
+    ],
+    "why": "H4 bullish bias turns neutral above this % of the H4 range."
+   },
+   "h4_discount_block": {
+    "line": "result[\"direction\"] == \"BEARISH\" and pd_pct < 25",
+    "old": "25",
+    "values": [
+     10,
+     20,
+     25,
+     30,
+     35,
+     40
+    ],
+    "why": "H4 bearish bias turns neutral below this % of the H4 range."
+   },
+   "m15_buy_max_pct": {
+    "line": "if price_pct > 55:",
+    "old": "55",
+    "values": [
+     40,
+     45,
+     50,
+     55,
+     60,
+     70
+    ],
+    "why": "BUY refused above this % of the 30-bar M15 range."
+   },
+   "m15_sell_min_pct": {
+    "line": "if price_pct < 45:",
+    "old": "45",
+    "values": [
+     30,
+     40,
+     45,
+     50,
+     55,
+     60
+    ],
+    "why": "SELL refused below this % of the 30-bar M15 range."
+   },
+   "opposing_ratio_max": {
+    "line": "if opposing_ratio > 0.30:",
+    "old": "0.30",
+    "values": [
+     0.2,
+     0.3,
+     0.5,
+     0.7,
+     1.0
+    ],
+    "why": "Setup blocked when opposing M15 signals / confluences exceed this ratio."
+   },
+   "mss_min_confirmations": {
+    "line": [
+     "\"BUY\", lookback=5, min_confirmations=3",
+     "\"SELL\", lookback=5, min_confirmations=3"
+    ],
+    "old": "3",
+    "values": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "why": "Higher lows / lower highs needed among the last 5 M5 candles."
+   },
+   "session_start_hour": {
+    "line": "return 10 <= hour < 23",
+    "old": "10",
+    "values": [
+     8,
+     9,
+     10,
+     11,
+     12,
+     14
+    ],
+    "why": "First server hour of the london_newyork session used by most symbols."
+   }
+  },
+  "note": "All logic in its own file. The per-symbol SYMBOL_CONFIGS values sit on repeated lines and are not tuned."
+ },
+ "TREND_BREAKOUT_D1": {
+  "params": {
+   "channel_days": {
+    "const": "CHANNEL_DAYS",
+    "values": [
+     10,
+     20,
+     40,
+     55,
+     100
+    ],
+    "why": "Donchian channel length the D1 close must break."
+   },
+   "trend_days": {
+    "const": "TREND_DAYS",
+    "values": [
+     50,
+     100,
+     150,
+     200
+    ],
+    "why": "SMA length of the long-trend filter."
+   },
+   "atr_days": {
+    "const": "ATR_DAYS",
+    "values": [
+     10,
+     14,
+     20,
+     30
+    ],
+    "why": "Daily ATR length used for the stop."
+   },
+   "sl_atr": {
+    "const": "SL_ATR",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     3.0,
+     4.0
+    ],
+    "why": "Stop distance in daily ATR."
+   },
+   "rr": {
+    "const": "RR",
+    "values": [
+     1.5,
+     2.0,
+     3.0,
+     4.0,
+     5.0
+    ],
+    "why": "Target in R."
+   },
+   "entry_hour": {
+    "const": "ENTRY_HOUR",
+    "values": [
+     4,
+     8,
+     10,
+     12,
+     16
+    ],
+    "why": "Server hour of the single M15 entry bar."
+   }
+  },
+  "note": "Rules on D1 bars; M15 only times the entry. Holds for weeks."
+ },
+ "TREND_RSI_PULLBACK": {
+  "params": {
+   "breakout_bars": {
+    "const": "BREAKOUT_BARS",
+    "values": [
+     8,
+     12,
+     16,
+     24,
+     32
+    ],
+    "why": "Length of the M15 range whose high/low the close must break."
+   },
+   "sl_atr": {
+    "const": "SL_ATR",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5
+    ],
+    "why": "Stop distance in M15 ATR."
+   },
+   "tp_atr": {
+    "const": "TP_ATR",
+    "values": [
+     2.0,
+     3.0,
+     4.0,
+     5.0
+    ],
+    "why": "Target in ATR; reward ratio is TP_ATR / SL_ATR."
+   },
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     62,
+     68,
+     72,
+     76,
+     80
+    ],
+    "why": "Score floor; scores run 65-83, higher values demand a stronger breakout and more RSI room."
+   },
+   "rsi_buy_max": {
+    "line": [
+     "if rsi_f >= 70:",
+     "(70 - rsi_f) / 10.0"
+    ],
+    "old": "70",
+    "values": [
+     60,
+     65,
+     70,
+     75,
+     80
+    ],
+    "why": "RSI above which an upside breakout is skipped as overbought."
+   },
+   "rsi_sell_min": {
+    "line": [
+     "if rsi_f <= 30:",
+     "(rsi_f - 30) / 10.0"
+    ],
+    "old": "30",
+    "values": [
+     20,
+     25,
+     30,
+     35,
+     40
+    ],
+    "why": "RSI below which a downside breakout is skipped as oversold."
+   },
+   "h4_ema_span": {
+    "line": "close.ewm(span=50, adjust=False)",
+    "old": "50",
+    "values": [
+     20,
+     50,
+     100,
+     200
+    ],
+    "why": "H4 EMA period that sets the BULL/BEAR regime (no trade when NEUTRAL)."
+   },
+   "session_start": {
+    "line": "if not (7 <= hour",
+    "old": "7",
+    "values": [
+     6,
+     7,
+     8,
+     9,
+     10
+    ],
+    "why": "First server hour allowed for entries."
+   }
+  },
+  "note": "RSI(14) and ATR(14) come from precomputed columns. MAX_DAILY=3, the 0.20 body filter and the 20:00 session end left out."
+ },
+ "TRIPLE_RSI_MEAN_REVERSION": {
+  "params": {
+   "rsi2_thresh": {
+    "const": "RSI2_THRESH",
+    "values": [
+     5,
+     10,
+     15,
+     20,
+     25
+    ],
+    "why": "RSI(2) must be below this (short-term panic)."
+   },
+   "rsi4_thresh": {
+    "const": "RSI4_THRESH",
+    "values": [
+     20,
+     25,
+     30,
+     35,
+     40
+    ],
+    "why": "RSI(4) must be below this."
+   },
+   "rsi14_thresh": {
+    "const": "RSI14_THRESH",
+    "values": [
+     35,
+     40,
+     45,
+     50,
+     55
+    ],
+    "why": "RSI(14) must be below this."
+   },
+   "sma_period": {
+    "const": "SMA_PERIOD",
+    "values": [
+     50,
+     100,
+     150,
+     200
+    ],
+    "why": "Long trend filter: close must be above this SMA."
+   },
+   "sl_atr_mult": {
+    "const": "SL_ATR_MULT",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Stop distance in ATR of the D1/H4 frame."
+   },
+   "min_rr": {
+    "const": "MIN_RR",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Fixed target in R, the only target outside paper."
+   }
+  },
+  "note": "Decides on D1 bars (H4 fallback); long only; one a day. Its documented RSI exit and time stop live in the paper engine: validation exits on stop/target only."
+ },
+ "VWAP_INSTITUTIONAL_REVERSAL": {
+  "params": {
+   "sigma_entry": {
+    "line": [
+     "\"sd2_upper\": vwap + 2 * sd",
+     "\"sd2_lower\": vwap - 2 * sd"
+    ],
+    "old": "2",
+    "float": true,
+    "values": [
+     1.5,
+     1.75,
+     2.0,
+     2.25
+    ],
+    "why": "VWAP deviation band (in sd) price must touch to enter."
+   },
+   "sigma_sl": {
+    "line": [
+     "\"sd25_upper\": vwap + 2.5 * sd",
+     "\"sd25_lower\": vwap - 2.5 * sd"
+    ],
+    "old": "2.5",
+    "values": [
+     2.5,
+     2.75,
+     3.0,
+     3.5
+    ],
+    "why": "Band (in sd) beyond which the stop sits; keep above sigma_entry."
+   },
+   "touch_tol": {
+    "line": "tol = sd * 0.15",
+    "old": "0.15",
+    "values": [
+     0.05,
+     0.1,
+     0.15,
+     0.25,
+     0.35
+    ],
+    "why": "Tolerance (in sd) for counting a near-miss as a band touch."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 8,  \"min_rr\": 2.0",
+     "\"GBPUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.0",
+     "\"USDJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 8,  \"min_rr\": 2.0",
+     "\"GBPJPY\":     {\"pip\": 0.01,   \"min_sl_pips\": 18, \"min_rr\": 2.0",
+     "\"XAUUSD\":     {\"pip\": 0.1,    \"min_sl_pips\": 20, \"min_rr\": 2.0",
+     "\"XAGUSD\":     {\"pip\": 0.01,   \"min_sl_pips\": 15, \"min_rr\": 2.0",
+     "\"US30.CASH\":  {\"pip\": 1.0,    \"min_sl_pips\": 30, \"min_rr\": 2.0",
+     "\"US30\":       {\"pip\": 1.0,    \"min_sl_pips\": 30, \"min_rr\": 2.0",
+     "\"US100.CASH\": {\"pip\": 1.0,    \"min_sl_pips\": 25, \"min_rr\": 2.0",
+     "\"US100\":      {\"pip\": 1.0,    \"min_sl_pips\": 25, \"min_rr\": 2.0",
+     "\"AUDUSD\":     {\"pip\": 0.0001, \"min_sl_pips\": 8,  \"min_rr\": 2.0",
+     "\"min_rr\": 2.0, \"spread\": 0.00015"
+    ],
+    "old": "2.0",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Reward ratio the target must offer (picks band, VWAP or fixed-R target)."
+   },
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     55,
+     60,
+     65,
+     70,
+     75
+    ],
+    "why": "Score floor (44 + rejection candle + H4 bias + RR bonus)."
+   },
+   "max_daily": {
+    "const": "MAX_DAILY",
+    "values": [
+     1,
+     2,
+     3,
+     5
+    ],
+    "why": "Signals allowed per day."
+   },
+   "session_start": {
+    "line": "if not (8 <= hour",
+    "old": "8",
+    "values": [
+     7,
+     8,
+     9,
+     10,
+     12
+    ],
+    "why": "First server hour allowed for entries."
+   },
+   "session_end": {
+    "line": "<= hour < 21):",
+    "old": "21",
+    "values": [
+     17,
+     19,
+     21,
+     23
+    ],
+    "why": "Server hour at which entries stop (exclusive)."
+   }
+  },
+  "note": "Class constants SIGMA_ENTRY/SIGMA_SL are dead code: the bands are the inline literals. The H4 EMA50 bias reads a precomputed column. VWAP and rejection candle on M5."
+ },
+ "VolumeProfile_FTMO": {
+  "params": {
+   "min_confidence": {
+    "const": "MIN_CONFIDENCE",
+    "values": [
+     50,
+     59,
+     65,
+     75
+    ],
+    "why": "Confidence floor; scores are 50/59/70/79."
+   },
+   "vp_lookback": {
+    "const": "VP_LOOKBACK",
+    "values": [
+     50,
+     75,
+     100,
+     150,
+     200
+    ],
+    "why": "M15 bars in the volume profile (POC, VAH, VAL)."
+   },
+   "value_area_pct": {
+    "line": "target = total * 0.70",
+    "old": "0.70",
+    "values": [
+     0.6,
+     0.65,
+     0.7,
+     0.75,
+     0.8
+    ],
+    "why": "Share of volume inside the value area."
+   },
+   "near_tol_atr": {
+    "line": "near_tol = atr_val * 0.5",
+    "old": "0.5",
+    "values": [
+     0.25,
+     0.5,
+     0.75,
+     1.0
+    ],
+    "why": "How close to VAL/VAH (in ATR) price must be to trade."
+   },
+   "sl_atr_mult": {
+    "line": [
+     "sl = val - max(atr_val * 1.5",
+     "sl = vah + max(atr_val * 1.5"
+    ],
+    "old": "1.5",
+    "values": [
+     0.75,
+     1.0,
+     1.5,
+     2.0,
+     2.5
+    ],
+    "why": "Stop beyond VAL/VAH, in M15 ATR."
+   },
+   "session_start_hour": {
+    "line": "if not (8 <= hour",
+    "old": "8",
+    "values": [
+     6,
+     7,
+     8,
+     9,
+     10
+    ],
+    "why": "First server hour entries are allowed."
+   },
+   "session_end_hour": {
+    "line": "<= hour < 21)",
+    "old": "21",
+    "values": [
+     17,
+     19,
+     21,
+     23
+    ],
+    "why": "Server hour entries stop (exclusive)."
+   },
+   "min_rr": {
+    "line": [
+     "\"EURUSD\":    {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.0",
+     "\"GBPUSD\":    {\"pip\": 0.0001, \"min_sl_pips\": 12, \"min_rr\": 2.0",
+     "\"USDJPY\":    {\"pip\": 0.01,   \"min_sl_pips\": 10, \"min_rr\": 2.0",
+     "\"GBPJPY\":    {\"pip\": 0.01,   \"min_sl_pips\": 18, \"min_rr\": 2.0",
+     "\"EURJPY\":    {\"pip\": 0.01,   \"min_sl_pips\": 12, \"min_rr\": 2.0",
+     "\"XAUUSD\":    {\"pip\": 0.1,    \"min_sl_pips\": 20, \"min_rr\": 2.0",
+     "\"XAGUSD\":    {\"pip\": 0.01,   \"min_sl_pips\": 15, \"min_rr\": 2.0",
+     "\"AUDUSD\":    {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.0",
+     "\"NZDUSD\":    {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.0",
+     "\"US30.CASH\": {\"pip\": 1.0,    \"min_sl_pips\": 30, \"min_rr\": 2.0",
+     "\"US30\":      {\"pip\": 1.0,    \"min_sl_pips\": 30, \"min_rr\": 2.0",
+     "\"US100.CASH\":{\"pip\": 1.0,    \"min_sl_pips\": 25, \"min_rr\": 2.0",
+     "\"US100\":     {\"pip\": 1.0,    \"min_sl_pips\": 25, \"min_rr\": 2.0",
+     "\"BTCUSD\":    {\"pip\": 1.0,    \"min_sl_pips\": 200,\"min_rr\": 2.0",
+     "_DEFAULT_CFG: Dict[str, Any] = {\"pip\": 0.0001, \"min_sl_pips\": 10, \"min_rr\": 2.0"
+    ],
+    "old": "2.0",
+    "values": [
+     1.0,
+     1.5,
+     2.0,
+     2.5,
+     3.0
+    ],
+    "why": "Minimum target in R."
+   }
+  },
+  "note": "vp_lookback and min_confidence are read from self.parameters first; the validator passes none."
+ }
+}

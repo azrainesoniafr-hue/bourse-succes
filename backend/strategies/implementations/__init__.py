@@ -74,3 +74,16 @@ __all__ = [
     "IchimokuXauH1Strategy",
     "ResearchRuleStrategy",
 ]
+
+# strategy_lab CHALOM copies: a strategy's file copied with the setting the lab validated on one symbol, registered as
+# NAME_CHALOM_SYMBOL. A broken copy is logged and skipped: it must not take the bot's own strategies down with it.
+import importlib as _importlib
+import logging as _logging
+import pkgutil as _pkgutil
+
+for _info in _pkgutil.iter_modules(__path__):
+    if "_chalom_" in _info.name:
+        try:
+            _importlib.import_module(f"{__name__}.{_info.name}")
+        except Exception as _exc:
+            _logging.getLogger("strategies").error(f"CHALOM copy {_info.name} not loaded: {_exc!r}")

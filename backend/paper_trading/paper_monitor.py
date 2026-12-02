@@ -683,7 +683,7 @@ class PaperPositionMonitor:
             for symbol in symbols:
                 strategy_name = assignments.get(symbol, account_strategy)
                 # Skip disabled strategies entirely
-                if strategy_name in _DISABLED_STRATEGIES:
+                if StrategyFactory.base_name(strategy_name) in _DISABLED_STRATEGIES:
                     logger.debug(f"[PAPER] {strategy_name} is disabled — skipping {symbol}")
                     continue
                 try:
@@ -771,7 +771,7 @@ class PaperPositionMonitor:
                         continue
 
                     # BB_SQUEEZE daily cap: count today's executed trades for this symbol
-                    if strategy_name == "BB_SQUEEZE_SCALPING":
+                    if StrategyFactory.base_name(strategy_name) == "BB_SQUEEZE_SCALPING":
                         _bb_today_count = await db["paper_trades"].count_documents({
                             "account_id": account_id,
                             "symbol":     symbol,
@@ -1054,7 +1054,7 @@ class PaperPositionMonitor:
                         )
 
                         # FIX 4: Update rebalance date for MOMENTUM_CROSS_ASSET
-                        if strategy_name == "MOMENTUM_CROSS_ASSET":
+                        if StrategyFactory.base_name(strategy_name) == "MOMENTUM_CROSS_ASSET":
                             now_utc = datetime.now(timezone.utc)
                             month_str = f"{now_utc.year}-{now_utc.month:02d}"
                             await self._set_momentum_last_rebalance(db, account_id, symbol, month_str)

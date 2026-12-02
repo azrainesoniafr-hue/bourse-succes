@@ -11,7 +11,7 @@ import pytest
 from strategies.strategy_factory import StrategyFactory
 from strategy_lab import ingest, param_search as ps, registry
 from strategy_validation.data_loader import CSVDataLoader, ShuffledLoader
-from strategy_validation.validator import N_VALIDATION_TRIALS, StrategyValidator
+from strategy_validation.validator import N_VALIDATION_TRIALS, StrategyValidator, validation_trials
 
 README = Path(ingest.__file__).resolve().parents[1] / "strategies_incoming" / "README.md"
 SHEET = json.loads(re.search(r"```json\n(.*?)\n```", README.read_text(encoding="utf-8"), re.S).group(1))
@@ -124,13 +124,14 @@ def lab(tmp_path, monkeypatch):
 
 
 def test_a_validated_strategy_used_the_final_period_once_and_a_new_version_cannot_reuse_it(lab):
+    base = validation_trials()   # research and tonight's pairs: this test's registry starts empty
     registry.submit(SHEET, "candidate", "imported for the test")
     details = ps.run("ASIA_RANGE_BREAK")
     record = registry.load("ASIA_RANGE_BREAK")
     assert record["status"] == "validated", record["history"][-1]["reason"]
     assert details["holdout"]["trades"] >= ps.MIN_TRADES and lab["holdout_calls"] == len(MARKETS)
     assert details["trials"] == 50 and registry.trials_total([record]) == 50 and ps.holdout_seen(record) == 1
-    assert details["total_trials"] == N_VALIDATION_TRIALS + 50
+    assert details["total_trials"] == base + 50
     assert len(list((ps.RUNS_DIR / "ASIA_RANGE_BREAK" / "v1").glob("*.json"))) == 50
 
     calls = lab["calls"]
@@ -144,7 +145,7 @@ def test_a_validated_strategy_used_the_final_period_once_and_a_new_version_canno
     details = ps.run("ASIA_RANGE_BREAK")
     record = registry.load("ASIA_RANGE_BREAK")
     assert record["status"] == "rejected" and "already used by version 1" in record["history"][-1]["reason"]
-    assert details["total_trials"] == N_VALIDATION_TRIALS + 100   # the first run's 50 trials count too
+    assert details["total_trials"] == base + 100   # the first run's 50 trials count too
     assert lab["holdout_calls"] == len(MARKETS) and registry.trials_total([record]) == 100
 
 

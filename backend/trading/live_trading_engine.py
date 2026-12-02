@@ -230,7 +230,7 @@ class LiveTradingEngine:
             pairs = ([(symbol, name) for symbol, names in assignments.items() for name in names] if assignments
                      else [(symbol, name) for symbol in symbols for name in strategies])
             for symbol, strategy_name in pairs:
-                if StrategyFactory.resolve_name(strategy_name) in disabled:
+                if StrategyFactory.base_name(StrategyFactory.resolve_name(strategy_name)) in disabled:   # a CHALOM copy too
                     logger.warning(f"⛔ {strategy_name} is in LIVE_DISABLED_STRATEGIES: not activated")
                     continue
                 strategy = StrategyFactory.create(

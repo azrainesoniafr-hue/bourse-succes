@@ -268,7 +268,7 @@ class StrategyValidator:
         )
         # A whole simulation more: only for a pair nothing else rejects, as it cannot change any other verdict.
         controls["shuffled_prices_p_value"] = None
-        timeout = SLOW_TEST_TIMEOUT if strategy_name in SLOW_STRATEGIES else PER_TEST_TIMEOUT
+        timeout = SLOW_TEST_TIMEOUT if StrategyFactory.base_name(strategy_name) in SLOW_STRATEGIES else PER_TEST_TIMEOUT
         if approved:
             needed = is_seconds * SHUFFLED_YEARS / is_years + 60
             if time.monotonic() - started + needed < timeout - 60:
@@ -353,10 +353,10 @@ class StrategyValidator:
         # _simulate refait les mêmes appels de façon idempotente (gardes sur
         # colonnes existantes) → no-op, résultats inchangés.
         df_m15 = self._ensure_indicator_columns(df_m15)
-        if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
+        if StrategyFactory.base_name(strategy_name) in SMC_PRECOMPUTE_STRATEGIES:
             df_m15 = self._ensure_smc_columns(df_m15)
             self._cache_smc_swings(df_m15, symbol)
-        if strategy_name == "QNN_REGIME":
+        if StrategyFactory.base_name(strategy_name) == "QNN_REGIME":
             df_m15 = self._ensure_qnn_columns(df_m15, "M15")
 
         runtime_context = self._load_runtime_context(strategy_name, symbol)
@@ -586,13 +586,13 @@ class StrategyValidator:
             tf_df = self.loader.load(symbol, tf_name)
             if isinstance(tf_df, pd.DataFrame) and not tf_df.empty:
                 tf_df = self._ensure_indicator_columns(tf_df)
-                if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
+                if StrategyFactory.base_name(strategy_name) in SMC_PRECOMPUTE_STRATEGIES:
                     tf_df = self._ensure_smc_columns(tf_df)
-                if strategy_name == "QNN_REGIME":
+                if StrategyFactory.base_name(strategy_name) == "QNN_REGIME":
                     tf_df = self._ensure_qnn_columns(tf_df, tf_name)
                 timeframes[tf_name] = tf_df
 
-        if strategy_name == "QNN_REGIME" and "H4" in timeframes:
+        if StrategyFactory.base_name(strategy_name) == "QNN_REGIME" and "H4" in timeframes:
             # Trame H4 complète → remplissage batch du cache de prédictions
             # RF (1 passe au lieu de ~18 000 appels mono-ligne en IS+WF →
             # timeout 600 s du combo, run 2026-08-10). Validation uniquement.
@@ -760,10 +760,10 @@ class StrategyValidator:
         bar_progress_start/end: maps bar progress to a pct sub-range.
         """
         df_m15 = self._ensure_indicator_columns(df_m15)
-        if strategy_name in SMC_PRECOMPUTE_STRATEGIES:
+        if StrategyFactory.base_name(strategy_name) in SMC_PRECOMPUTE_STRATEGIES:
             df_m15 = self._ensure_smc_columns(df_m15)
             self._cache_smc_swings(df_m15, symbol)
-        if strategy_name == "QNN_REGIME":
+        if StrategyFactory.base_name(strategy_name) == "QNN_REGIME":
             df_m15 = self._ensure_qnn_columns(df_m15, "M15")
         if hasattr(strategy, "prepare_frame"):   # strategy_lab: its series once as columns, not at every bar
             df_m15 = strategy.prepare_frame(df_m15)
