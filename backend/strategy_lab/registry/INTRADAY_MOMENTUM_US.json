@@ -1,0 +1,266 @@
+{
+ "name": "INTRADAY_MOMENTUM_US",
+ "status": "rejected",
+ "versions": [
+  {
+   "version": 1,
+   "at": "2026-12-01T23:46:20+00:00",
+   "fingerprint": "9ed74ba570e5677c91cfb7cb1eb78503d399827718c55b46ff1bc2412c647ef1",
+   "sheet": {
+    "name": "INTRADAY_MOMENTUM_US",
+    "source": "https://econpapers.repec.org/RePEc:eee:jfinec:v:129:y:2018:i:2:p:394-414",
+    "idea": "Gao, Han, Li and Zhou (Journal of Financial Economics 2018): on the S&P 500 the return from the previous close to 10:00 New York predicts the return of the last half hour (15:30-16:00), in and out of sample (R2 1.6 % and 1.2 %, 1993-2013). Their reason: some traders act early in the day, others (hedgers, funds rebalancing) wait for the close and push prices the same way. Here: the previous server-day close stands for the 16:00 close, the 10:00 New York price is the close of the 16:45 server bar, entry at 15:30 New York (22:30 server), exit at 16:00 New York.",
+    "rules": {
+     "series": {
+      "first_half": {
+       "fn": "price",
+       "of": "close",
+       "shift": 22
+      },
+      "prev_close": {
+       "fn": "price",
+       "of": "close",
+       "tf": "D1"
+      },
+      "atr": {
+       "fn": "atr",
+       "n": 14
+      },
+      "low_n": {
+       "fn": "lowest",
+       "of": "low",
+       "n": "$stop_bars"
+      },
+      "high_n": {
+       "fn": "highest",
+       "of": "high",
+       "n": "$stop_bars"
+      }
+     },
+     "long": [
+      [
+       "first_half",
+       ">",
+       "prev_close"
+      ]
+     ],
+     "short": [
+      [
+       "first_half",
+       "<",
+       "prev_close"
+      ]
+     ],
+     "hours": [
+      [
+       "22:15",
+       "22:30"
+      ]
+     ],
+     "max_per_day": 1,
+     "stop": {
+      "long": "low_n",
+      "short": "high_n"
+     },
+     "target": {
+      "atr": "atr",
+      "mult": "$target_atr"
+     },
+     "exit_after_bars": 2,
+     "open_questions": []
+    },
+    "parameters": {
+     "stop_bars": {
+      "min": 4.0,
+      "max": 16.0,
+      "step": 4.0,
+      "default": 8.0,
+      "justification": "stop beyond the low (high) of the last 1 to 4 hours of M15 bars: the afternoon's range"
+     },
+     "target_atr": {
+      "min": 0.5,
+      "max": 2.0,
+      "step": 0.5,
+      "default": 1.0,
+      "justification": "half an hour rarely travels more than one or two M15 average ranges; the 16:00 New York time exit does most of the work"
+     }
+    },
+    "markets": [
+     "US500.cash",
+     "US100.cash",
+     "US30.cash"
+    ],
+    "timeframes": [
+     "M15",
+     "D1"
+    ]
+   }
+  }
+ ],
+ "history": [
+  {
+   "at": "2026-12-01T23:46:20+00:00",
+   "version": 1,
+   "verdict": "submitted",
+   "status_from": null,
+   "status_to": "candidate",
+   "reason": "imported from intraday_momentum_us.json",
+   "details": {}
+  },
+  {
+   "at": "2026-12-02T01:08:08+00:00",
+   "version": 1,
+   "verdict": "search",
+   "status_from": "candidate",
+   "status_to": "rejected",
+   "reason": "test record -0.02215 % a trade, bootstrap p 1.000 (needs above 0 and p under 0.05); profitable on 0 market(s) of 3 (needs 2); profitable in 0 year(s) (needs 2, years of 10 trades or more); with costs x1.5: -0.03312 % a trade; Deflated Sharpe 0.000 at 32664 trials (needs 0.95); no setting on a plateau over the whole search period (the sheet's own setting kept); p 1.0000 of stop_bars=8,target_atr=1 dropped by Benjamini-Hochberg (q 0.1) among 469 p-values",
+   "details": {
+    "reasons": [
+     "test record -0.02215 % a trade, bootstrap p 1.000 (needs above 0 and p under 0.05)",
+     "profitable on 0 market(s) of 3 (needs 2)",
+     "profitable in 0 year(s) (needs 2, years of 10 trades or more)",
+     "with costs x1.5: -0.03312 % a trade",
+     "Deflated Sharpe 0.000 at 32664 trials (needs 0.95)",
+     "no setting on a plateau over the whole search period (the sheet's own setting kept)",
+     "p 1.0000 of stop_bars=8,target_atr=1 dropped by Benjamini-Hochberg (q 0.1) among 469 p-values"
+    ],
+    "final": "stop_bars=8,target_atr=1",
+    "kept_default": true,
+    "plateau": false,
+    "windows": [
+     {
+      "train_start": "2020-01-06",
+      "test_start": "2022-01-06",
+      "test_end": "2022-07-06",
+      "setting": "stop_bars=8,target_atr=1",
+      "own": true,
+      "plateau": false,
+      "trades": 281,
+      "mean_pct": -0.01403
+     },
+     {
+      "train_start": "2020-07-06",
+      "test_start": "2022-07-06",
+      "test_end": "2023-01-06",
+      "setting": "stop_bars=8,target_atr=1",
+      "own": true,
+      "plateau": false,
+      "trades": 279,
+      "mean_pct": -0.00091
+     },
+     {
+      "train_start": "2021-01-06",
+      "test_start": "2023-01-06",
+      "test_end": "2023-07-06",
+      "setting": "stop_bars=8,target_atr=1",
+      "own": true,
+      "plateau": false,
+      "trades": 279,
+      "mean_pct": -0.00736
+     },
+     {
+      "train_start": "2021-07-06",
+      "test_start": "2023-07-06",
+      "test_end": "2024-01-06",
+      "setting": "stop_bars=8,target_atr=1",
+      "own": true,
+      "plateau": false,
+      "trades": 298,
+      "mean_pct": -0.04477
+     },
+     {
+      "train_start": "2022-01-06",
+      "test_start": "2024-01-06",
+      "test_end": "2024-07-06",
+      "setting": "stop_bars=8,target_atr=1",
+      "own": true,
+      "plateau": false,
+      "trades": 280,
+      "mean_pct": -0.0347
+     },
+     {
+      "train_start": "2022-07-06",
+      "test_start": "2024-07-06",
+      "test_end": "2025-01-06",
+      "setting": "stop_bars=8,target_atr=1",
+      "own": true,
+      "plateau": false,
+      "trades": 290,
+      "mean_pct": -0.01753
+     },
+     {
+      "train_start": "2023-01-06",
+      "test_start": "2025-01-06",
+      "test_end": "2025-07-06",
+      "setting": "stop_bars=8,target_atr=1",
+      "own": true,
+      "plateau": false,
+      "trades": 294,
+      "mean_pct": -0.0338
+     }
+    ],
+    "trials": 48,
+    "total_trials": 32664,
+    "p_values": {
+     "stop_bars=12,target_atr=0.5": 1.0,
+     "stop_bars=12,target_atr=1": 1.0,
+     "stop_bars=12,target_atr=1.5": 1.0,
+     "stop_bars=12,target_atr=2": 1.0,
+     "stop_bars=16,target_atr=0.5": 1.0,
+     "stop_bars=16,target_atr=1": 1.0,
+     "stop_bars=16,target_atr=1.5": 1.0,
+     "stop_bars=16,target_atr=2": 1.0,
+     "stop_bars=4,target_atr=0.5": 1.0,
+     "stop_bars=4,target_atr=1": 1.0,
+     "stop_bars=4,target_atr=1.5": 1.0,
+     "stop_bars=4,target_atr=2": 1.0,
+     "stop_bars=8,target_atr=0.5": 1.0,
+     "stop_bars=8,target_atr=1": 1.0,
+     "stop_bars=8,target_atr=1.5": 1.0,
+     "stop_bars=8,target_atr=2": 1.0
+    },
+    "oos": {
+     "trades": 2001,
+     "mean_pct": -0.02215,
+     "p_value": 1.0,
+     "stress_mean_pct": -0.03312,
+     "deflated_sharpe": 0.0,
+     "good_markets": 0,
+     "good_years": 0,
+     "by_market": {
+      "US500.cash": [
+       640,
+       -0.02613
+      ],
+      "US100.cash": [
+       680,
+       -0.01324
+      ],
+      "US30.cash": [
+       681,
+       -0.02731
+      ]
+     },
+     "by_year": {
+      "2022": [
+       551,
+       -0.00814
+      ],
+      "2023": [
+       578,
+       -0.02503
+      ],
+      "2024": [
+       575,
+       -0.02681
+      ],
+      "2025": [
+       297,
+       -0.03352
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

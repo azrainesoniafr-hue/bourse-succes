@@ -1,0 +1,30 @@
+{
+  "name": "INTRADAY_MOMENTUM_US",
+  "source": "https://econpapers.repec.org/RePEc:eee:jfinec:v:129:y:2018:i:2:p:394-414",
+  "idea": "Gao, Han, Li and Zhou (Journal of Financial Economics 2018): on the S&P 500 the return from the previous close to 10:00 New York predicts the return of the last half hour (15:30-16:00), in and out of sample (R2 1.6 % and 1.2 %, 1993-2013). Their reason: some traders act early in the day, others (hedgers, funds rebalancing) wait for the close and push prices the same way. Here: the previous server-day close stands for the 16:00 close, the 10:00 New York price is the close of the 16:45 server bar, entry at 15:30 New York (22:30 server), exit at 16:00 New York.",
+  "rules": {
+    "series": {
+      "first_half": {"fn": "price", "of": "close", "shift": 22},
+      "prev_close": {"fn": "price", "of": "close", "tf": "D1"},
+      "atr": {"fn": "atr", "n": 14},
+      "low_n": {"fn": "lowest", "of": "low", "n": "$stop_bars"},
+      "high_n": {"fn": "highest", "of": "high", "n": "$stop_bars"}
+    },
+    "long": [["first_half", ">", "prev_close"]],
+    "short": [["first_half", "<", "prev_close"]],
+    "hours": [["22:15", "22:30"]],
+    "max_per_day": 1,
+    "stop": {"long": "low_n", "short": "high_n"},
+    "target": {"atr": "atr", "mult": "$target_atr"},
+    "exit_after_bars": 2,
+    "open_questions": []
+  },
+  "parameters": {
+    "stop_bars": {"min": 4, "max": 16, "step": 4, "default": 8,
+                  "justification": "stop beyond the low (high) of the last 1 to 4 hours of M15 bars: the afternoon's range"},
+    "target_atr": {"min": 0.5, "max": 2.0, "step": 0.5, "default": 1.0,
+                   "justification": "half an hour rarely travels more than one or two M15 average ranges; the 16:00 New York time exit does most of the work"}
+  },
+  "markets": ["US500.cash", "US100.cash", "US30.cash"],
+  "timeframes": ["M15", "D1"]
+}

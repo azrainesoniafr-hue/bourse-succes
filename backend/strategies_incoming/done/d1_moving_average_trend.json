@@ -1,0 +1,31 @@
+{
+  "name": "D1_MOVING_AVERAGE_TREND",
+  "source": "https://doi.org/10.1111/j.1540-6261.1992.tb04681.x",
+  "idea": "Brock, Lakonishok and LeBaron (Journal of Finance 1992): on the Dow from 1897 to 1986, returns after the index closes above its 50- to 200-day moving average beat those after it closes below, against random-walk, AR(1) and GARCH nulls. Why a trend rule can work: news diffuses slowly and trend-following and hedging flows prolong moves (Hurst, Ooi and Pedersen 2017, across a century and asset classes). Like their always-in rule, a position is taken again each day the daily close stays on the same side of the average. Not the bot's TREND_BREAKOUT_D1, which enters on a 20-day channel break.",
+  "rules": {
+    "series": {
+      "d1_close": {"fn": "price", "of": "close", "tf": "D1"},
+      "sma": {"fn": "sma", "of": "close", "n": "$sma_days", "tf": "D1"},
+      "atr_d1": {"fn": "atr", "n": 20, "tf": "D1"},
+      "low_m": {"fn": "lowest", "of": "low", "n": "$stop_days", "tf": "D1"},
+      "high_m": {"fn": "highest", "of": "high", "n": "$stop_days", "tf": "D1"}
+    },
+    "long": [["d1_close", ">", "sma"]],
+    "short": [["d1_close", "<", "sma"]],
+    "hours": [["09:45", "10:00"]],
+    "max_per_day": 1,
+    "stop": {"long": "low_m", "short": "high_m"},
+    "target": {"atr": "atr_d1", "mult": "$target_atr"},
+    "open_questions": []
+  },
+  "parameters": {
+    "sma_days": {"min": 50, "max": 200, "step": 50, "default": 50,
+                 "justification": "the paper's averages run from 50 to 200 days; 50 was its best"},
+    "stop_days": {"min": 10, "max": 30, "step": 10, "default": 20,
+                  "justification": "stop beyond the low (high) of the last 2 to 6 weeks, the swing a daily trend may retrace"},
+    "target_atr": {"min": 2.0, "max": 6.0, "step": 1.0, "default": 4.0,
+                   "justification": "a daily trend leg of 2 to 6 average daily ranges; trend profits come from a few long moves"}
+  },
+  "markets": ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "XAUUSD", "US500.cash", "US100.cash"],
+  "timeframes": ["M15", "D1"]
+}

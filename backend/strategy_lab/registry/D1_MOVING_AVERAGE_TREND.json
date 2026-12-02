@@ -1,0 +1,349 @@
+{
+ "name": "D1_MOVING_AVERAGE_TREND",
+ "status": "rejected",
+ "versions": [
+  {
+   "version": 1,
+   "at": "2026-12-01T23:46:20+00:00",
+   "fingerprint": "29664794af0ea7d8cf457095bb6cf69e384eedb9c31ad595312bf8acdb382f17",
+   "sheet": {
+    "name": "D1_MOVING_AVERAGE_TREND",
+    "source": "https://doi.org/10.1111/j.1540-6261.1992.tb04681.x",
+    "idea": "Brock, Lakonishok and LeBaron (Journal of Finance 1992): on the Dow from 1897 to 1986, returns after the index closes above its 50- to 200-day moving average beat those after it closes below, against random-walk, AR(1) and GARCH nulls. Why a trend rule can work: news diffuses slowly and trend-following and hedging flows prolong moves (Hurst, Ooi and Pedersen 2017, across a century and asset classes). Like their always-in rule, a position is taken again each day the daily close stays on the same side of the average. Not the bot's TREND_BREAKOUT_D1, which enters on a 20-day channel break.",
+    "rules": {
+     "series": {
+      "d1_close": {
+       "fn": "price",
+       "of": "close",
+       "tf": "D1"
+      },
+      "sma": {
+       "fn": "sma",
+       "of": "close",
+       "n": "$sma_days",
+       "tf": "D1"
+      },
+      "atr_d1": {
+       "fn": "atr",
+       "n": 20,
+       "tf": "D1"
+      },
+      "low_m": {
+       "fn": "lowest",
+       "of": "low",
+       "n": "$stop_days",
+       "tf": "D1"
+      },
+      "high_m": {
+       "fn": "highest",
+       "of": "high",
+       "n": "$stop_days",
+       "tf": "D1"
+      }
+     },
+     "long": [
+      [
+       "d1_close",
+       ">",
+       "sma"
+      ]
+     ],
+     "short": [
+      [
+       "d1_close",
+       "<",
+       "sma"
+      ]
+     ],
+     "hours": [
+      [
+       "09:45",
+       "10:00"
+      ]
+     ],
+     "max_per_day": 1,
+     "stop": {
+      "long": "low_m",
+      "short": "high_m"
+     },
+     "target": {
+      "atr": "atr_d1",
+      "mult": "$target_atr"
+     },
+     "open_questions": []
+    },
+    "parameters": {
+     "sma_days": {
+      "min": 50.0,
+      "max": 200.0,
+      "step": 50.0,
+      "default": 50.0,
+      "justification": "the paper's averages run from 50 to 200 days; 50 was its best"
+     },
+     "stop_days": {
+      "min": 10.0,
+      "max": 30.0,
+      "step": 10.0,
+      "default": 20.0,
+      "justification": "stop beyond the low (high) of the last 2 to 6 weeks, the swing a daily trend may retrace"
+     },
+     "target_atr": {
+      "min": 2.0,
+      "max": 6.0,
+      "step": 1.0,
+      "default": 4.0,
+      "justification": "a daily trend leg of 2 to 6 average daily ranges; trend profits come from a few long moves"
+     }
+    },
+    "markets": [
+     "EURUSD",
+     "GBPUSD",
+     "USDJPY",
+     "AUDUSD",
+     "USDCAD",
+     "XAUUSD",
+     "US500.cash",
+     "US100.cash"
+    ],
+    "timeframes": [
+     "M15",
+     "D1"
+    ]
+   }
+  }
+ ],
+ "history": [
+  {
+   "at": "2026-12-01T23:46:20+00:00",
+   "version": 1,
+   "verdict": "submitted",
+   "status_from": null,
+   "status_to": "candidate",
+   "reason": "imported from d1_moving_average_trend.json",
+   "details": {}
+  },
+  {
+   "at": "2026-12-02T01:01:16+00:00",
+   "version": 1,
+   "verdict": "search",
+   "status_from": "candidate",
+   "status_to": "rejected",
+   "reason": "test window 2023-03-12 to 2023-09-12: 20 trades (needs 30); test window 2023-09-12 to 2024-03-12: 18 trades (needs 30); test window 2024-03-12 to 2024-09-12: 23 trades (needs 30); test window 2024-09-12 to 2025-03-12: 26 trades (needs 30); test window 2025-03-12 to 2025-09-12: 20 trades (needs 30); test record -0.0853 % a trade, bootstrap p 0.968 (needs above 0 and p under 0.05); profitable on 1 market(s) of 8 (needs 2); with costs x1.5: -0.09109 % a trade; Deflated Sharpe 0.000 at 32616 trials (needs 0.95); no setting on a plateau over the whole search period (the sheet's own setting kept); p 0.6633 of sma_days=50,stop_days=20,target_atr=4 dropped by Benjamini-Hochberg (q 0.1) among 453 p-values",
+   "details": {
+    "reasons": [
+     "test window 2023-03-12 to 2023-09-12: 20 trades (needs 30)",
+     "test window 2023-09-12 to 2024-03-12: 18 trades (needs 30)",
+     "test window 2024-03-12 to 2024-09-12: 23 trades (needs 30)",
+     "test window 2024-09-12 to 2025-03-12: 26 trades (needs 30)",
+     "test window 2025-03-12 to 2025-09-12: 20 trades (needs 30)",
+     "test record -0.0853 % a trade, bootstrap p 0.968 (needs above 0 and p under 0.05)",
+     "profitable on 1 market(s) of 8 (needs 2)",
+     "with costs x1.5: -0.09109 % a trade",
+     "Deflated Sharpe 0.000 at 32616 trials (needs 0.95)",
+     "no setting on a plateau over the whole search period (the sheet's own setting kept)",
+     "p 0.6633 of sma_days=50,stop_days=20,target_atr=4 dropped by Benjamini-Hochberg (q 0.1) among 453 p-values"
+    ],
+    "final": "sma_days=50,stop_days=20,target_atr=4",
+    "kept_default": true,
+    "plateau": false,
+    "windows": [
+     {
+      "train_start": "2020-03-12",
+      "test_start": "2022-03-12",
+      "test_end": "2022-09-12",
+      "setting": "sma_days=200,stop_days=10,target_atr=2",
+      "own": false,
+      "plateau": true,
+      "trades": 122,
+      "mean_pct": 0.01103
+     },
+     {
+      "train_start": "2020-09-12",
+      "test_start": "2022-09-12",
+      "test_end": "2023-03-12",
+      "setting": "sma_days=200,stop_days=10,target_atr=2",
+      "own": false,
+      "plateau": true,
+      "trades": 104,
+      "mean_pct": -0.31154
+     },
+     {
+      "train_start": "2021-03-12",
+      "test_start": "2023-03-12",
+      "test_end": "2023-09-12",
+      "setting": "sma_days=50,stop_days=20,target_atr=4",
+      "own": true,
+      "plateau": false,
+      "trades": 20,
+      "mean_pct": -0.2463
+     },
+     {
+      "train_start": "2021-09-12",
+      "test_start": "2023-09-12",
+      "test_end": "2024-03-12",
+      "setting": "sma_days=50,stop_days=20,target_atr=4",
+      "own": true,
+      "plateau": false,
+      "trades": 18,
+      "mean_pct": 0.01933
+     },
+     {
+      "train_start": "2022-03-12",
+      "test_start": "2024-03-12",
+      "test_end": "2024-09-12",
+      "setting": "sma_days=50,stop_days=20,target_atr=4",
+      "own": true,
+      "plateau": false,
+      "trades": 23,
+      "mean_pct": 0.09836
+     },
+     {
+      "train_start": "2022-09-12",
+      "test_start": "2024-09-12",
+      "test_end": "2025-03-12",
+      "setting": "sma_days=50,stop_days=20,target_atr=4",
+      "own": true,
+      "plateau": false,
+      "trades": 26,
+      "mean_pct": 0.09967
+     },
+     {
+      "train_start": "2023-03-12",
+      "test_start": "2025-03-12",
+      "test_end": "2025-09-12",
+      "setting": "sma_days=50,stop_days=20,target_atr=4",
+      "own": true,
+      "plateau": false,
+      "trades": 20,
+      "mean_pct": 0.11865
+     }
+    ],
+    "trials": 480,
+    "total_trials": 32616,
+    "p_values": {
+     "sma_days=100,stop_days=10,target_atr=2": 0.1108891108891109,
+     "sma_days=100,stop_days=10,target_atr=3": 0.40559440559440557,
+     "sma_days=100,stop_days=10,target_atr=4": 0.26573426573426573,
+     "sma_days=100,stop_days=10,target_atr=5": 0.5924075924075924,
+     "sma_days=100,stop_days=10,target_atr=6": 0.4785214785214785,
+     "sma_days=100,stop_days=20,target_atr=2": 0.4355644355644356,
+     "sma_days=100,stop_days=20,target_atr=3": 0.13986013986013987,
+     "sma_days=100,stop_days=20,target_atr=4": 0.08491508491508491,
+     "sma_days=100,stop_days=20,target_atr=5": 0.9340659340659341,
+     "sma_days=100,stop_days=20,target_atr=6": 0.8831168831168831,
+     "sma_days=100,stop_days=30,target_atr=2": 0.8491508491508492,
+     "sma_days=100,stop_days=30,target_atr=3": 0.7352647352647352,
+     "sma_days=100,stop_days=30,target_atr=4": 0.8411588411588412,
+     "sma_days=100,stop_days=30,target_atr=5": 0.8161838161838162,
+     "sma_days=100,stop_days=30,target_atr=6": 0.5874125874125874,
+     "sma_days=150,stop_days=10,target_atr=2": 0.45054945054945056,
+     "sma_days=150,stop_days=10,target_atr=3": 0.2597402597402597,
+     "sma_days=150,stop_days=10,target_atr=4": 0.7702297702297702,
+     "sma_days=150,stop_days=10,target_atr=5": 0.9070929070929071,
+     "sma_days=150,stop_days=10,target_atr=6": 0.6603396603396603,
+     "sma_days=150,stop_days=20,target_atr=2": 0.3196803196803197,
+     "sma_days=150,stop_days=20,target_atr=3": 0.17282717282717283,
+     "sma_days=150,stop_days=20,target_atr=4": 0.05194805194805195,
+     "sma_days=150,stop_days=20,target_atr=5": 0.7662337662337663,
+     "sma_days=150,stop_days=20,target_atr=6": 0.2857142857142857,
+     "sma_days=150,stop_days=30,target_atr=2": 0.8891108891108891,
+     "sma_days=150,stop_days=30,target_atr=3": 0.5284715284715285,
+     "sma_days=150,stop_days=30,target_atr=4": 0.8721278721278721,
+     "sma_days=150,stop_days=30,target_atr=5": 0.9600399600399601,
+     "sma_days=150,stop_days=30,target_atr=6": 0.968031968031968,
+     "sma_days=200,stop_days=10,target_atr=2": 0.7882117882117882,
+     "sma_days=200,stop_days=10,target_atr=3": 0.8331668331668332,
+     "sma_days=200,stop_days=10,target_atr=4": 0.42657342657342656,
+     "sma_days=200,stop_days=10,target_atr=5": 0.7482517482517482,
+     "sma_days=200,stop_days=10,target_atr=6": 0.6393606393606394,
+     "sma_days=200,stop_days=20,target_atr=2": 0.5744255744255744,
+     "sma_days=200,stop_days=20,target_atr=3": 0.2677322677322677,
+     "sma_days=200,stop_days=20,target_atr=4": 0.06493506493506493,
+     "sma_days=200,stop_days=20,target_atr=5": 0.6723276723276723,
+     "sma_days=200,stop_days=20,target_atr=6": 0.15584415584415584,
+     "sma_days=200,stop_days=30,target_atr=2": 0.8671328671328671,
+     "sma_days=200,stop_days=30,target_atr=3": 0.6293706293706294,
+     "sma_days=200,stop_days=30,target_atr=4": 0.5694305694305695,
+     "sma_days=200,stop_days=30,target_atr=5": 0.27172827172827174,
+     "sma_days=200,stop_days=30,target_atr=6": 0.1938061938061938,
+     "sma_days=50,stop_days=10,target_atr=2": 0.7072927072927073,
+     "sma_days=50,stop_days=10,target_atr=3": 0.989010989010989,
+     "sma_days=50,stop_days=10,target_atr=4": 0.8501498501498501,
+     "sma_days=50,stop_days=10,target_atr=5": 0.6473526473526473,
+     "sma_days=50,stop_days=10,target_atr=6": 0.5224775224775224,
+     "sma_days=50,stop_days=20,target_atr=2": 0.938061938061938,
+     "sma_days=50,stop_days=20,target_atr=3": 0.987012987012987,
+     "sma_days=50,stop_days=20,target_atr=4": 0.6633366633366633,
+     "sma_days=50,stop_days=20,target_atr=5": 0.6543456543456544,
+     "sma_days=50,stop_days=20,target_atr=6": 0.7712287712287712,
+     "sma_days=50,stop_days=30,target_atr=2": 0.8581418581418582,
+     "sma_days=50,stop_days=30,target_atr=3": 0.8211788211788211,
+     "sma_days=50,stop_days=30,target_atr=4": 0.8671328671328671,
+     "sma_days=50,stop_days=30,target_atr=5": 0.8071928071928072,
+     "sma_days=50,stop_days=30,target_atr=6": 0.6813186813186813
+    },
+    "oos": {
+     "trades": 333,
+     "mean_pct": -0.0853,
+     "p_value": 0.968,
+     "stress_mean_pct": -0.09109,
+     "deflated_sharpe": 0.0,
+     "good_markets": 1,
+     "good_years": 2,
+     "by_market": {
+      "EURUSD": [
+       38,
+       -0.17831
+      ],
+      "GBPUSD": [
+       33,
+       -0.06753
+      ],
+      "USDJPY": [
+       47,
+       -0.11832
+      ],
+      "AUDUSD": [
+       34,
+       -0.20689
+      ],
+      "USDCAD": [
+       36,
+       -0.02578
+      ],
+      "XAUUSD": [
+       59,
+       0.05662
+      ],
+      "US500.cash": [
+       45,
+       -0.17648
+      ],
+      "US100.cash": [
+       41,
+       -0.03117
+      ]
+     },
+     "by_year": {
+      "2022": [
+       183,
+       -0.0843
+      ],
+      "2023": [
+       78,
+       -0.26856
+      ],
+      "2024": [
+       41,
+       0.09379
+      ],
+      "2025": [
+       31,
+       0.133
+      ]
+     }
+    }
+   }
+  }
+ ]
+}
