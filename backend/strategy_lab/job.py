@@ -222,15 +222,19 @@ async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
                 await asyncio.sleep(30)
 
         async def lane(proc: _LabProcess) -> None:
+            k = _lanes.index(proc)
             while symbols and _progress["running"]:
                 symbol = symbols.pop(0)
                 queue = [n for n in names if not tune.done(n, symbol)]
                 while queue and _progress["running"]:
                     while _progress["running"] and validating():
                         _progress["current"] = "paused while the nightly validation runs"
+                        _progress["lanes"][k] = {"unit": "paused while the nightly validation runs"}
                         await asyncio.sleep(60)
                     name = queue[0]
                     _progress["current"] = f"{name} on {symbol}"
+                    _progress["lanes"][k] = {"unit": f"{name} on {symbol}", "name": name, "symbol": symbol,
+                                             "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}
                     try:
                         out = await proc.run(name, json.dumps({"kind": "tune", "symbol": symbol, "family": family}),
                                              TUNE_TIMEOUT)
@@ -246,6 +250,7 @@ async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
                                                   "reason": out.get("reason")})
                     _progress["done"] += 1
 
+        _progress["lanes"] = {}
         watcher = asyncio.create_task(guard())
         await asyncio.gather(*(lane(p) for p in list(_lanes)))
         finished.set()
@@ -254,7 +259,7 @@ async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
         for p in _lanes:
             p.stop()
         _lanes.clear()
-        _progress.update(running=False, current="")
+        _progress.update(running=False, current="", lanes={})
 
 
 def stop() -> None:
@@ -265,7 +270,22 @@ def stop() -> None:
 
 
 def progress() -> Dict[str, Any]:
-    return dict(_progress)
+    """The run's state; for a tuning run also what each lane is on, the settings simulated so far, and a rough
+    time left once some searches are done (their mean time, all lanes together, times the searches left)."""
+    out = dict(_progress)
+    if out.get("kind") != "tune" or not out.get("started_at"):
+        return out
+    from . import tune
+    started = datetime.fromisoformat(out["started_at"]).timestamp()
+    files = list(tune.RUNS_DIR.glob("*/*.json")) if tune.RUNS_DIR.exists() else []
+    out["simulations_total"] = len(files)
+    out["simulations_this_run"] = sum(f.stat().st_mtime >= started for f in files)
+    out["lanes"] = {k: {**v, "simulations": len(list((tune.RUNS_DIR / v["name"]).glob(f"*_{v['symbol']}.json")))}
+                    if "name" in v else dict(v) for k, v in (out.get("lanes") or {}).items()}
+    elapsed = datetime.now(timezone.utc).timestamp() - started
+    left = out["total"] - out["done"]
+    out["seconds_left"] = int(elapsed / out["done"] * left) if out["running"] and out["done"] else None
+    return out
 
 
 def leaderboard(records: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:

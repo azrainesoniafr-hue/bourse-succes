@@ -188,3 +188,20 @@ def test_a_tuning_run_pauses_for_the_validation_and_loses_no_search(monkeypatch)
         job._progress["running"] = False
     assert done == {(n, s) for n in ("RSI", "TJR") for s in ("EURUSD", "GBPUSD", "USDJPY")}   # the paused one too
     assert len(calls) == 7 and job.progress()["done"] == 6 and job.progress()["errors"] == []
+
+
+def test_a_tuning_runs_progress_names_each_lane_and_counts_simulations(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from strategy_lab import tune
+    monkeypatch.setattr(tune, "RUNS_DIR", tmp_path)
+    (tmp_path / "RSI").mkdir()
+    for i in range(3):
+        (tmp_path / "RSI" / f"h{i}_EURUSD.json").write_text("[]")
+    (tmp_path / "RSI" / "h9_GBPUSD.json").write_text("[]")
+    started = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="seconds")
+    monkeypatch.setattr(job, "_progress", {**job._progress, "running": True, "kind": "tune", "done": 4, "total": 12,
+                                            "started_at": started, "lanes": {0: {"unit": "RSI on EURUSD", "name": "RSI",
+                                                                             "symbol": "EURUSD", "since": started}}})
+    p = job.progress()
+    assert p["lanes"][0]["simulations"] == 3 and p["simulations_total"] == 4 and p["simulations_this_run"] == 4
+    assert 7000 * 2 <= p["seconds_left"] <= 7300 * 2   # 2 h for 4 searches, 8 left: about 4 h

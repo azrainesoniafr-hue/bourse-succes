@@ -68,6 +68,33 @@ function Details({ row }) {
   );
 }
 
+const fmtMin = (m) => (m == null || Number.isNaN(m) ? "—" : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
+const minutesSince = (iso) => (iso ? (Date.now() - Date.parse(iso)) / 60000 : null);
+
+// What a tuning run is doing now: each lane's search, settings simulated, time left once searches have finished.
+function TuneProgress({ status }) {
+  const lanes = Object.entries(status.lanes || {});
+  return (
+    <div className="space-y-1 text-xs text-slate-300">
+      <div>
+        Running for {fmtMin(minutesSince(status.started_at))} · {status.done}/{status.total} searches finished
+        {status.simulations_this_run != null && ` · ${status.simulations_this_run} settings simulated this run (${status.simulations_total} saved in all)`}
+        {status.seconds_left != null ? ` · about ${fmtMin(status.seconds_left / 60)} left`
+          : status.done === 0 ? " · time left shown once the first searches finish (a search tries 28 to 150 settings)" : ""}
+      </div>
+      {lanes.length > 0 ? lanes.map(([k, l]) => (
+        <div key={k}>
+          Lane {Number(k) + 1}: <span className="text-white">{l.unit}</span>
+          {l.simulations != null && ` — ${l.simulations} settings simulated`}
+          {l.since && `, for ${fmtMin(minutesSince(l.since))}`}
+        </div>
+      )) : (
+        <div className="text-slate-500">Each lane's search and the settings simulated show after the next backend restart.</div>
+      )}
+    </div>
+  );
+}
+
 const TUNE_STYLE = { copied: "bg-emerald-700 text-white", rejected: "bg-red-800 text-white", kept: "bg-slate-600 text-white" };
 
 // Tuning of the bot's own strategies: one setting a symbol; a winner becomes a CHALOM copy, the original untouched.
@@ -234,6 +261,7 @@ export default function StrategyLab() {
                 Running{status.kind === "tune" ? " (tuning)" : ""}: {status.current || "starting"} — {status.done}/{status.total}{" "}
                 {status.kind === "tune" ? "strategy x symbol searches" : "simulations"}
               </div>
+              {status.kind === "tune" && <TuneProgress status={status} />}
               <div className="text-slate-500">
                 {status.deadline ? `Stops starting work at ${status.deadline} (before the nightly validation)`
                   : "Runs until done; waits while the nightly validation runs"}
@@ -246,8 +274,10 @@ export default function StrategyLab() {
               {status?.started_at && ` Last run started ${status.started_at}.`}
             </div>
           )}
-          {(status?.finished || []).map((f) => (
-            <div key={f.name}><StatusBadge status={f.status} /> {f.name}: {f.reason}</div>
+          {(status?.finished || []).slice(-12).reverse().map((f, i) => (
+            <div key={`${f.name}-${f.symbol || ""}-${i}`}>
+              <StatusBadge status={f.status} /> {f.name}{f.symbol ? ` on ${f.symbol}` : ""}: {f.reason}
+            </div>
           ))}
           {(status?.errors || []).map((e, i) => <div key={i} className="text-red-400">{e}</div>)}
         </CardContent>
