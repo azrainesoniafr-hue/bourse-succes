@@ -27,6 +27,7 @@ def _sheet(**changes):
 @pytest.fixture(autouse=True)
 def _registry_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "REGISTRY_DIR", tmp_path)
+    monkeypatch.setattr(registry, "TUNE_DIR", tmp_path / "tune")   # not the real tuning's trials
 
 
 def test_a_sheet_becomes_one_file_of_truth_and_new_versions_are_kept():

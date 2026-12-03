@@ -63,6 +63,7 @@ class FakeLane:
 def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "REGISTRY_DIR", tmp_path / "registry")
     monkeypatch.setattr(ps, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(registry, "TUNE_DIR", tmp_path / "tune")   # the running tuning adds trials meanwhile
     monkeypatch.setattr(job, "_LabProcess", FakeLane)
     monkeypatch.setattr(job, "lane_count", lambda n: 2)
     monkeypatch.setattr(ValidationEngine, "get_progress", classmethod(lambda cls: {"running": False}))

@@ -97,6 +97,7 @@ def test_a_window_choice_never_reads_its_test_months():
 def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "REGISTRY_DIR", tmp_path / "registry")
     monkeypatch.setattr(ps, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(registry, "TUNE_DIR", tmp_path / "tune")   # the running tuning adds trials meanwhile
     before = set(StrategyFactory._strategy_registry)
     state = {"edge": 0.5, "calls": 0, "holdout_calls": 0}
     rng = np.random.default_rng(4)

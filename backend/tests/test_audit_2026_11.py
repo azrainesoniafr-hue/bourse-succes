@@ -755,14 +755,17 @@ def test_deflated_sharpe_rewards_edge_and_punishes_many_trials():
     assert deflated_sharpe(edge[:10], 190) == 0.0  # too few trades to say anything
 
 
-def test_trial_count_counts_every_trial_ever_made():
+def test_trial_count_counts_every_trial_ever_made(tmp_path, monkeypatch):
     """Discord study, 2026-11-26: the Deflated Sharpe counts the research's trials too, not only tonight's pairs."""
     from strategy_validation.validation_engine import STRATEGIES, SYMBOLS
     from strategy_lab import registry
-    from strategy_validation.validator import N_VALIDATION_TRIALS, RESEARCH_TRIALS
+    from strategy_validation.validator import N_VALIDATION_TRIALS, RESEARCH_TRIALS, validation_trials
     assert RESEARCH_TRIALS >= 5_560
-    # and the strategy lab's settings (owner, 2026-12-01), as many as its registry holds when the module loads
-    assert N_VALIDATION_TRIALS == RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS) + registry.trials_total()
+    base = RESEARCH_TRIALS + len(STRATEGIES) * len(SYMBOLS)
+    assert N_VALIDATION_TRIALS >= base   # plus the strategy lab's settings (owner, 2026-12-01), counted at load
+    monkeypatch.setattr(registry, "REGISTRY_DIR", tmp_path / "registry")   # a lab with no trial yet
+    monkeypatch.setattr(registry, "TUNE_DIR", tmp_path / "tune")
+    assert validation_trials() == base
 
 
 def test_night_validates_every_live_symbol_in_two_lanes_of_their_own():
