@@ -9,6 +9,7 @@ own process they would share the GIL with paper and live.
 from __future__ import annotations
 
 import asyncio
+import os
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -46,6 +47,7 @@ def _lab_worker(tasks, results, progress) -> None:
     from strategy_validation.validator import StrategyValidator
 
     validator = StrategyValidator(param_search.CutLoader(param_search.HOLDOUT_START))
+    symbol_held = None
     while True:
         job = tasks.get()
         if job is None:
@@ -57,6 +59,11 @@ def _lab_worker(tasks, results, progress) -> None:
                 results.put(("ok", {}))
             elif payload["kind"] == "tune":
                 from . import tune
+                if payload["symbol"] != symbol_held:   # a tuning lane holds one symbol's bars at a time
+                    from strategy_validation.data_loader import CSVDataLoader
+                    CSVDataLoader.clear_cache()
+                    tune._frames.clear()
+                    symbol_held = payload["symbol"]
                 results.put(("ok", tune.run_unit(name, payload["symbol"], payload["family"])))
             else:
                 results.put(("ok", param_search.run(name, payload["family"])))
@@ -177,9 +184,19 @@ async def run_all(db, names: Optional[List[str]] = None, until: Optional[datetim
         _progress.update(running=False, current="")
 
 
+def tune_lanes(n_symbols: int, cores: Optional[int] = None, available: Optional[int] = None) -> int:
+    """Lanes of a tuning run: a lane holds one symbol's bars at a time, so as many as the free memory holds at the
+    validation's own sizes (lane base + one symbol), one core or more left over."""
+    from strategy_validation import validation_engine as ve
+    cores = (os.cpu_count() or 1) if cores is None else cores
+    budget = (ve._available_memory() if available is None else available) - ve.MEMORY_RESERVE_BYTES
+    return max(1, min(cores - ve.SPARE_CORES, n_symbols, int(budget // (ve.LANE_BASE_BYTES + ve.LANE_SYMBOL_BYTES))))
+
+
 async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
-    """Tune the named bot strategies on every symbol, until done (owner: it may run day and night). A new search
-    waits while the nightly validation runs. Lanes keep their symbols, so a child holds the bars of a few only."""
+    """Tune the named bot strategies on every symbol, until done (owner: it may run day and night). Each lane takes
+    the next symbol and tunes every strategy on it. The nightly validation goes first: while it runs, the lanes are
+    stopped (their memory is its lanes') and their searches resume afterwards from the saved simulations."""
     from strategy_validation.validation_engine import SYMBOLS
     from . import tune
 
@@ -189,33 +206,50 @@ async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
     now = datetime.now(timezone.utc)
     _progress.update(running=True, kind="tune", current="", done=0, total=0,
                      started_at=now.isoformat(timespec="seconds"), deadline=None, finished=[], errors=[])
+    validating = lambda: ValidationEngine.get_progress()["running"]   # noqa: E731
     try:
         family = await family_p_values(db, disabled_csv) if db is not None else []
-        units = [(n, s) for n in names for s in SYMBOLS if not tune.done(n, s)]
-        _progress["total"] = len(units)
-        n = max(1, min(lane_count(len(SYMBOLS)), len(units) or 1))
-        _lanes[:] = [_LabProcess() for _ in range(n)]
+        symbols = [s for s in SYMBOLS if any(not tune.done(n, s) for n in names)]
+        _progress["total"] = sum(not tune.done(n, s) for n in names for s in symbols)
+        _lanes[:] = [_LabProcess() for _ in range(tune_lanes(len(symbols) or 1))]
+        finished = asyncio.Event()
 
-        async def lane(k: int) -> None:
-            for name, symbol in [u for u in units if SYMBOLS.index(u[1]) % n == k]:
-                while _progress["running"] and ValidationEngine.get_progress()["running"]:
-                    _progress["current"] = "waiting for the nightly validation to finish"
-                    await asyncio.sleep(60)
-                if not _progress["running"]:
-                    return
-                _progress["current"] = f"{name} on {symbol}"
-                try:
-                    out = await _lanes[k].run(name, json.dumps({"kind": "tune", "symbol": symbol, "family": family}),
-                                              TUNE_TIMEOUT)
+        async def guard() -> None:
+            while not finished.is_set():
+                if validating():
+                    for p in _lanes:
+                        p.stop()
+                await asyncio.sleep(30)
+
+        async def lane(proc: _LabProcess) -> None:
+            while symbols and _progress["running"]:
+                symbol = symbols.pop(0)
+                queue = [n for n in names if not tune.done(n, symbol)]
+                while queue and _progress["running"]:
+                    while _progress["running"] and validating():
+                        _progress["current"] = "paused while the nightly validation runs"
+                        await asyncio.sleep(60)
+                    name = queue[0]
+                    _progress["current"] = f"{name} on {symbol}"
+                    try:
+                        out = await proc.run(name, json.dumps({"kind": "tune", "symbol": symbol, "family": family}),
+                                             TUNE_TIMEOUT)
+                    except Exception as exc:
+                        if validating() or not _progress["running"]:
+                            continue   # stopped for the validation (or by the owner): resumes from saved simulations
+                        out = {"status": "error", "reason": f"{type(exc).__name__} {exc}"}
+                        _progress["errors"].append(f"{name} on {symbol}: {out['reason']}")
+                    queue.pop(0)
                     if out.get("copy"):
                         tune.import_copy(out["copy"])   # paper, live and best_per_symbol see it at once
                     _progress["finished"].append({"name": name, "symbol": symbol, "status": out.get("status"),
                                                   "reason": out.get("reason")})
-                except Exception as exc:
-                    _progress["errors"].append(f"{name} on {symbol}: {type(exc).__name__} {exc}")
-                _progress["done"] += 1
+                    _progress["done"] += 1
 
-        await asyncio.gather(*(lane(k) for k in range(n)))
+        watcher = asyncio.create_task(guard())
+        await asyncio.gather(*(lane(p) for p in list(_lanes)))
+        finished.set()
+        await watcher
     finally:
         for p in _lanes:
             p.stop()

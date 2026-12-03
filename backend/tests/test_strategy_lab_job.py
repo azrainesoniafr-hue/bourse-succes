@@ -138,3 +138,53 @@ def test_the_leaderboard_and_the_import_route(lab, monkeypatch):
     assert best["status"] == "validated" and best["test_trades"] > 0 and best["holdout"]["trades"] > 0
     assert [h["verdict"] for h in best["history"]] == ["submitted", "search"]
     assert board["strategies"][1]["status"] == "to_clarify" and board["strategies"][1]["trials"] == 0
+
+
+def test_tuning_lanes_hold_one_symbol_each_so_more_of_them_fit():
+    gb = 1e9
+    assert job.tune_lanes(18, cores=16, available=3.7 * gb) == 4   # the night's single lane, four at once
+    assert job.tune_lanes(18, cores=16, available=1.2 * gb) == 1
+    assert job.tune_lanes(2, cores=16, available=30 * gb) == 2 and job.tune_lanes(18, cores=4, available=30 * gb) == 2
+
+
+def test_a_tuning_run_pauses_for_the_validation_and_loses_no_search(monkeypatch):
+    from strategy_lab import tune
+    from strategy_validation import validation_engine as ve
+
+    done, calls, state = set(), [], {"validating": False}
+
+    class TuneLane:
+        def __init__(self):
+            self.killed = 0
+
+        async def run(self, name, payload, timeout, on_progress=None):
+            symbol = json.loads(payload)["symbol"]
+            calls.append((name, symbol))
+            if len(calls) == 3 and not state.get("paused_once"):   # the night's validation starts mid-search
+                state.update(validating=True, paused_once=True)
+                self.stop()
+                raise RuntimeError("validation process stopped")
+            done.add((name, symbol))
+            return {"status": "kept", "reason": "the file's own setting stayed the best"}
+
+        def stop(self):
+            self.killed += 1
+
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        state["validating"] = False   # the validation ends while the lanes wait
+        await real_sleep(0)
+
+    monkeypatch.setattr(job, "_LabProcess", TuneLane)
+    monkeypatch.setattr(job, "tune_lanes", lambda n: 2)
+    monkeypatch.setattr(ve, "SYMBOLS", ["EURUSD", "GBPUSD", "USDJPY"])
+    monkeypatch.setattr(tune, "done", lambda n, s: (n, s) in done)
+    monkeypatch.setattr(ValidationEngine, "get_progress", classmethod(lambda cls: {"running": state["validating"]}))
+    monkeypatch.setattr(job.asyncio, "sleep", fake_sleep)
+    try:
+        asyncio.run(job.run_tune(None, ["RSI", "TJR"]))
+    finally:
+        job._progress["running"] = False
+    assert done == {(n, s) for n in ("RSI", "TJR") for s in ("EURUSD", "GBPUSD", "USDJPY")}   # the paused one too
+    assert len(calls) == 7 and job.progress()["done"] == 6 and job.progress()["errors"] == []
