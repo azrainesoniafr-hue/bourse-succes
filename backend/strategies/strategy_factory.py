@@ -25,17 +25,20 @@ class _SimulationScoped(MutableMapping):
     validation runs beside the paper monitor: it wiped the paper caps every simulated day
     and added its own signals to them. A simulated thread now sees a separate dict, and so
     does paper: its signals used up live's caps (live VWAP started at 3/3 on 2026-11-16).
+    Each paper account has its own, like a real account: the 18-symbol strategy accounts used up
+    the caps of PAPER_BEST_PER_SYMBOL, which missed three trades live took (2026-12-01 to 03).
     """
 
     def __init__(self, live):
         self._live = live
         self._simulated = {}
-        self._paper = {}
+        self._paper = {}   # paper account id → that account's counters
 
     def _current(self):
         if getattr(_simulation, "active", False):
             return self._simulated
-        return self._paper if getattr(_simulation, "paper", False) else self._live
+        account = getattr(_simulation, "paper", None)
+        return self._paper.setdefault(account, {}) if account else self._live
 
     def __getitem__(self, key):
         return self._current()[key]
@@ -68,12 +71,12 @@ def in_simulation(fn):
 
 
 @contextmanager
-def paper_caps():
-    """Daily caps of paper's own for the calls inside. Synchronous calls only: the flag is per thread and
-    live runs on the same event loop thread, so an await inside would let live count as paper."""
+def paper_caps(account: str = "paper"):
+    """Daily caps of this paper account's own for the calls inside. Synchronous calls only: the flag is per
+    thread and live runs on the same event loop thread, so an await inside would let live count as paper."""
     StrategyFactory._scope_daily_state()
-    previous = getattr(_simulation, "paper", False)
-    _simulation.paper = True
+    previous = getattr(_simulation, "paper", None)
+    _simulation.paper = account
     try:
         yield
     finally:

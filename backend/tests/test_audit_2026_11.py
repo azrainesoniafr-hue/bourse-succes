@@ -1547,6 +1547,30 @@ def test_paper_keeps_its_own_daily_caps():
     vwap._daily_signals.update(saved)
 
 
+def test_each_paper_account_keeps_its_own_daily_caps():
+    """PAPER_ASIAN_RANGE_BREAKOUT (18 symbols) used up ASIAN's 4 a day before PAPER_BEST_PER_SYMBOL read
+    USDJPY: Best missed the trades live took on 2026-12-01 and 03."""
+    from strategies.strategy_factory import paper_caps
+    import strategies.implementations.vwap_reversal_strategy as vwap
+
+    saved, live = dict(vwap._daily_signals), vwap._daily_count()
+    with paper_caps("PAPER_A"):
+        for _ in range(vwap.MAX_DAILY):
+            vwap._daily_increment()
+        assert vwap._daily_count() == vwap.MAX_DAILY
+    with paper_caps("PAPER_B"):
+        assert vwap._daily_count() == 0          # A's signals leave B's cap untouched
+        vwap._daily_increment()
+    with paper_caps("PAPER_A"):
+        assert vwap._daily_count() == vwap.MAX_DAILY
+    assert vwap._daily_count() == live           # and live's
+    for account in ("PAPER_A", "PAPER_B"):
+        with paper_caps(account):
+            vwap._daily_signals.clear()
+    vwap._daily_signals.clear()
+    vwap._daily_signals.update(saved)
+
+
 def test_live_does_not_analyse_a_bar_without_the_timeframes_it_needs():
     """JUAN traded GBPUSD (2026-11-17) and AUDUSD (2026-11-18) on M15 bars when the bridge lost the H4 ones."""
     from strategies.base_strategy import Signal, StrategySignal
@@ -1634,7 +1658,7 @@ def test_paper_analyses_off_the_event_loop_with_its_own_caps():
 
         task = asyncio.create_task(live())
         await asyncio.sleep(0)
-        worker = await asyncio.to_thread(_analyze_as_paper, Busy(), {}, {})
+        worker = await asyncio.to_thread(_analyze_as_paper, Busy(), {}, {}, "PAPER_TEST")
         task.cancel()
         return worker, ticks
 
@@ -1643,7 +1667,7 @@ def test_paper_analyses_off_the_event_loop_with_its_own_caps():
     worker, ticks = run(cycle())
     assert worker is not threading.main_thread() and ticks >= 5   # live kept its turns during the analysis
     assert vwap._daily_count() == live_count                      # paper's signal left live's cap alone
-    with paper_caps():
+    with paper_caps("PAPER_TEST"):
         vwap._daily_signals.clear()
     vwap._daily_signals.clear()
     vwap._daily_signals.update(saved)

@@ -75,11 +75,11 @@ def from_server_time(stamp) -> datetime:
     return ny.tz_convert("UTC").to_pydatetime()
 
 
-def _analyze_as_paper(strategy, market_data: Dict, extra_kwargs: Dict):
+def _analyze_as_paper(strategy, market_data: Dict, extra_kwargs: Dict, account_id: str):
     """Run in a worker thread: on the event loop each paper analysis (~0.5 s for the research rules) held up
     every live await, live took 2.6 s a symbol at the bar close (2026-11-22). Paper's caps flag is set here."""
     from strategies.strategy_factory import paper_caps
-    with paper_caps():   # paper's own daily caps: its signals used up live's (2026-11-16)
+    with paper_caps(account_id):   # the account's own daily caps, apart from live's and other accounts'
         return strategy.analyze(**market_data, **extra_kwargs)
 
 
@@ -806,7 +806,7 @@ class PaperPositionMonitor:
                     # Bar stamp like live and validation. True UTC here cut 2 h of M5 bars
                     # from strategies filtering on current_time (bars are broker server time).
                     extra_kwargs["current_time"] = df_m15.index[-1]
-                    signal = await asyncio.to_thread(_analyze_as_paper, strategy, market_data, extra_kwargs)
+                    signal = await asyncio.to_thread(_analyze_as_paper, strategy, market_data, extra_kwargs, account_id)
 
                     # Ensure signal.symbol is set for correct _calc_volume() pip lookup
                     if not getattr(signal, "symbol", None):
