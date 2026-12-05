@@ -42,6 +42,14 @@ services:
       dockerfile: Dockerfile
     container_name: trading-bot-backend
     restart: unless-stopped
+    # Without a cap its log reached 4.1 GB in 18 days (about 240 MB a day) and docker logs --since stopped working.
+    # 10 files of 100 MB, older ones gzipped: about a week of logs.
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "10"
+        compress: "true"
     ports:
       - "127.0.0.1:8000:8000"
     environment:
