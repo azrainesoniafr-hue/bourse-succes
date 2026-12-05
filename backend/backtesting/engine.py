@@ -23,10 +23,10 @@ import uuid
 import random
 from dataclasses import dataclass, asdict
 
-from config.ftmo_rules import pre_close_block, server_time  # noqa: F401  server_time is imported from here too
+from config.ftmo_rules import pre_close_block, server_time, utc_day  # noqa: F401  server_time is imported from here too
 from config.logging_config import get_logger
 from config.risk_config import M15_MAX_RISK_PCT, M15_RISK_DRAWDOWN_PCT
-from strategies.strategy_factory import StrategyFactory, in_simulation
+from strategies.strategy_factory import StrategyFactory, in_simulation, set_simulated_today
 from strategies.base_strategy import Signal
 from .metrics import BacktestMetrics
 from .data_provider import DataProvider
@@ -634,9 +634,11 @@ class BacktestEngine:
             f"Simulating: {len(df_m15)} bars, start={min_period}"
         )
 
-        last_sim_date = None
+        last_sim_date = last_utc_day = None
         last_entry = None   # (signal bar, direction) of the last trade opened: live's 15-min duplicate rule
-        day_start = min_period
+        day_start = server_day_start = utc_day_start = min_period
+        # No clearing at each day any more: the keys carry the day, as in live (one clear per run).
+        StrategyFactory.reset_strategy_daily_state()
 
         def ask(j: int):
             """The strategy's signal at the close of bar j and the frames it read, or None where live does not ask."""
@@ -645,9 +647,12 @@ class BacktestEngine:
                 if col in df_m15.columns and pd.notna(df_m15[col].iloc[j]):
                     bar_indicators[col] = float(df_m15[col].iloc[j])
             bar_j = df_m15.iloc[j]
+            time_j = bar_j["time"] if "time" in bar_j.index else bar_j.name
+            # bar j's own UTC day as the strategies' date.today(), also when asked late (exit replay)
+            set_simulated_today(utc_day(time_j) if hasattr(time_j, "date") else None)
             kwargs = self._build_runtime_kwargs(
                 config=config,
-                current_time=bar_j["time"] if "time" in bar_j.index else bar_j.name,
+                current_time=time_j,
                 mtf_data=mtf_data,
                 tf_positions=tf_positions,
                 tf_indexes=tf_indexes,
@@ -673,10 +678,13 @@ class BacktestEngine:
             )
 
             sim_date = current_time.date() if hasattr(current_time, "date") else None
+            day_utc = utc_day(current_time) if sim_date is not None else None   # ask() sets the strategies' today
             if sim_date != last_sim_date:
-                StrategyFactory.reset_strategy_daily_state()
-                last_sim_date = sim_date
-                day_start = i
+                last_sim_date, server_day_start = sim_date, i
+            if day_utc != last_utc_day:
+                last_utc_day, utc_day_start = day_utc, i
+            # Caps keyed on the bar's (server) day or on date.today()'s UTC day: both days' bars count.
+            day_start = min(server_day_start, utc_day_start)
 
             # An entry delayed beyond the next bar must not be stopped before it exists.
             if position is not None and i >= position["active_from"]:

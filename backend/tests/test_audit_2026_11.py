@@ -535,7 +535,9 @@ def test_unvalidated_strategies_trade_only_on_a_demo_account():
 
 
 @pytest.mark.parametrize("arming, passes_the_gate", [(True, True), (False, False)])
-def test_validation_gate_lets_an_unvalidated_strategy_through_on_demo_only(arming, passes_the_gate):
+def test_validation_gate_lets_an_unvalidated_strategy_through_on_demo_only(arming, passes_the_gate, monkeypatch):
+    import trading.live_trading_engine as lte
+    monkeypatch.setattr(lte, "market_closed", lambda *args: False)   # the gate comes later: any day of the week
     engine, _ = live_engine({"success": True})
     run(engine._set_order_arming(arming))
     logged = []

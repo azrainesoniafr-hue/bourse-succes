@@ -3,6 +3,7 @@ Factory for creating strategy instances.
 """
 from collections.abc import MutableMapping
 from contextlib import contextmanager
+from datetime import date as _real_date
 from functools import wraps
 from typing import Dict, Any, Optional, List
 import importlib
@@ -56,17 +57,35 @@ class _SimulationScoped(MutableMapping):
         return len(self._current())
 
 
+class _SimDate(_real_date):
+    """`date` as the strategy modules see it. Most key their daily caps on date.today(), the container's UTC day in
+    live and paper. A simulation used to clear the caps at server midnight, 2 or 3 h before UTC midnight, so the
+    backtest's caps restarted at another hour than live's. In a simulation today() is now the bar's UTC day."""
+
+    @classmethod
+    def today(cls):
+        day = getattr(_simulation, "today", None)
+        if day is not None and getattr(_simulation, "active", False):
+            return day
+        return _real_date.today()
+
+
+def set_simulated_today(day: Optional[_real_date]) -> None:
+    """The UTC day of the bar being simulated, read by date.today() inside the strategies (this thread only)."""
+    _simulation.today = day
+
+
 def in_simulation(fn):
     """Run fn with daily caps separate from live and paper. The caller's thread must be dedicated to it."""
     @wraps(fn)
     def wrapper(*args, **kwargs):
         StrategyFactory._scope_daily_state()
-        previous = getattr(_simulation, "active", False)
+        previous = getattr(_simulation, "active", False), getattr(_simulation, "today", None)
         _simulation.active = True
         try:
             return fn(*args, **kwargs)
         finally:
-            _simulation.active = previous
+            _simulation.active, _simulation.today = previous
     return wrapper
 
 
@@ -414,6 +433,8 @@ class StrategyFactory:
             from . import base_strategy as _base
             _base._daily_signals = _SimulationScoped(_base._daily_signals)
             dicts.append(_base._daily_signals)
+            if getattr(_base, "date", None) is _real_date:
+                _base.date = _SimDate
             import strategies.implementations as _impls
             for info in pkgutil.iter_modules(_impls.__path__):
                 try:
@@ -437,6 +458,8 @@ class StrategyFactory:
         if daily_state is not None and hasattr(daily_state, "_data"):
             daily_state._data = _SimulationScoped(daily_state._data)
             dicts.append(daily_state._data)
+        if getattr(mod, "date", None) is _real_date:
+            mod.date = _SimDate   # the module's own name only: its file is unchanged
 
     @classmethod
     def reset_strategy_daily_state(cls) -> None:
@@ -486,7 +509,7 @@ class StrategyFactory:
         original_name = strategy_name
         strategy_name = cls.resolve_name(strategy_name)
         if original_name != strategy_name:
-            logger.warning("Strategy %r resolved via alias to %r", original_name, strategy_name)
+            logger.debug("Strategy %r resolved via alias to %r", original_name, strategy_name)   # normal: 23 000 warnings in 18 days
         resolved_name = strategy_name
         strategy_class = cls._strategy_registry.get(resolved_name)
 

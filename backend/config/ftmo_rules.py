@@ -11,7 +11,8 @@ Sources and assumptions, read on 2026-11-05 (the rules can change, check them ag
   - Market closures in MARKET_CLOSES were measured on the FTMO terminal on 2026-11-05.
 """
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
 
@@ -57,9 +58,29 @@ def server_time(moment: datetime) -> datetime:
     return moment.astimezone(NEW_YORK).replace(tzinfo=None) + timedelta(hours=7)
 
 
+@lru_cache(maxsize=8192)
+def _server_hours_ahead_of_utc(server_day) -> int:
+    """2 in New York winter, 3 in summer (taken at the server day's noon; DST changes on a closed Sunday)."""
+    ny_noon = datetime(server_day.year, server_day.month, server_day.day, 12) - timedelta(hours=7)
+    return 7 + int(ny_noon.replace(tzinfo=NEW_YORK).utcoffset().total_seconds() // 3600)
+
+
+def utc_day(server_clock) -> date:
+    """UTC calendar day of a naive server-clock bar time: what live's date.today() read at that moment."""
+    return (server_clock - timedelta(hours=_server_hours_ahead_of_utc(server_clock.date()))).date()
+
+
 def cest_day(moment: datetime) -> str:
     """The trading day as FTMO counts it, from an aware datetime."""
     return moment.astimezone(CEST).strftime("%Y-%m-%d")
+
+
+def market_closed(symbol: str, moment: datetime) -> bool:
+    """Weekend close, Friday 17:00 to Sunday 17:00 New York (server Saturday and Sunday); crypto trades on.
+    The bridge keeps serving the last tick, and MT5 refuses an order then (retcode 10013, US100 2026-11-29)."""
+    if any(s in symbol.upper() for s in NO_WEEKLY_CLOSE_SYMBOLS + ("ETH", "LTC")):
+        return False
+    return server_time(moment).weekday() >= WEEKLY_CLOSE_WEEKDAY
 
 
 def pre_close_block(symbol: str, server_clock: Any) -> Optional[str]:

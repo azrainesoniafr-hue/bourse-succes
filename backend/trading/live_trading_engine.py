@@ -16,7 +16,7 @@ import math
 import pandas as pd
 
 from config.logging_config import get_logger
-from config.ftmo_rules import server_time
+from config.ftmo_rules import market_closed, server_time
 from config.settings import get_settings
 from strategies.strategy_factory import StrategyFactory
 from strategies.base_strategy import Signal, BaseStrategy
@@ -728,6 +728,12 @@ class LiveTradingEngine:
             await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
             return False
 
+        if market_closed(symbol, datetime.now(timezone.utc)):   # paper refuses these too
+            reason = f"Rejected: market closed for {symbol}"
+            logger.info(f"⏭️ {reason}")
+            await self._log_signal(symbol, strategy, signal, executed=False, reason=reason)
+            return False
+
         logger.info(
             f"📊 Signal detected: {symbol} {signal.signal.value} "
             f"from {strategy.get_name()} (confidence: {signal.confidence:.1f}%)"
@@ -1064,8 +1070,8 @@ class LiveTradingEngine:
         except Exception as e:
             logger.warning(f"Telegram notification error: {e}")
 
-    async def _send_telegram_text(self, session: aiohttp.ClientSession, text: str) -> None:
-        """Fallback: send a text-only Telegram message."""
+    async def _send_telegram_text(self, session: aiohttp.ClientSession, text: str) -> bool:
+        """Fallback: send a text-only Telegram message. True when Telegram accepted it."""
         try:
             payload = {
                 "chat_id": self.settings.telegram_chat_id,
@@ -1076,11 +1082,12 @@ class LiveTradingEngine:
             async with session.post(f"{self.settings.telegram_api_base}/sendMessage", json=payload) as resp:
                 if resp.status == 200:
                     logger.info("\U0001f4e8 Telegram text fallback sent")
-                else:
-                    body = await resp.text()
-                    logger.warning(f"Telegram text fallback failed ({resp.status}): {body}")
+                    return True
+                body = await resp.text()
+                logger.warning(f"Telegram text fallback failed ({resp.status}): {body}")
         except Exception as e:
             logger.warning(f"Telegram text fallback error: {e}")
+        return False
 
     async def _monitor_positions(self) -> None:
         """
@@ -1700,6 +1707,8 @@ async def warn_if_restart_stopped_live(engine: LiveTradingEngine, db) -> bool:
     text = ("⚠️ The backend restarted while live trading was on: live is now stopped and will not restart by itself. "
             f"It was trading {len(pairs)} symbols. Start it again from the Live page.")
     async with aiohttp.ClientSession() as session:
-        await engine._send_telegram_text(session, text)
+        sent = await engine._send_telegram_text(session, text)
+    logger.warning("[WARN] Live was running before this restart: it stays stopped, "
+                   + ("Telegram warned" if sent else "the Telegram warning could NOT be sent"))
     await remember_live_run(db, False, pairs)
     return True

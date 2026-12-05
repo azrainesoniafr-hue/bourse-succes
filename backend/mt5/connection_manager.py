@@ -146,16 +146,24 @@ class MT5ConnectionManager:
             logger.error(f"Direct MT5 connection error: {e}")
             return False
     
+    async def _adopt_bridge(self, client) -> None:
+        """Make `client` the bridge in use and close the one it replaces."""
+        from .bridge_client import MT5BridgeClient
+        old, self._mt5_module = self._mt5_module, client
+        if isinstance(old, MT5BridgeClient) and old is not client:
+            await old.disconnect()   # a holder of the old client reopens a session on its next call
+
     async def _initialize_bridge(self) -> bool:
         """Initialize MT5 Bridge connection."""
+        bridge_client = None
         try:
             from .bridge_client import MT5BridgeClient
-            
+
             bridge_client = MT5BridgeClient(
                 base_url=self._settings.bridge_url,
                 timeout=self._settings.bridge_timeout
             )
-            
+
             # Test connection and login
             if not await bridge_client.connect(
                 login=self._credentials["login"],
@@ -163,24 +171,29 @@ class MT5ConnectionManager:
                 server=self._credentials["server"]
             ):
                 return False
-            
-            self._mt5_module = bridge_client
+
+            await self._adopt_bridge(bridge_client)
             self._is_bridge_mode = True
             self._is_connected = True
-            
+
             logger.info(f"[OK] MT5 Bridge connected: {self._settings.bridge_url}")
             return True
-            
+
         except Exception as e:
             logger.error(f"Bridge connection error: {e}")
             return False
-    
+        finally:
+            # A refused client kept its aiohttp session open: 57 "Unclosed client session" in the logs.
+            if bridge_client is not None and self._mt5_module is not bridge_client:
+                await bridge_client.disconnect()
+
     async def _initialize_bridge_readonly(self) -> bool:
         """
         Connect to bridge without credentials using a health-check ping.
         Used when no MT5 login/password are configured but the bridge service
         is already running and connected to MT5 on the host.
         """
+        bridge_client = None
         try:
             from .bridge_client import MT5BridgeClient
 
@@ -191,7 +204,7 @@ class MT5ConnectionManager:
 
             if await bridge_client.ping():
                 bridge_client._connected = True
-                self._mt5_module = bridge_client
+                await self._adopt_bridge(bridge_client)
                 self._is_bridge_mode = True
                 self._is_connected = True
                 logger.info(
@@ -205,6 +218,9 @@ class MT5ConnectionManager:
         except Exception as e:
             logger.error(f"Bridge health-check error: {e}")
             return False
+        finally:
+            if bridge_client is not None and self._mt5_module is not bridge_client:
+                await bridge_client.disconnect()
 
     async def _initialize_mock(self) -> bool:
         """Initialize mock MT5 for testing/backtesting."""

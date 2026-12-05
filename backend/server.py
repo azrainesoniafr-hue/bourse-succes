@@ -79,8 +79,7 @@ async def lifespan(app: FastAPI):
         from database.connection import get_database as _get_db_for_live
         _engine = await get_live_trading_engine()
         logger.info("[OK] Live trading engine pre-initialized")
-        if await warn_if_restart_stopped_live(_engine, await _get_db_for_live()):
-            logger.warning("[WARN] Live was running before this restart: it stays stopped, Telegram warned")
+        await warn_if_restart_stopped_live(_engine, await _get_db_for_live())   # logs whether Telegram got it
     except Exception as e:
         logger.warning(f"[WARN] Engine pre-init: {e}")
     

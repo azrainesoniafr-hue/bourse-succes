@@ -24,9 +24,9 @@ import time
 import pandas as pd
 import numpy as np
 
-from strategies.strategy_factory import StrategyFactory, in_simulation
+from strategies.strategy_factory import StrategyFactory, in_simulation, set_simulated_today
 from strategies.base_strategy import BaseStrategy
-from config.ftmo_rules import build_rules, pre_close_block
+from config.ftmo_rules import build_rules, pre_close_block, utc_day
 from config.risk_config import M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
 from config.settings import get_settings
 from optimization.monte_carlo import MonteCarloSimulator
@@ -788,7 +788,9 @@ class StrategyValidator:
         last_entry = None   # (signal bar, direction) of the last trade opened: live's 15-min duplicate rule
 
         actual_start = max(start_idx, WARMUP_BARS)
-        last_sim_date = None
+        last_sim_date = last_utc_day = None
+        # No clearing at each day any more: the keys carry the day, as in live (one clear per run).
+        StrategyFactory.reset_strategy_daily_state()
 
         tf_positions: Dict[str, int] = {}
         tf_indexes: Dict[str, Any] = {}
@@ -823,10 +825,11 @@ class StrategyValidator:
         total_bars = max(end_idx - actual_start, 1)
         prog_range = bar_progress_end - bar_progress_start
         last_pct = bar_progress_start
-        day_start = actual_start
+        day_start = server_day_start = utc_day_start = actual_start
 
         def ask(j: int):
             """The strategy's signal at the close of bar j and the frames it read, or None where live does not ask."""
+            set_simulated_today(utc_day(df_m15.index[j]))   # bar j's own day, also when asked late (exit replay)
             bar_indicators = {}
             for col in ("atr", "rsi", "sma_20", "sma_50"):
                 if col in df_m15.columns:
@@ -877,10 +880,13 @@ class StrategyValidator:
                 sim_date = current_time.date()
             except Exception:
                 sim_date = current_time.to_pydatetime().date()
+            day_utc = utc_day(current_time)   # ask() sets it as the strategies' date.today(), live's UTC day
             if sim_date != last_sim_date:
-                StrategyFactory.reset_strategy_daily_state()
-                last_sim_date = sim_date
-                day_start = i
+                last_sim_date, server_day_start = sim_date, i
+            if day_utc != last_utc_day:
+                last_utc_day, utc_day_start = day_utc, i
+            # Caps keyed on the bar's (server) day or on date.today()'s UTC day: both days' bars count.
+            day_start = min(server_day_start, utc_day_start)
 
             if position is not None:
                 exit_reason = self._check_exit(position, bar)

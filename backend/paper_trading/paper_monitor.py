@@ -26,7 +26,7 @@ import aiohttp
 import pandas as pd
 
 from backtesting.engine import commission_per_lot
-from config.ftmo_rules import pre_close_block, server_time
+from config.ftmo_rules import market_closed, pre_close_block, server_time
 from config.settings import get_settings
 
 from config.risk_config import M15_MAX_RISK_PCT, M15_RISK_DRAWDOWN_PCT
@@ -60,12 +60,9 @@ def _ftmo_entry_block(symbol: str, news_events: List[Dict], now: Optional[dateti
 
 
 def _market_closed(symbol: str, now: Optional[datetime] = None) -> bool:
-    """Forex and CFD weekend: Friday 17:00 to Sunday 17:00 New York. The bridge keeps
-    serving the last tick, so nothing else stops the paper from filling at a dead price."""
-    if any(c in symbol.upper() for c in ("BTC", "ETH", "LTC")):
-        return False
-    ny = pd.Timestamp(now or datetime.now(timezone.utc)).tz_convert("America/New_York")
-    return ny.weekday() == 5 or (ny.weekday() == 4 and ny.hour >= 17) or (ny.weekday() == 6 and ny.hour < 17)
+    """Forex and CFD weekend, the same rule as live. The bridge keeps serving the last tick,
+    so nothing else stops the paper from filling at a dead price."""
+    return market_closed(symbol, now or datetime.now(timezone.utc))
 
 
 def from_server_time(stamp) -> datetime:
@@ -670,10 +667,6 @@ class PaperPositionMonitor:
             "STATISTICAL_ARBITRAGE",  # 0W/11L on 24 fev — disabled pending review
         }
 
-        # BB_SQUEEZE daily trade cap: max 5 trades per symbol per day
-        _BB_SQUEEZE_MAX_DAILY = 5
-        _today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
         for account in running:
             account_strategy = account.get("strategy", "")
             symbols       = account.get("symbols", [])
@@ -769,23 +762,6 @@ class PaperPositionMonitor:
                         self._last_analyzed_bar.pop(bar_key, None)   # asked again next cycle
                         logger.warning(f"[PAPER] {strategy_name}/{symbol}: {'/'.join(missing)} bars missing or short, not analysed")
                         continue
-
-                    # BB_SQUEEZE daily cap: count today's executed trades for this symbol
-                    if StrategyFactory.base_name(strategy_name) == "BB_SQUEEZE_SCALPING":
-                        _bb_today_count = await db["paper_trades"].count_documents({
-                            "account_id": account_id,
-                            "symbol":     symbol,
-                            "opened_at":  {"$gte": f"{_today_str}T00:00:00"},
-                        })
-                        if _bb_today_count >= _BB_SQUEEZE_MAX_DAILY:
-                            await self._log_paper_signal(
-                                db, account_id, strategy_name, symbol,
-                                "HOLD", 0, 0, False,
-                                f"BB_SQUEEZE daily cap reached ({_bb_today_count}/{_BB_SQUEEZE_MAX_DAILY} trades today)",
-                                [],
-                                timeframes=_sig_tfs,
-                            )
-                            continue
 
                     strategy = StrategyFactory.create(strategy_name, symbol, 15)
                     sig_timeframes = StrategyFactory.get_strategy_timeframes(strategy_name) if strategy else []
