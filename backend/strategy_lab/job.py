@@ -3,8 +3,9 @@ lane_count allows and each simulation under its PER_TEST_TIMEOUT, then the judge
 
 Weekly, Saturday 12:00 UTC (markets shut) to Sunday 01:30 UTC, half an hour before the nightly validation. Any run,
 manual ones included, stops starting work at the next 01:30 UTC and never runs next to a validation. What a run
-did not finish resumes the next time from the saved trades. Child processes, as the validation's: in the backend's
-own process they would share the GIL with paper and live.
+did not finish resumes the next time from the saved trades; a run a restart cut (Docker stopped, PC off) is taken up
+at the next startup (run_state). Child processes, as the validation's: in the backend's own process they would share
+the GIL with paper and live.
 """
 from __future__ import annotations
 
@@ -12,9 +13,11 @@ import asyncio
 import os
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from database import run_state
 from strategies.strategy_factory import StrategyFactory
 from strategy_validation.best_per_symbol import live_available_strategies
 from strategy_validation.validation_engine import (
@@ -29,11 +32,14 @@ SLOT_LENGTH = timedelta(hours=13, minutes=30)   # Saturday 12:00 to Sunday 01:30
 JUDGE_TIMEOUT = 3600       # the validator's controls on each market and the final period
 JUDGE_MIN_TIME = 600       # not started with less left before the deadline
 TUNE_TIMEOUT = 72 * 3600   # one strategy on one symbol: hundreds of settings for the slow ones; saved as it goes
+RUN_KEY = "lab_run"        # run_state: the run in progress, so a restart resumes it
+LISTING_TTL = 30.0         # seconds between two listings of the saved simulations for /status
 ORDER = {"paper": 0, "forward": 1, "validated": 2, "candidate": 3, "to_clarify": 4, "rejected": 5}
 
 _progress: Dict[str, Any] = {"running": False, "kind": None, "current": "", "done": 0, "total": 0, "started_at": None,
                              "deadline": None, "finished": [], "errors": []}
 _lanes: List["_LabProcess"] = []
+_listing: Dict[str, Any] = {"at": 0.0, "files": {}, "trials": []}
 
 
 def _lab_worker(tasks, results, progress) -> None:
@@ -175,11 +181,15 @@ async def run_all(db, names: Optional[List[str]] = None, until: Optional[datetim
     until = until or deadline(now)
     _progress.update(running=True, kind="sheets", current="", done=0, total=0, started_at=now.isoformat(timespec="seconds"),
                      deadline=until.isoformat(timespec="seconds"), finished=[], errors=[])
+    await run_state.save(db, RUN_KEY, {"kind": "sheets", "names": names, "deadline": _progress["deadline"],
+                                       "started_at": _progress["started_at"]})
     try:
         family = await family_p_values(db, disabled_csv) if db is not None else []
         for record in registry.all_records():
             if record["status"] == "candidate" and (not names or record["name"] in names) and _may_go_on(until):
                 await _search(record, family, until)
+        if _progress["running"]:   # ended by itself (a stop or a shutdown leaves it False)
+            await run_state.clear(db, RUN_KEY)
     finally:
         _progress.update(running=False, current="")
 
@@ -193,24 +203,33 @@ def tune_lanes(n_symbols: int, cores: Optional[int] = None, available: Optional[
     return max(1, min(cores - ve.SPARE_CORES, n_symbols, int(budget // (ve.LANE_BASE_BYTES + ve.LANE_SYMBOL_BYTES))))
 
 
-async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
+async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_at: Optional[str] = None) -> None:
     """Tune the named bot strategies on every symbol, until done (owner: it may run day and night). Each lane takes
     the next symbol and tunes every strategy on it. The nightly validation goes first: while it runs, the lanes are
-    stopped (their memory is its lanes') and their searches resume afterwards from the saved simulations."""
+    stopped (their memory is its lanes') and their searches resume afterwards from the saved simulations.
+    first_started_at: start of the run a restart cut, which this one goes on with."""
     from strategy_validation.validation_engine import SYMBOLS
     from . import tune
 
     if _progress["running"]:
         logger.info("[Lab] tuning not started: a lab run is in progress")
         return
-    now = datetime.now(timezone.utc)
-    _progress.update(running=True, kind="tune", current="", done=0, total=0,
-                     started_at=now.isoformat(timespec="seconds"), deadline=None, finished=[], errors=[])
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    _progress.update(running=True, kind="tune", current="", done=0, total=0, started_at=now, work_started_at=None,
+                     first_started_at=first_started_at or now, resumed_at=now if first_started_at else None,
+                     names=list(names), deadline=None, finished=[], errors=[], lanes={})
+    await run_state.save(db, RUN_KEY, {"kind": "tune", "names": list(names), "started_at": first_started_at or now})
     validating = lambda: ValidationEngine.get_progress()["running"]   # noqa: E731
     try:
-        family = await family_p_values(db, disabled_csv) if db is not None else []
         symbols = [s for s in SYMBOLS if any(not tune.done(n, s) for n in names)]
-        _progress["total"] = sum(not tune.done(n, s) for n in names for s in symbols)
+        _progress["total"] = len(names) * len(SYMBOLS)   # the whole run, what earlier runs did counted done
+        _progress["done"] = _progress["total"] - sum(not tune.done(n, s) for n in names for s in symbols)
+        while validating() and _progress["running"]:   # lanes sized on the memory the validation leaves
+            _progress["current"] = "waiting for the validation to end"
+            await asyncio.sleep(60)
+        family = await family_p_values(db, disabled_csv) if db is not None else []
+        _progress["files_at_start"] = sum(len(v) for v in _saved_simulations(force=True).values())
+        _progress["work_started_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         _lanes[:] = [_LabProcess() for _ in range(tune_lanes(len(symbols) or 1))]
         finished = asyncio.Event()
 
@@ -228,8 +247,8 @@ async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
                 queue = [n for n in names if not tune.done(n, symbol)]
                 while queue and _progress["running"]:
                     while _progress["running"] and validating():
-                        _progress["current"] = "paused while the nightly validation runs"
-                        _progress["lanes"][k] = {"unit": "paused while the nightly validation runs"}
+                        _progress["current"] = "paused while the validation runs"
+                        _progress["lanes"][k] = {"unit": "paused while the validation runs"}
                         await asyncio.sleep(60)
                     name = queue[0]
                     _progress["current"] = f"{name} on {symbol}"
@@ -250,11 +269,12 @@ async def run_tune(db, names: List[str], disabled_csv: str = "") -> None:
                                                   "reason": out.get("reason")})
                     _progress["done"] += 1
 
-        _progress["lanes"] = {}
         watcher = asyncio.create_task(guard())
         await asyncio.gather(*(lane(p) for p in list(_lanes)))
         finished.set()
         await watcher
+        if _progress["running"]:   # every search done (a stop or a shutdown leaves it False)
+            await run_state.clear(db, RUN_KEY)
     finally:
         for p in _lanes:
             p.stop()
@@ -269,23 +289,73 @@ def stop() -> None:
         p.stop()
 
 
+def is_running() -> bool:
+    return bool(_progress["running"])
+
+
+def _saved_simulations(force: bool = False) -> Dict[str, List[str]]:
+    """File names of the saved tuning simulations by strategy, and the settings each finished search tried, read at
+    most every LISTING_TTL seconds and with no stat: on the Windows bind mount, 1 088 stats took 2 to 8 s and /status
+    held the API that long every 10 s."""
+    from . import tune
+    if force or time.monotonic() - _listing["at"] > LISTING_TTL:
+        root = tune.RUNS_DIR
+        dirs = os.listdir(root) if root.exists() else []
+        _listing["files"] = {d: os.listdir(root / d) for d in dirs if (root / d).is_dir()}
+        _listing["trials"] = [e["trials"] for n in _progress.get("names") or []
+                              for e in tune.load_store(n)["symbols"].values()
+                              if e.get("status") in tune.DONE and e.get("trials")]
+        _listing["at"] = time.monotonic()
+    return _listing["files"]
+
+
+def _seconds_left(out: Dict[str, Any]) -> Optional[int]:
+    """Settings still to simulate (what a finished search tried on average, times the searches left, less what the
+    lanes did on theirs) over this run's pace, all lanes together. None until there is a pace to measure. Rough: a
+    slow strategy's settings take longer, and a pause for the validation slows the pace it reads."""
+    if not out["running"] or not out.get("work_started_at") or not _listing["trials"]:
+        return None
+    elapsed = datetime.now(timezone.utc).timestamp() - datetime.fromisoformat(out["work_started_at"]).timestamp()
+    if elapsed < 300 or not out["simulations_this_run"]:
+        return None
+    mean_trials = sum(_listing["trials"]) / len(_listing["trials"])
+    left = (out["total"] - out["done"]) * mean_trials - sum(v.get("simulations", 0) for v in out["lanes"].values())
+    return int(max(left, 0.0) / (out["simulations_this_run"] / elapsed))
+
+
 def progress() -> Dict[str, Any]:
     """The run's state; for a tuning run also what each lane is on, the settings simulated so far, and a rough
-    time left once some searches are done (their mean time, all lanes together, times the searches left)."""
+    time left (seconds_left)."""
     out = dict(_progress)
     if out.get("kind") != "tune" or not out.get("started_at"):
         return out
-    from . import tune
-    started = datetime.fromisoformat(out["started_at"]).timestamp()
-    files = list(tune.RUNS_DIR.glob("*/*.json")) if tune.RUNS_DIR.exists() else []
-    out["simulations_total"] = len(files)
-    out["simulations_this_run"] = sum(f.stat().st_mtime >= started for f in files)
-    out["lanes"] = {k: {**v, "simulations": len(list((tune.RUNS_DIR / v["name"]).glob(f"*_{v['symbol']}.json")))}
+    files = _saved_simulations()
+    out["simulations_total"] = sum(len(v) for v in files.values())
+    out["simulations_this_run"] = max(out["simulations_total"] - out.get("files_at_start", out["simulations_total"]), 0)
+    out["lanes"] = {k: {**v, "simulations": sum(f.endswith(f"_{v['symbol']}.json") for f in files.get(v["name"], []))}
                     if "name" in v else dict(v) for k, v in (out.get("lanes") or {}).items()}
-    elapsed = datetime.now(timezone.utc).timestamp() - started
-    left = out["total"] - out["done"]
-    out["seconds_left"] = int(elapsed / out["done"] * left) if out["running"] and out["done"] else None
+    out["seconds_left"] = _seconds_left(out)
     return out
+
+
+async def resume_after_restart(db, disabled_csv: str = "") -> None:
+    """The lab run a restart cut goes on: a tuning from its saved simulations, a sheet search until its deadline."""
+    from . import tune
+    state = await run_state.load(db, RUN_KEY)
+    if not state:
+        return
+    if state.get("kind") == "tune":
+        usable = {o["name"] for o in await asyncio.to_thread(tune.options) if o["usable"]}
+        names = [n for n in state.get("names") or [] if n in usable]
+        if names:
+            logger.info(f"[Lab] Resuming the tuning started {state['started_at']} ({len(names)} strategies)")
+            await run_tune(db, names, disabled_csv, first_started_at=state["started_at"])
+            return
+    elif state.get("kind") == "sheets" and datetime.fromisoformat(state["deadline"]) > datetime.now(timezone.utc):
+        logger.info(f"[Lab] Resuming the sheet search started {state['started_at']}")
+        await run_all(db, state.get("names"), datetime.fromisoformat(state["deadline"]), disabled_csv)
+        return
+    await run_state.clear(db, RUN_KEY)
 
 
 def leaderboard(records: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:

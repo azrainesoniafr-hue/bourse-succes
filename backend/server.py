@@ -161,6 +161,28 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"[WARN] Strategy lab scheduler failed to start: {e}")
 
+    async def _resume_cut_runs() -> None:
+        """Runs a restart cut (Docker stopped, PC off) go on from what they saved: the validation first, so the
+        lab's lanes are sized on the memory it leaves and wait for its end."""
+        from strategy_validation.validation_engine import cut_run
+        from strategy_lab.job import resume_after_restart
+        try:
+            state = await cut_run(_val_db)
+            runs = []
+            if state:
+                logger.info(f"[OK] Resuming the validation started {state['started_at']}")
+                runs.append(asyncio.create_task(_val_engine.run_all(
+                    _val_db, state.get("strategies"), state.get("symbols"), resume_from=state["started_at"])))
+                await asyncio.sleep(1)   # it has marked itself running
+            runs.append(asyncio.create_task(resume_after_restart(_val_db, settings.live_disabled_strategies)))
+            await asyncio.gather(*runs)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"[ERROR] Resuming the cut runs failed: {e!r}")
+
+    app.state.resume_task = asyncio.create_task(_resume_cut_runs())
+
     logger.info("[OK] Application startup complete")
 
     yield

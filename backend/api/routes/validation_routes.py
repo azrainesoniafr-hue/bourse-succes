@@ -18,7 +18,9 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from config.logging_config import get_logger
 from database.connection import get_database
+from database import run_state
 from strategy_validation.validation_engine import (
+    RUN_KEY,
     get_validation_engine,
     ValidationEngine,
     get_validation_strategy_options,
@@ -88,9 +90,9 @@ async def run_validations(
 # ── POST /stop ────────────────────────────────────────────────────────────────
 
 @router.post("/stop", summary="Force-stop an in-progress validation run")
-async def stop_validations():
+async def stop_validations(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
     """
-    Stop the running validation: the current test is killed.
+    Stop the running validation: the current test is killed, and the next startup does not resume it.
     """
     prog = ValidationEngine.get_progress()
     if not prog["running"]:
@@ -99,6 +101,7 @@ async def stop_validations():
     ValidationEngine._progress["running"] = False
     ValidationEngine._progress["current"] = "Stopping…"
     get_validation_engine().stop_current()
+    await run_state.clear(db, RUN_KEY)
     return {"status": "stopping", "message": "Stop signal sent"}
 
 

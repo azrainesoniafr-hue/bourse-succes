@@ -5,13 +5,14 @@ Executes each test in a thread pool (CPU-bound work, no asyncio blocking).
 Progress is tracked in a class-level dict accessible from the API.
 """
 from typing import List, Dict, Any, Optional, Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import asyncio
 import logging
 import multiprocessing
 import os
 import queue
 
+from database import run_state
 from strategies import StrategyFactory
 
 # Max seconds to wait for a single strategy×symbol validation before skipping
@@ -19,6 +20,8 @@ from strategies import StrategyFactory
 # (live's daily caps): one SMC_ICT_BEST x EURJPY pass went from 86 to 299 s, about 700 s a test.
 PER_TEST_TIMEOUT = 1200
 SLOW_TEST_TIMEOUT = 3600  # SLOW_STRATEGIES, run by name only
+RUN_KEY = "validation_run"            # run_state: the run in progress, so a restart resumes it
+RESUME_WITHIN = timedelta(hours=20)  # an older cut run is left to the next nightly one
 
 logger = logging.getLogger("validation_engine")
 
@@ -272,11 +275,13 @@ class ValidationEngine:
         db,
         strategies: Optional[List[str]] = None,
         symbols: Optional[List[str]] = None,
+        resume_from: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Run strategy × symbol combinations and save to MongoDB.
         Uses asyncio.run_in_executor + per-test timeout to avoid blocking forever.
         Optional `strategies` / `symbols` lists to run a subset only.
+        resume_from: start of a run cut by a restart; the tests it saved since then are not run again.
         """
         if ValidationEngine._progress["running"]:
             logger.warning("[Engine] Validation already running — skipping")
@@ -288,19 +293,19 @@ class ValidationEngine:
         if not strategies:   # strategy_lab: each CHALOM copy, on the one symbol it was made for
             combos += [pair for pair in chalom_pairs() if pair[1] in sym_list]
 
+        started_at = resume_from or datetime.now(timezone.utc).isoformat()
         ValidationEngine._progress.update({
             "total":       len(combos),
             "done":        0,
             "running":     True,
             "current":     "",
             "current_pct": 0,
-            "started_at":  datetime.now(timezone.utc).isoformat(),
+            "started_at":  started_at,
+            "resumed_at":  datetime.now(timezone.utc).isoformat() if resume_from else None,
             "errors":      [],
         })
 
         results: List[Dict[str, Any]] = []
-        self._runners = self._new_runners(len(sym_list))
-        lanes = [[c for c in combos if sym_list.index(c[1]) % len(self._runners) == k] for k in range(len(self._runners))]
         current: Dict[int, str] = {}
         pcts: Dict[int, int] = {}
         repo = None
@@ -347,12 +352,25 @@ class ValidationEngine:
         try:
             from database.repositories.validation_repository import ValidationRepository
             repo = ValidationRepository(db) if db is not None else None
+            if resume_from and db is not None:
+                saved = await db["strategy_validations"].find(
+                    {"validated_at": {"$gte": resume_from}}, {"strategy_name": 1, "symbol": 1, "_id": 0}).to_list(None)
+                done = {(d["strategy_name"], d["symbol"]) for d in saved}
+                combos = [c for c in combos if c not in done]
+                ValidationEngine._progress["done"] = ValidationEngine._progress["total"] - len(combos)
+                logger.info(f"[Engine] Resuming the run of {started_at}: {len(combos)} tests left")
+            await run_state.save(db, RUN_KEY, {"strategies": strategies, "symbols": symbols, "started_at": started_at})
+            self._runners = self._new_runners(len(sym_list))
+            lanes = [[c for c in combos if sym_list.index(c[1]) % len(self._runners) == k]
+                     for k in range(len(self._runners))]
 
             await asyncio.gather(*(_lane(k, r, jobs) for k, (r, jobs) in enumerate(zip(self._runners, lanes)) if jobs))
 
             # Update leaderboard ranks
             if repo is not None:
                 await repo.update_leaderboard_ranks()
+            if ValidationEngine._progress["running"]:   # ended by itself (a stop or a shutdown leaves it False)
+                await run_state.clear(db, RUN_KEY)
 
         finally:
             ValidationEngine._progress["running"] = False
@@ -391,6 +409,19 @@ class ValidationEngine:
     @classmethod
     def get_progress(cls) -> Dict[str, Any]:
         return dict(cls._progress)
+
+
+async def cut_run(db) -> Optional[Dict[str, Any]]:
+    """The run a restart cut (its saved request), or None. One older than RESUME_WITHIN is dropped: the nightly
+    run of 02:00 UTC covers everything again."""
+    state = await run_state.load(db, RUN_KEY)
+    if not state:
+        return None
+    if datetime.now(timezone.utc) - datetime.fromisoformat(state["started_at"]) > RESUME_WITHIN:
+        logger.info(f"[Engine] The run of {state['started_at']} was cut too long ago: left to the nightly run")
+        await run_state.clear(db, RUN_KEY)
+        return None
+    return state
 
 
 # Singleton

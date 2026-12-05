@@ -68,64 +68,156 @@ function Details({ row }) {
   );
 }
 
-const fmtMin = (m) => (m == null || Number.isNaN(m) ? "—" : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
 const minutesSince = (iso) => (iso ? (Date.now() - Date.parse(iso)) / 60000 : null);
+const fmtDuration = (seconds) => {
+  if (seconds == null || Number.isNaN(seconds)) return "—";
+  const m = Math.round(seconds / 60);
+  if (m < 1) return "under a minute";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h} h ${m % 60} min`;
+  return `${Math.floor(h / 24)} d ${h % 24} h`;
+};
+const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "—");
 
-// What a tuning run is doing now: each lane's search, settings simulated, time left once searches have finished.
-function TuneProgress({ status }) {
-  const lanes = Object.entries(status.lanes || {});
+function ProgressBar({ done, total, tone = "bg-sky-500" }) {
+  const pct = total > 0 ? Math.min(100, (100 * done) / total) : 0;
   return (
-    <div className="space-y-1 text-xs text-slate-300">
-      <div>
-        Running for {fmtMin(minutesSince(status.started_at))} · {status.done}/{status.total} searches finished
-        {status.simulations_this_run != null && ` · ${status.simulations_this_run} settings simulated this run (${status.simulations_total} saved in all)`}
-        {status.seconds_left != null ? ` · about ${fmtMin(status.seconds_left / 60)} left`
-          : status.done === 0 ? " · time left shown once the first searches finish (a search tries 28 to 150 settings)" : ""}
-      </div>
-      {lanes.length > 0 ? lanes.map(([k, l]) => (
-        <div key={k}>
-          Lane {Number(k) + 1}: <span className="text-white">{l.unit}</span>
-          {l.simulations != null && ` — ${l.simulations} settings simulated`}
-          {l.since && `, for ${fmtMin(minutesSince(l.since))}`}
-        </div>
-      )) : (
-        <div className="text-slate-500">Each lane's search and the settings simulated show after the next backend restart.</div>
-      )}
+    <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden">
+      <div className={`h-full ${tone} transition-all duration-700`} style={{ width: `${pct}%` }} />
     </div>
+  );
+}
+
+// The run in progress: overall bar (earlier runs' work counted), time left, each lane's search.
+function RunCard({ status }) {
+  const [showDone, setShowDone] = useState(false);
+  if (!status) return <Card className="bg-slate-900/50 border-white/10"><CardContent className="p-5 text-sm text-slate-400">Loading…</CardContent></Card>;
+  const tuning = status.kind === "tune";
+  const waiting = /validation/.test(status.current || "");
+  const pct = status.total > 0 ? (100 * status.done) / status.total : 0;
+  const finished = (status.finished || []).slice(-12).reverse();
+  return (
+    <Card className="bg-slate-900/50 border-white/10">
+      <CardHeader className="pb-2">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <CardTitle className="text-white text-base">
+            {status.running ? (tuning ? `Tuning ${status.names?.length ?? ""} strategies` : "Sheet search") : "No run in progress"}
+          </CardTitle>
+          {status.running && (
+            <Badge className={waiting ? "bg-amber-700 text-white" : "bg-emerald-700 text-white"}>
+              {waiting ? "paused: a validation runs" : "running"}
+            </Badge>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className="text-sm text-slate-300 space-y-3">
+        {status.running ? (
+          <>
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-slate-400">
+                <span>{status.done} / {status.total} {tuning ? "strategy × symbol searches" : "simulations"} · {pct.toFixed(1)} %</span>
+                <span>
+                  {status.seconds_left != null
+                    ? <>≈ <b className="text-white">{fmtDuration(status.seconds_left)}</b> left · ends around {fmtWhen(new Date(Date.now() + status.seconds_left * 1000).toISOString())}</>
+                    : tuning ? "time left: measured after 5 minutes of work" : status.deadline ? `stops starting work at ${fmtWhen(status.deadline)}` : ""}
+                </span>
+              </div>
+              <ProgressBar done={status.done} total={status.total} tone={waiting ? "bg-amber-500" : "bg-sky-500"} />
+            </div>
+            <div className="text-xs text-slate-400">
+              Started {fmtWhen(status.first_started_at || status.started_at)}
+              {status.resumed_at && <> · resumed after a restart at {fmtWhen(status.resumed_at)}</>}
+              {tuning && status.simulations_this_run != null && <> · {status.simulations_this_run} settings simulated since then ({status.simulations_total} saved)</>}
+              {tuning && " · pauses while a validation runs, goes on by itself after a restart"}
+            </div>
+            {tuning && Object.keys(status.lanes || {}).length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                {Object.entries(status.lanes).map(([k, l]) => (
+                  <div key={k} className="rounded border border-white/10 bg-slate-950/40 px-3 py-2 text-xs">
+                    <div className="text-slate-500">Lane {Number(k) + 1}</div>
+                    <div className="text-white truncate" title={l.unit}>{l.unit}</div>
+                    <div className="text-slate-400">
+                      {l.simulations != null && `${l.simulations} settings`}{l.since && ` · ${fmtDuration(minutesSince(l.since) * 60)}`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {!tuning && status.current && <div className="text-xs text-slate-400">Now: {status.current}</div>}
+          </>
+        ) : (
+          <div className="text-slate-400">
+            Weekly sheet search: Saturday 12:00 to Sunday 01:30 UTC, never next to a validation. A tuning runs until done.
+            {status.started_at && ` Last run started ${fmtWhen(status.started_at)}.`}
+          </div>
+        )}
+        {finished.length > 0 && (
+          <div>
+            <button className="text-xs text-sky-400 hover:underline" onClick={() => setShowDone((v) => !v)}>
+              {showDone ? "Hide" : "Show"} the last {finished.length} results of this run
+            </button>
+            {showDone && (
+              <div className="mt-2 space-y-1 text-xs">
+                {finished.map((f, i) => (
+                  <div key={`${f.name}-${f.symbol || ""}-${i}`}>
+                    <StatusBadge status={f.status} /> {f.name}{f.symbol ? ` on ${f.symbol}` : ""}: <span className="text-slate-400">{f.reason}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {(status.errors || []).map((e, i) => <div key={i} className="text-red-400 text-xs">{e}</div>)}
+      </CardContent>
+    </Card>
   );
 }
 
 const TUNE_STYLE = { copied: "bg-emerald-700 text-white", rejected: "bg-red-800 text-white", kept: "bg-slate-600 text-white" };
 
 // Tuning of the bot's own strategies: one setting a symbol; a winner becomes a CHALOM copy, the original untouched.
-function TuneSection({ running, kind, onStarted }) {
+function TuneSection({ running, onStarted }) {
   const [options, setOptions] = useState([]);
   const [results, setResults] = useState([]);
   const [chosen, setChosen] = useState({});
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [howOpen, setHowOpen] = useState(false);
+  const [filter, setFilter] = useState("");
 
-  const load = useCallback(async () => {
+  const loadOptions = useCallback(async () => {   // the strategy files: read once, they rarely change
     try {
-      const [o, r] = await Promise.all([axios.get(`${API}/tune/options`), axios.get(`${API}/tune/results`)]);
-      setOptions(o.data.strategies || []);
-      setResults(r.data.results || []);
+      setOptions((await axios.get(`${API}/tune/options`)).data.strategies || []);
     } catch (e) {
-      toast.error(`Tuning data unavailable: ${e.message}`);
+      toast.error(`Tuning options unavailable: ${e.message}`);
+    }
+  }, []);
+  const loadResults = useCallback(async () => {
+    try {
+      setResults((await axios.get(`${API}/tune/results`)).data.results || []);
+    } catch (e) {
+      toast.error(`Tuning results unavailable: ${e.message}`);
     }
   }, []);
 
+  useEffect(() => { loadOptions(); }, [loadOptions]);
   useEffect(() => {
-    load();
-    const id = setInterval(load, running && kind === "tune" ? 15000 : 60000);
+    loadResults();
+    const id = setInterval(loadResults, running ? 30000 : 120000);
     return () => clearInterval(id);
-  }, [load, running, kind]);
+  }, [loadResults, running]);
 
   const usable = options.filter((o) => o.usable);
   const picked = usable.filter((o) => chosen[o.name]).map((o) => o.name);
+  const doneBy = results.reduce((acc, r) => ({ ...acc, [r.strategy]: (acc[r.strategy] || 0) + 1 }), {});
+  const counts = results.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] || 0) + 1 }), {});
+  const shown = filter ? results.filter((r) => r.status === filter) : results;
 
   const start = async () => {
     try {
       const { data } = await axios.post(`${API}/tune/run`, { strategies: picked });
       toast.info(`Tuning: ${data.status}${data.message ? ` — ${data.message}` : ""}`);
+      setPickerOpen(false);
       onStarted();
     } catch (e) {
       toast.error(`Tuning failed to start: ${e.message}`);
@@ -134,59 +226,95 @@ function TuneSection({ running, kind, onStarted }) {
 
   return (
     <Card className="bg-slate-900/50 border-white/10">
-      <CardHeader>
-        <CardTitle className="text-white text-base">Tune the bot's strategies (CHALOM copies)</CardTitle>
+      <CardHeader className="pb-2">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <CardTitle className="text-white text-base">Tuning of the bot's strategies (CHALOM copies)</CardTitle>
+          <div className="flex gap-2 text-xs">
+            {["copied", "rejected", "kept"].map((k) => (
+              <Badge key={k} className={TUNE_STYLE[k]}>{counts[k] || 0} {k}</Badge>
+            ))}
+          </div>
+        </div>
         <p className="text-sm text-slate-400">
-          Each strategy is searched symbol by symbol, one parameter at a time until nothing improves, then judged by
-          walk-forward, plateau, costs x1.5, Deflated Sharpe and Benjamini-Hochberg over every setting tried, random
-          entries and the final period once. A better setting becomes NAME_CHALOM_SYMBOL; the original file is never
-          changed. Copies join the nightly validation and the best strategy per symbol.
+          Each strategy is searched on each symbol; a better setting becomes NAME_CHALOM_SYMBOL, the original file is never changed.{" "}
+          <button className="text-sky-400 hover:underline" onClick={() => setHowOpen((v) => !v)}>{howOpen ? "Less" : "How it is judged"}</button>
         </p>
+        {howOpen && (
+          <p className="text-xs text-slate-400">
+            One parameter at a time until nothing improves, then walk-forward, plateau, costs x1.5, Deflated Sharpe and
+            Benjamini-Hochberg over every setting tried, random entries and the final period once. Copies join the
+            nightly validation and the best strategy per symbol.
+          </p>
+        )}
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
-        <div className="flex gap-2 flex-wrap">
-          <Button variant="outline" onClick={() => setChosen(Object.fromEntries(usable.map((o) => [o.name, true])))}>Choose all</Button>
-          <Button variant="outline" onClick={() => setChosen({})}>None</Button>
-          <Button onClick={start} disabled={running || picked.length === 0}>
-            <Play className="w-4 h-4 mr-1" />Tune {picked.length} strateg{picked.length === 1 ? "y" : "ies"}
-          </Button>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-          {options.map((o) => (
-            <label key={o.name} title={[o.note, ...o.left_out].filter(Boolean).join("\n")}
-                   className={`flex items-start gap-2 p-2 rounded border border-white/10 ${o.usable ? "cursor-pointer hover:bg-white/5" : "opacity-50"}`}>
-              <input type="checkbox" disabled={!o.usable} checked={!!chosen[o.name]}
-                     onChange={(e) => setChosen((c) => ({ ...c, [o.name]: e.target.checked }))} className="mt-1" />
-              <span>
-                <span className="text-white">{o.name}</span>
-                <span className="text-slate-500"> · {o.params.length} parameters · {o.done}/18 symbols done</span>
-                {o.left_out.length > 0 && <span className="block text-amber-400 text-xs">{o.left_out.length} parameter(s) left out (hover for why)</span>}
-              </span>
-            </label>
-          ))}
+        <div>
+          <button className="flex items-center gap-1 text-slate-300 hover:text-white" onClick={() => setPickerOpen((v) => !v)}>
+            {pickerOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+            Start a tuning ({usable.length} strategies can be tuned){running ? " — a run is in progress" : ""}
+          </button>
+          {pickerOpen && (
+            <div className="mt-3 space-y-3">
+              <div className="flex gap-2 flex-wrap">
+                <Button variant="outline" size="sm" onClick={() => setChosen(Object.fromEntries(usable.map((o) => [o.name, true])))}>Choose all</Button>
+                <Button variant="outline" size="sm" onClick={() => setChosen({})}>None</Button>
+                <Button size="sm" onClick={start} disabled={running || picked.length === 0}>
+                  <Play className="w-4 h-4 mr-1" />Tune {picked.length} strateg{picked.length === 1 ? "y" : "ies"}
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                {options.map((o) => (
+                  <label key={o.name} title={[o.note, ...o.left_out].filter(Boolean).join("\n")}
+                         className={`flex items-start gap-2 p-2 rounded border border-white/10 ${o.usable ? "cursor-pointer hover:bg-white/5" : "opacity-50"}`}>
+                    <input type="checkbox" disabled={!o.usable} checked={!!chosen[o.name]}
+                           onChange={(e) => setChosen((c) => ({ ...c, [o.name]: e.target.checked }))} className="mt-1" />
+                    <span>
+                      <span className="text-white">{o.name}</span>
+                      <span className="text-slate-500"> · {o.params.length} parameters · {doneBy[o.name] || 0}/18 symbols done</span>
+                      {o.left_out.length > 0 && <span className="block text-amber-400 text-xs">{o.left_out.length} parameter(s) left out (hover for why)</span>}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         {results.length > 0 && (
-          <table className="w-full text-xs">
-            <thead className="text-slate-400">
-              <tr className="text-left"><th>Strategy</th><th>Symbol</th><th>Result</th><th>Setting found</th>
-                <th className="text-right">Test trades</th><th className="text-right">Test % / own %</th>
-                <th className="text-right">Settings tried</th><th className="pl-3">Reason</th></tr>
-            </thead>
-            <tbody>
-              {results.map((r) => (
-                <tr key={`${r.strategy}-${r.symbol}`} className="border-t border-white/10 align-top">
-                  <td className="py-1 text-white">{r.strategy}</td>
-                  <td>{r.symbol}</td>
-                  <td><Badge className={TUNE_STYLE[r.status] || "bg-slate-700 text-white"}>{r.status}</Badge></td>
-                  <td className="text-slate-300">{r.status === "kept" ? "file's own" : r.setting}</td>
-                  <td className="text-right">{r.test_trades ?? "—"}</td>
-                  <td className="text-right">{fmt(r.test_mean_pct)} / {fmt(r.own_mean_pct)}</td>
-                  <td className="text-right">{r.trials}</td>
-                  <td className="pl-3 text-slate-300">{r.copy ? <b className="text-emerald-400">{r.copy}</b> : r.reason}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-400">Results ({shown.length})</span>
+              <select value={filter} onChange={(e) => setFilter(e.target.value)}
+                      className="bg-slate-800 border border-white/10 rounded px-2 py-1 text-white">
+                <option value="">all</option>
+                <option value="copied">copied</option>
+                <option value="rejected">rejected</option>
+                <option value="kept">kept</option>
+              </select>
+            </div>
+            <div className="max-h-96 overflow-y-auto rounded border border-white/10">
+              <table className="w-full text-xs">
+                <thead className="text-slate-400 bg-slate-900 sticky top-0">
+                  <tr className="text-left"><th className="p-2">Strategy</th><th>Symbol</th><th>Result</th><th>Setting found</th>
+                    <th className="text-right">Test trades</th><th className="text-right">Test % / own %</th>
+                    <th className="text-right">Settings tried</th><th className="pl-3">Reason</th></tr>
+                </thead>
+                <tbody className="text-slate-200">
+                  {shown.map((r) => (
+                    <tr key={`${r.strategy}-${r.symbol}`} className="border-t border-white/10 align-top hover:bg-white/5">
+                      <td className="p-2 text-white whitespace-nowrap">{r.strategy}</td>
+                      <td className="py-2 pr-2 text-slate-200 whitespace-nowrap">{r.symbol}</td>
+                      <td className="py-2"><Badge className={TUNE_STYLE[r.status] || "bg-slate-700 text-white"}>{r.status}</Badge></td>
+                      <td className="py-2 pr-2 text-slate-300 font-mono text-[11px] min-w-[14rem] max-w-[22rem]">{r.status === "kept" ? "file's own" : String(r.setting || "").replaceAll(",", ", ")}</td>
+                      <td className="py-2 text-right">{r.test_trades ?? "—"}</td>
+                      <td className="py-2 text-right">{fmt(r.test_mean_pct)} / {fmt(r.own_mean_pct)}</td>
+                      <td className="py-2 text-right">{r.trials}</td>
+                      <td className="py-2 pl-3 pr-2 text-slate-300 min-w-[18rem]">{r.copy ? <b className="text-emerald-400">{r.copy}</b> : r.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -212,7 +340,7 @@ export default function StrategyLab() {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, status?.running ? 10000 : 60000);
+    const id = setInterval(load, status?.running ? 15000 : 60000);
     return () => clearInterval(id);
   }, [load, status?.running]);
 
@@ -240,50 +368,24 @@ export default function StrategyLab() {
           <div>
             <h1 className="text-2xl font-bold text-white">Strategy Lab</h1>
             <p className="text-sm text-slate-400">
-              Sheets from strategies_incoming/, searched by the validator (walk-forward, plateau, every trial counted:{" "}
-              {trials}). Most are expected to be rejected. Live is never reached from here.
+              Strategy sheets and the bot's own strategies, searched by the validator ({trials} trials counted).
+              Live is never reached from here.
             </p>
           </div>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => post("import", "Import")}><Upload className="w-4 h-4 mr-1" />Import sheets</Button>
-          <Button onClick={() => post("run", "Run")} disabled={status?.running}><Play className="w-4 h-4 mr-1" />Run search</Button>
-          <Button variant="destructive" onClick={() => post("stop", "Stop")} disabled={!status?.running}><Square className="w-4 h-4 mr-1" />Stop</Button>
+          <Button onClick={() => post("run", "Run")} disabled={status?.running}><Play className="w-4 h-4 mr-1" />Run sheet search</Button>
+          <Button variant="destructive" disabled={!status?.running}
+                  onClick={() => window.confirm("Stop the run? It will not resume by itself; what it saved is kept.") && post("stop", "Stop")}>
+            <Square className="w-4 h-4 mr-1" />Stop
+          </Button>
         </div>
       </div>
 
-      <Card className="bg-slate-900/50 border-white/10">
-        <CardHeader><CardTitle className="text-white text-base">Run</CardTitle></CardHeader>
-        <CardContent className="text-sm text-slate-300 space-y-1">
-          {status?.running ? (
-            <>
-              <div>
-                Running{status.kind === "tune" ? " (tuning)" : ""}: {status.current || "starting"} — {status.done}/{status.total}{" "}
-                {status.kind === "tune" ? "strategy x symbol searches" : "simulations"}
-              </div>
-              {status.kind === "tune" && <TuneProgress status={status} />}
-              <div className="text-slate-500">
-                {status.deadline ? `Stops starting work at ${status.deadline} (before the nightly validation)`
-                  : "Runs until done; waits while the nightly validation runs"}
-              </div>
-            </>
-          ) : (
-            <div>
-              Not running. Weekly slot: Saturday 12:00 to Sunday 01:30 UTC; a run stops at the next 01:30 UTC and
-              never next to a validation.
-              {status?.started_at && ` Last run started ${status.started_at}.`}
-            </div>
-          )}
-          {(status?.finished || []).slice(-12).reverse().map((f, i) => (
-            <div key={`${f.name}-${f.symbol || ""}-${i}`}>
-              <StatusBadge status={f.status} /> {f.name}{f.symbol ? ` on ${f.symbol}` : ""}: {f.reason}
-            </div>
-          ))}
-          {(status?.errors || []).map((e, i) => <div key={i} className="text-red-400">{e}</div>)}
-        </CardContent>
-      </Card>
+      <RunCard status={status} />
 
-      <TuneSection running={!!status?.running} kind={status?.kind} onStarted={load} />
+      <TuneSection running={!!status?.running} onStarted={load} />
 
       <Card className="bg-slate-900/50 border-white/10">
         <CardHeader><CardTitle className="text-white text-base">Strategies ({rows.length})</CardTitle></CardHeader>

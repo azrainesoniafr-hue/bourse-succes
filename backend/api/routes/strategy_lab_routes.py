@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel
 
 from config.settings import get_settings
+from database import run_state
 from database.connection import get_database
 from strategy_lab import ingest, job, tune
 from strategy_validation.validation_engine import ValidationEngine
@@ -34,8 +35,8 @@ async def import_sheets():
 
 @router.post("/run", summary="Search the candidates in the background")
 async def run_lab(background_tasks: BackgroundTasks, body: Optional[LabRunRequest] = None, db=Depends(get_database)):
-    if job.progress()["running"]:
-        return {"status": "already_running", "progress": job.progress()}
+    if job.is_running():
+        return {"status": "already_running"}
     if ValidationEngine.get_progress()["running"]:
         return {"status": "validation_running", "message": "A validation is running: the lab never runs next to it"}
     background_tasks.add_task(job.run_all, db, body.strategies if body else None,
@@ -43,17 +44,18 @@ async def run_lab(background_tasks: BackgroundTasks, body: Optional[LabRunReques
     return {"status": "started", "deadline": job.deadline(datetime.now(timezone.utc)).isoformat()}
 
 
-@router.post("/stop", summary="Stop the current lab run")
-async def stop_lab():
-    if not job.progress()["running"]:
+@router.post("/stop", summary="Stop the current lab run (the next startup does not resume it)")
+async def stop_lab(db=Depends(get_database)):
+    if not job.is_running():
         return {"status": "not_running"}
     job.stop()
+    await run_state.clear(db, job.RUN_KEY)
     return {"status": "stopping"}
 
 
 @router.get("/status", summary="Progress of the current or last lab run")
 async def lab_status():
-    return job.progress()
+    return await asyncio.to_thread(job.progress)
 
 
 @router.get("/leaderboard", summary="Every lab strategy with its status and history")
@@ -71,8 +73,8 @@ async def tune_options():
 
 @router.post("/tune/run", summary="Tune the chosen bot strategies on every symbol, in the background")
 async def tune_run(body: LabRunRequest, background_tasks: BackgroundTasks, db=Depends(get_database)):
-    if job.progress()["running"]:
-        return {"status": "already_running", "progress": job.progress()}
+    if job.is_running():
+        return {"status": "already_running"}
     usable = {o["name"] for o in await asyncio.to_thread(tune.options) if o["usable"]}
     names = [n for n in (body.strategies or []) if n in usable]
     if not names:
