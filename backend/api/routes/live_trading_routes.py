@@ -299,7 +299,7 @@ def _live_trade_row(order: Dict[str, Any], deals: Optional[List[Dict[str, Any]]]
            "action": order["action"], "volume": order.get("volume"), "entry": order.get("price"),
            "stop_loss": order.get("stop_loss"), "take_profit": order.get("take_profit"),
            "opened_at": order.get("timestamp"), "status": "unknown", "exit": None, "closed_at": None,
-           "profit": None, "close_reason": None}
+           "profit": None, "gross": None, "commission": None, "close_reason": None}
     ins = [d for d in deals or [] if d.get("entry") == 0]
     outs = [d for d in deals or [] if d.get("entry") in (1, 3)]
     if not ins:
@@ -309,8 +309,26 @@ def _live_trade_row(order: Dict[str, Any], deals: Optional[List[Dict[str, Any]]]
         row.update(status="closed", closed_at=at(outs[-1]),
                    exit=sum(d["price"] * d["volume"] for d in outs) / sum(d["volume"] for d in outs),
                    close_reason=_DEAL_REASONS.get(outs[-1].get("reason"), str(outs[-1].get("reason"))),
-                   profit=round(sum(d["profit"] + d["swap"] + d["commission"] for d in deals), 2))
+                   profit=round(sum(d["profit"] + d["swap"] + d["commission"] for d in deals), 2),
+                   gross=round(sum(d["profit"] for d in deals), 2),   # price move only: the daily check's lot test
+                   commission=round(sum(d["commission"] for d in deals), 2))
     return row
+
+
+async def live_trade_rows(orders: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Each order with its MT5 deals, one read-only bridge call per order."""
+    rows = []
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+        for order in orders:
+            try:
+                async with session.post(f"{settings.bridge_url.rstrip('/')}/mt5/history_deals",
+                                        json={"position_ticket": order["ticket"]}) as resp:
+                    deals = (await resp.json()).get("deals") if resp.status == 200 else None
+            except Exception as e:
+                logger.debug(f"executed-trades: deals of {order['ticket']} not read: {e}")
+                deals = None
+            rows.append(_live_trade_row(order, deals))
+    return rows
 
 
 @router.get("/executed-trades")
@@ -328,18 +346,7 @@ async def get_executed_trades(
         query["strategy"] = strategy
     orders = await db.executed_trades.find(query, {"_id": 0, "ai_analysis": 0}).sort("timestamp", -1) \
         .limit(max(1, min(limit, 500))).to_list(None)
-    rows = []
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-        for order in orders:
-            try:
-                async with session.post(f"{settings.bridge_url.rstrip('/')}/mt5/history_deals",
-                                        json={"position_ticket": order["ticket"]}) as resp:
-                    deals = (await resp.json()).get("deals") if resp.status == 200 else None
-            except Exception as e:
-                logger.debug(f"executed-trades: deals of {order['ticket']} not read: {e}")
-                deals = None
-            rows.append(_live_trade_row(order, deals))
-    return {"success": True, "trades": rows}
+    return {"success": True, "trades": await live_trade_rows(orders)}
 
 
 @router.get("/monitoring/metrics")

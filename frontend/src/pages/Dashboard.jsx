@@ -3,6 +3,7 @@ import axios from "axios";
 import { TrendingUp, TrendingDown, Activity, DollarSign, Target, AlertCircle } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import DailyCheckCard from "@/components/DailyCheckCard";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -214,6 +215,8 @@ const Dashboard = () => {
           })
         )}
       </div>
+
+      <DailyCheckCard />
 
       {/* Strategy Performance */}
       <Card className="bg-white/5 border-white/10 backdrop-blur-sm" data-testid="strategy-performance-card">

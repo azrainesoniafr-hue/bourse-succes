@@ -34,6 +34,11 @@ from config.risk_config import M15_MAX_RISK_PCT, M15_RISK_DRAWDOWN_PCT
 logger = logging.getLogger(__name__)
 _settings = get_settings()
 
+# Strategies paused in paper: no signal is generated for them (the daily check reads it too)
+PAPER_DISABLED_STRATEGIES = {
+    "STATISTICAL_ARBITRAGE",  # 0W/11L on 24 fev — disabled pending review
+}
+
 
 def _ftmo_entry_block(symbol: str, news_events: List[Dict], now: Optional[datetime] = None) -> Optional[str]:
     """Same entry rules as live, so paper results describe what live would do: no trade close to a
@@ -662,11 +667,6 @@ class PaperPositionMonitor:
             _RESEARCH_LONG, _RESEARCH_M1, _RESEARCH = set(), set(), {}
         runtime_candle_cache: Dict[str, Optional["pd.DataFrame"]] = {}
 
-        # Strategies paused/disabled — skip signal generation entirely
-        _DISABLED_STRATEGIES = {
-            "STATISTICAL_ARBITRAGE",  # 0W/11L on 24 fev — disabled pending review
-        }
-
         for account in running:
             account_strategy = account.get("strategy", "")
             symbols       = account.get("symbols", [])
@@ -676,7 +676,7 @@ class PaperPositionMonitor:
             for symbol in symbols:
                 strategy_name = assignments.get(symbol, account_strategy)
                 # Skip disabled strategies entirely
-                if StrategyFactory.base_name(strategy_name) in _DISABLED_STRATEGIES:
+                if StrategyFactory.base_name(strategy_name) in PAPER_DISABLED_STRATEGIES:
                     logger.debug(f"[PAPER] {strategy_name} is disabled — skipping {symbol}")
                     continue
                 try:

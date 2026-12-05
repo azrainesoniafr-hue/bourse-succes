@@ -183,6 +183,12 @@ async def lifespan(app: FastAPI):
 
     app.state.resume_task = asyncio.create_task(_resume_cut_runs())
 
+    try:   # read-only consistency check, daily at 21:30 UTC, summary to Telegram and the Dashboard
+        from trading.daily_check import scheduler_loop as _daily_check_loop
+        app.state.daily_check_task = asyncio.create_task(_daily_check_loop(_val_db))
+    except Exception as e:
+        logger.warning(f"[WARN] Daily check not scheduled: {e}")
+
     logger.info("[OK] Application startup complete")
 
     yield
@@ -202,6 +208,8 @@ async def lifespan(app: FastAPI):
             _lab_scheduler.stop()
     except Exception:
         pass
+    if getattr(app.state, "daily_check_task", None) is not None:
+        app.state.daily_check_task.cancel()
 
     # Stop paper monitor
     try:
@@ -320,6 +328,8 @@ app.include_router(paper_trading_router, prefix="/api")
 app.include_router(validation_router, prefix="/api")
 from api.routes.strategy_lab_routes import router as strategy_lab_router  # noqa: E402
 app.include_router(strategy_lab_router, prefix="/api")
+from api.routes.daily_check_routes import router as daily_check_router  # noqa: E402
+app.include_router(daily_check_router, prefix="/api")
 
 
 if __name__ == "__main__":
