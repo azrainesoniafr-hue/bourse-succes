@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
+import ExecutedTradesTable from "@/components/ExecutedTradesTable";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 if (!BACKEND_URL) {
@@ -321,6 +322,25 @@ const LiveTrading = () => {
   }, []);
 
   useEffect(() => { loadBestPlan(); }, [loadBestPlan]);
+
+  // ── Executed trades: orders the engine sent, open or closed as MT5 has them (one bridge read each, so on demand) ──
+  const [executedTrades, setExecutedTrades] = useState([]);
+  const [executedLoading, setExecutedLoading] = useState(false);
+  const loadExecutedTrades = useCallback(async () => {
+    setExecutedLoading(true);
+    try {
+      const response = await axios.get(`${API}/live/executed-trades?limit=200`, { timeout: 60000 });
+      setExecutedTrades((response.data.trades || []).map((t) => ({ ...t, key: t.ticket })));
+    } catch (error) {
+      toast.error(error.response?.status === 404
+        ? "Restart the backend to load the executed trades view"
+        : "Could not load the executed trades");
+    } finally {
+      setExecutedLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadExecutedTrades(); }, [loadExecutedTrades]);
 
   const startBestPerSymbol = async () => {
     if (starting || stopping || !bestPlan?.pairs?.length) {
@@ -925,6 +945,26 @@ const LiveTrading = () => {
               ))}
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Executed Trades */}
+      <Card className="bg-white/5 border-white/10 backdrop-blur-sm" data-testid="executed-trades-card">
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="text-white">Executed Trades</CardTitle>
+              <CardDescription className="text-gray-400">Trades the strategies executed on MT5 (open and closed), not the signals</CardDescription>
+            </div>
+            <Button onClick={loadExecutedTrades} disabled={executedLoading} variant="outline" size="sm"
+              className="border-white/20 text-white hover:bg-white/10">
+              <RefreshCw className={`w-4 h-4 mr-2 ${executedLoading ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <ExecutedTradesTable trades={executedTrades} loading={executedLoading} />
         </CardContent>
       </Card>
 

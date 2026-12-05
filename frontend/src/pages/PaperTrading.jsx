@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
+import ExecutedTradesTable from "@/components/ExecutedTradesTable";
 import { toast } from "sonner";
 import {
   FlaskConical, TrendingUp, TrendingDown, RefreshCw, Plus, Trash2,
@@ -709,64 +710,6 @@ function OpenPositionsTable({ positions }) {
   );
 }
 
-// ── Trade history table ───────────────────────────────────────────────────────
-function TradeHistoryTable({ trades, filterSymbol, filterResult }) {
-  const filtered = trades.filter((t) => {
-    if (filterSymbol && t.symbol !== filterSymbol) return false;
-    if (filterResult && t.result !== filterResult) return false;
-    return true;
-  });
-  if (!filtered.length) return (
-    <div className="text-center py-12 text-gray-500">
-      <BarChart3 className="w-10 h-10 mx-auto mb-3 opacity-30" />
-      <p>No trades yet</p>
-    </div>
-  );
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-white/10">
-            {["Date","Symbol","Action","Entry","Exit","P&L","Pips","Result","Duration"].map((h) => (
-              <th key={h} className="px-4 py-3 text-left text-xs text-gray-400 font-medium uppercase tracking-wide">{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-white/5">
-          {filtered.map((t) => {
-            const profit = numOr(t.profit, 0);
-            const pips = numOr(t.pips, 0);
-            const dp     = t.symbol?.includes("JPY") ? 3 : t.symbol?.includes("XAU") ? 2 : 5;
-            const durSec = t.duration_secs ?? 0;
-            const durStr = durSec > 3600 ? `${Math.floor(durSec/3600)}h${Math.floor((durSec%3600)/60)}m` : `${Math.floor(durSec/60)}m`;
-            return (
-              <tr key={t.ticket} className="hover:bg-white/3 transition">
-                <td className="px-4 py-3 text-gray-400 text-xs">{t.closed_at ? new Date(t.closed_at).toLocaleString() : "—"}</td>
-                <td className="px-4 py-3 text-white font-medium">{t.symbol}</td>
-                <td className="px-4 py-3">
-                  <span className={`px-2 py-0.5 rounded text-xs font-bold ${t.action === "BUY" ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
-                    {t.action}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-gray-300 font-mono">{formatFixed(t.entry_price, dp, "0.00000")}</td>
-                <td className="px-4 py-3 text-gray-300 font-mono">{formatFixed(t.exit_price, dp, "0.00000")}</td>
-                <td className={`px-4 py-3 font-bold font-mono ${pnlColor(profit)}`}>{pnlPrefix(profit)}${Math.abs(profit).toFixed(2)}</td>
-                <td className={`px-4 py-3 font-mono ${pnlColor(pips)}`}>{pnlPrefix(pips)}{Math.abs(pips).toFixed(1)}</td>
-                <td className="px-4 py-3">
-                  <span className={`px-2 py-0.5 rounded text-xs font-bold ${t.result === "TP" ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
-                    {t.result}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-gray-400 text-xs">{durStr}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 // ── Signal logs table ─────────────────────────────────────────────────────────
 function SignalLogsTable({ logs, loading }) {
   if (loading) return (
@@ -1394,8 +1337,6 @@ export default function PaperTrading() {
   const [selectedAccount,     setSelectedAccount]     = useState("all");
 
   // History filters
-  const [filterSymbol, setFilterSymbol] = useState("");
-  const [filterResult, setFilterResult] = useState("");
 
   // Signal filters
   const [signalHours,        setSignalHours]        = useState(24);
@@ -1529,7 +1470,7 @@ export default function PaperTrading() {
       // (about 110 every 15 s). The accounts list already carries each account's open-position count.
       const accsRes = await fetchAccounts();
       await Promise.all([
-        activeTab === "positions" ? fetchPositions(accsRes) : null,
+        activeTab === "positions" || activeTab === "history" ? fetchPositions(accsRes) : null,
         activeTab === "history" ? fetchTrades(accsRes) : null,
       ]);
     } finally {
@@ -1597,7 +1538,7 @@ export default function PaperTrading() {
   const tabs = [
     { id: "accounts",    label: "Accounts",                      icon: FlaskConical },
     { id: "positions",   label: `Open (${openCount})`,           icon: Activity },
-    { id: "history",     label: "History",                       icon: BarChart3 },
+    { id: "history",     label: "Executed trades",               icon: BarChart3 },
     { id: "signals",     label: "Signals",                       icon: Zap },
     { id: "comparison",  label: "Comparison",                    icon: TrendingUp },
     { id: "performance", label: "Performance",                   icon: TrendingUp },
@@ -1729,24 +1670,22 @@ export default function PaperTrading() {
                   <option value="all">All Accounts</option>
                   {accounts.map((a) => <option key={a.account_id} value={a.account_id}>{a.strategy}</option>)}
                 </select>
-                <input placeholder="Filter symbol…" value={filterSymbol}
-                  onChange={(e) => setFilterSymbol(e.target.value.toUpperCase())}
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm w-36 focus:outline-none focus:border-blue-500" />
-                <select value={filterResult} onChange={(e) => setFilterResult(e.target.value)}
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500">
-                  <option value="">All results</option>
-                  <option value="TP">TP only</option>
-                  <option value="SL">SL only</option>
-                </select>
-                {(filterSymbol || filterResult) && (
-                  <button onClick={() => { setFilterSymbol(""); setFilterResult(""); }}
-                    className="text-gray-400 hover:text-white text-xs underline">
-                    Clear
-                  </button>
-                )}
-                <span className="text-gray-500 text-xs ml-auto">{allTrades.length} trades</span>
+                <span className="text-gray-400 text-xs">Trades the strategy executed (open and closed), not the signals</span>
               </div>
-              <TradeHistoryTable trades={allTrades} filterSymbol={filterSymbol} filterResult={filterResult} />
+              <ExecutedTradesTable trades={[
+                ...allTrades.map((t) => ({
+                  key: `${t.account_id}-${t.ticket}`, opened_at: t.opened_at, closed_at: t.closed_at, symbol: t.symbol,
+                  strategy: t.strategy, action: t.action, volume: t.volume, entry: t.entry_price,
+                  stop_loss: t.initial_stop ?? t.stop_loss, take_profit: t.take_profit, exit: t.exit_price,
+                  status: "closed", close_reason: t.close_reason || t.result, profit: t.profit,
+                })),
+                ...allPositions.map((p) => ({
+                  key: `${p.account_id}-${p.ticket}`, opened_at: p.opened_at, closed_at: null, symbol: p.symbol,
+                  strategy: p.strategy, action: p.action, volume: p.volume, entry: p.entry_price,
+                  stop_loss: p.initial_stop ?? p.stop_loss, take_profit: p.take_profit, exit: null,
+                  status: "open", close_reason: null, profit: p.unrealized_pnl,
+                })),
+              ]} loading={loading} />
             </div>
           )}
 

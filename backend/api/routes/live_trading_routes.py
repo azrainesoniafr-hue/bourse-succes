@@ -286,6 +286,62 @@ async def get_live_positions(
         }
 
 
+_DEAL_REASONS = {0: "Client", 1: "Mobile", 2: "Web", 3: "Bot", 4: "SL", 5: "TP", 6: "Stop out"}   # MT5 deal.reason
+
+
+def _live_trade_row(order: Dict[str, Any], deals: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """One order of the live engine with its state read from the MT5 deals of the position (None: not readable)."""
+    import pandas as pd
+    from paper_trading.paper_monitor import from_server_time
+
+    at = lambda d: from_server_time(pd.Timestamp(int(d["time"]), unit="s")).isoformat()   # deal time: server clock
+    row = {"ticket": order["ticket"], "strategy": order.get("strategy", ""), "symbol": order["symbol"],
+           "action": order["action"], "volume": order.get("volume"), "entry": order.get("price"),
+           "stop_loss": order.get("stop_loss"), "take_profit": order.get("take_profit"),
+           "opened_at": order.get("timestamp"), "status": "unknown", "exit": None, "closed_at": None,
+           "profit": None, "close_reason": None}
+    ins = [d for d in deals or [] if d.get("entry") == 0]
+    outs = [d for d in deals or [] if d.get("entry") in (1, 3)]
+    if not ins:
+        return row   # bridge down, or the position is not in the terminal's history
+    row.update(entry=ins[0]["price"], opened_at=at(ins[0]), status="open")
+    if outs and sum(d["volume"] for d in outs) >= sum(d["volume"] for d in ins) - 1e-9:
+        row.update(status="closed", closed_at=at(outs[-1]),
+                   exit=sum(d["price"] * d["volume"] for d in outs) / sum(d["volume"] for d in outs),
+                   close_reason=_DEAL_REASONS.get(outs[-1].get("reason"), str(outs[-1].get("reason"))),
+                   profit=round(sum(d["profit"] + d["swap"] + d["commission"] for d in deals), 2))
+    return row
+
+
+@router.get("/executed-trades")
+async def get_executed_trades(
+    strategy: Optional[str] = None,
+    limit: int = 100,
+    db: Optional[AsyncIOMotorDatabase] = Depends(get_database),
+):
+    """Orders the live engine executed (executed_trades), newest first, each open or closed as MT5 has it
+    (read-only bridge call per order). Signals that were not executed are not here."""
+    if db is None:
+        return {"success": False, "trades": []}
+    query: Dict[str, Any] = {"ticket": {"$exists": True}}
+    if strategy:
+        query["strategy"] = strategy
+    orders = await db.executed_trades.find(query, {"_id": 0, "ai_analysis": 0}).sort("timestamp", -1) \
+        .limit(max(1, min(limit, 500))).to_list(None)
+    rows = []
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+        for order in orders:
+            try:
+                async with session.post(f"{settings.bridge_url.rstrip('/')}/mt5/history_deals",
+                                        json={"position_ticket": order["ticket"]}) as resp:
+                    deals = (await resp.json()).get("deals") if resp.status == 200 else None
+            except Exception as e:
+                logger.debug(f"executed-trades: deals of {order['ticket']} not read: {e}")
+                deals = None
+            rows.append(_live_trade_row(order, deals))
+    return {"success": True, "trades": rows}
+
+
 @router.get("/monitoring/metrics")
 async def get_monitoring_metrics(
     engine: LiveTradingEngine = Depends(get_live_trading_engine)
@@ -961,8 +1017,12 @@ async def get_candles(
 
         # ATR (Average True Range) — volatility indicator
         try:
-            from indicators.atr import calculate_atr
-            atr_values = calculate_atr(candles, period=14)
+            # The strategies' ATR and MT5's own: simple mean of the true range (indicators.atr is Wilder's, so the chart
+            # showed another ATR than the one the bot sizes its stops with). The replay chart below already does this.
+            _c = pd.DataFrame(candles)
+            _tr = pd.concat([_c["high"] - _c["low"], (_c["high"] - _c["close"].shift()).abs(),
+                             (_c["low"] - _c["close"].shift()).abs()], axis=1).max(axis=1)
+            atr_values = [round(float(v), 6) if pd.notna(v) else None for v in _tr.rolling(14).mean()]
         except Exception as e:
             logger.warning(f"ATR calculation failed: {e}")
             atr_values = [None] * len(candles)
