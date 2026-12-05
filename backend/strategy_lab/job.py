@@ -229,6 +229,7 @@ async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_a
             await asyncio.sleep(60)
         family = await family_p_values(db, disabled_csv) if db is not None else []
         _progress["files_at_start"] = sum(len(v) for v in _saved_simulations(force=True).values())
+        _progress["setting_seconds"] = await asyncio.to_thread(_median_setting_seconds)
         _progress["work_started_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         _lanes[:] = [_LabProcess() for _ in range(tune_lanes(len(symbols) or 1))]
         finished = asyncio.Event()
@@ -309,18 +310,40 @@ def _saved_simulations(force: bool = False) -> Dict[str, List[str]]:
     return _listing["files"]
 
 
+def _median_setting_seconds() -> Optional[float]:
+    """Median time a lane took for one setting, from the saved simulations' times (gaps between two settings of the
+    same search; over 4 h is a stop). Read once a run (one stat a file), so the time left shows at once: a setting
+    takes 30 to 50 min a lane on the slow strategies (2026-12-05)."""
+    from . import tune
+    root, gaps = tune.RUNS_DIR, []
+    for d in (os.listdir(root) if root.exists() else []):
+        times: Dict[str, List[float]] = {}
+        for f in os.listdir(root / d):
+            times.setdefault(f.split("_", 1)[-1], []).append(os.path.getmtime(root / d / f))
+        for ts in times.values():
+            ts.sort()
+            gaps += [b - a for a, b in zip(ts, ts[1:]) if 0 < b - a < 4 * 3600]
+    return sorted(gaps)[len(gaps) // 2] if gaps else None
+
+
 def _seconds_left(out: Dict[str, Any]) -> Optional[int]:
     """Settings still to simulate (what a finished search tried on average, times the searches left, less what the
-    lanes did on theirs) over this run's pace, all lanes together. None until there is a pace to measure. Rough: a
-    slow strategy's settings take longer, and a pause for the validation slows the pace it reads."""
+    lanes did on theirs) over the pace: this run's once it has saved 3 settings in 5 min or more, before that the
+    lanes at the saved settings' median time. Rough: a slow strategy's settings take longer, and a pause for the
+    validation slows the pace."""
     if not out["running"] or not out.get("work_started_at") or not _listing["trials"]:
         return None
     elapsed = datetime.now(timezone.utc).timestamp() - datetime.fromisoformat(out["work_started_at"]).timestamp()
-    if elapsed < 300 or not out["simulations_this_run"]:
+    lanes = len(out.get("lanes") or {})
+    if elapsed >= 300 and out["simulations_this_run"] >= 3:
+        pace = out["simulations_this_run"] / elapsed
+    elif out.get("setting_seconds") and lanes:
+        pace = lanes / out["setting_seconds"]
+    else:
         return None
     mean_trials = sum(_listing["trials"]) / len(_listing["trials"])
     left = (out["total"] - out["done"]) * mean_trials - sum(v.get("simulations", 0) for v in out["lanes"].values())
-    return int(max(left, 0.0) / (out["simulations_this_run"] / elapsed))
+    return int(max(left, 0.0) / pace)
 
 
 def progress() -> Dict[str, Any]:

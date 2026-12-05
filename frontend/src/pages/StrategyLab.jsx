@@ -120,7 +120,7 @@ function RunCard({ status }) {
                 <span>
                   {status.seconds_left != null
                     ? <>≈ <b className="text-white">{fmtDuration(status.seconds_left)}</b> left · ends around {fmtWhen(new Date(Date.now() + status.seconds_left * 1000).toISOString())}</>
-                    : tuning ? "time left: measured after 5 minutes of work" : status.deadline ? `stops starting work at ${fmtWhen(status.deadline)}` : ""}
+                    : tuning ? "time left: estimating (a setting takes 30 to 50 min a lane)" : status.deadline ? `stops starting work at ${fmtWhen(status.deadline)}` : ""}
                 </span>
               </div>
               <ProgressBar done={status.done} total={status.total} tone={waiting ? "bg-amber-500" : "bg-sky-500"} />

@@ -173,3 +173,26 @@ def test_tuning_time_left_from_the_pace_of_this_run(monkeypatch):
     assert out["simulations_this_run"] == 100 and out["lanes"][0]["simulations"] == 130
     # 4 searches left x 50 settings - 130 done on the lane's = 70 settings, at 100 an hour: 42 minutes
     assert abs(out["seconds_left"] - 70 * 36) <= 40
+
+
+def test_tuning_time_left_before_this_run_has_a_pace(tmp_path, monkeypatch):
+    import os
+    from strategy_lab import job, tune
+
+    monkeypatch.setattr(tune, "RUNS_DIR", tmp_path)
+    (tmp_path / "RSI").mkdir()
+    for i, t in enumerate([0, 1800, 3600, 3600 + 20 * 3600]):   # 2 gaps of 30 min, one stop of 20 h left out
+        f = tmp_path / "RSI" / f"h{i}_EURUSD.json"
+        f.write_text("[]")
+        os.utime(f, (1e9 + t, 1e9 + t))
+    assert job._median_setting_seconds() == 1800
+
+    began = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat(timespec="seconds")
+    monkeypatch.setattr(job, "_listing", {"at": 1e18, "trials": [10], "files": {"RSI": []}})
+    monkeypatch.setattr(job, "_progress", {"running": True, "kind": "tune", "started_at": began,
+                                           "work_started_at": began, "total": 3, "done": 1, "files_at_start": 0,
+                                           "setting_seconds": 1800,
+                                           "lanes": {0: {"unit": "RSI on EURUSD", "name": "RSI", "symbol": "EURUSD"},
+                                                     1: {"unit": "RSI on GBPUSD", "name": "RSI", "symbol": "GBPUSD"}}})
+    # 2 searches x 10 settings left, 2 lanes at 30 min a setting: 10 h
+    assert job.progress()["seconds_left"] == 20 * 900
