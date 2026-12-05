@@ -69,7 +69,7 @@ services:
       # Trading Mode (use bridge when available)
       USE_REAL_MT5: "true"
     env_file:
-      - ./secrets.env  # Load ALL credentials from secrets.env (no variable substitution)
+      - ./secrets.env  # Load ALL credentials from secrets.env. Compose expands $ in unquoted values: single-quote any value holding a $
       - ./backend/.env  # Optional: override with local .env
     extra_hosts:
       - "host.docker.internal:host-gateway"
