@@ -185,14 +185,14 @@ def test_tuning_time_left_before_this_run_has_a_pace(tmp_path, monkeypatch):
         f = tmp_path / "RSI" / f"h{i}_EURUSD.json"
         f.write_text("[]")
         os.utime(f, (1e9 + t, 1e9 + t))
-    assert job._median_setting_seconds() == 1800
+    assert job._median_setting_seconds() == {"RSI": 1800}
 
     began = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat(timespec="seconds")
     monkeypatch.setattr(job, "_listing", {"at": 1e18, "trials": [10], "files": {"RSI": []}})
     monkeypatch.setattr(job, "_progress", {"running": True, "kind": "tune", "started_at": began,
                                            "work_started_at": began, "total": 3, "done": 1, "files_at_start": 0,
-                                           "setting_seconds": 1800,
+                                           "setting_seconds": {"RSI": 1800, "MovingAverage": 30},
                                            "lanes": {0: {"unit": "RSI on EURUSD", "name": "RSI", "symbol": "EURUSD"},
-                                                     1: {"unit": "RSI on GBPUSD", "name": "RSI", "symbol": "GBPUSD"}}})
-    # 2 searches x 10 settings left, 2 lanes at 30 min a setting: 10 h
+                                                     1: {"unit": "TJR on GBPUSD", "name": "TJR", "symbol": "GBPUSD"}}})
+    # 2 searches x 10 settings left, 2 lanes at 30 min a setting (TJR never tuned: as slow as the slowest): 10 h
     assert job.progress()["seconds_left"] == 20 * 900
