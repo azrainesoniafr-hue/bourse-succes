@@ -18,8 +18,9 @@ For each symbol (owner's rules of 2026-12-02):
    p under 0.05 and above the file's own setting on the same months; above 0 with costs x1.5; a Deflated Sharpe at
    every trial ever made; the best setting of half the weeks not losing on the other half too often
    (param_search.MAX_BEST_LOSES); the kept setting on a plateau (every neighbour at PLATEAU of it); its p kept by
-   Benjamini-Hochberg among every lab trial and the pairs best_per_symbol picks from; random entries beaten (the
-   validator's control).
+   Benjamini-Hochberg among every lab trial and the pairs best_per_symbol picks from; then every CPCV path
+   profitable (param_search.cpcv, the same search on 15 purged splits); random entries beaten (the validator's
+   control).
 4. The final period, once per strategy and symbol; then the copy.
 """
 from __future__ import annotations
@@ -402,6 +403,7 @@ def run_unit(name: str, symbol: str, family: List[float]) -> Dict[str, Any]:
         good_years = int(((by_year["size"] >= param_search.MIN_YEAR_TRADES) & (by_year["mean"] > 0)).sum())
         stress = float(oos["stress"].mean()) if len(oos) else float("nan")
         total_trials = validation_trials() + len(seen)
+        tried = pd.concat([trades(validator, name, s, symbol).assign(config=fp) for fp, s in seen.items()])
         dsr = float(deflated_sharpe(oos["ret"].tolist(), total_trials)) if len(oos) >= MIN_TRADES else 0.0
         if len(oos) < MIN_TRADES:
             reasons.append(f"{len(oos)} test trades (needs {MIN_TRADES})")
@@ -415,8 +417,7 @@ def run_unit(name: str, symbol: str, family: List[float]) -> Dict[str, Any]:
             reasons.append(f"with costs x{optimizer.COST_STRESS}: {param_search._r(stress)} % a trade")
         if dsr < THRESHOLD_DEFLATED_SHARPE:
             reasons.append(f"Deflated Sharpe {dsr:.3f} at {total_trials} trials")
-        overfit = param_search.pbo(
-            pd.concat([trades(validator, name, s, symbol).assign(config=fp) for fp, s in seen.items()]), list(seen))
+        overfit = param_search.pbo(tried, list(seen))
         if why := param_search.overfit_reason(overfit, len(seen)):
             reasons.append(why)
         best = _mean(evaluate(final), everything(evaluate(final)))
@@ -430,6 +431,11 @@ def run_unit(name: str, symbol: str, family: List[float]) -> Dict[str, Any]:
         final_fp = registry.fingerprint(final)[:12]
         if not kept[len(fam) + list(p_values).index(final_fp)]:
             reasons.append(f"p {p_values[final_fp]:.4f} dropped by Benjamini-Hochberg among {len(kept)} p-values")
+        if not reasons:   # 15 more searches, new settings simulated: only for a result nothing else rejects
+            held = (tried["exit"] - tried["entry"]).max() if len(tried) else pd.Timedelta(0)   # embargo: longest trade
+            details["cpcv"] = param_search.cpcv(lambda train: evaluate(descend(evaluate, ax, own, train)), start, held)
+            if why := param_search.cpcv_reason(details["cpcv"]):
+                reasons.append(why)
         if not reasons:
             controls = validator.validate(variant(name, final), symbol)["tests"]
             details["random_entries_p"] = controls.get("random_entries_p_value")

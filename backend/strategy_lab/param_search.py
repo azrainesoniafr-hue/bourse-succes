@@ -10,8 +10,8 @@
 3. Rejected when (judge): a test window under 30 trades; a market under 30 test trades; the test record not above 0
    with a bootstrap p under 0.05; profitable on fewer than 2 markets or 2 years; not above 0 with costs x1.5; a
    Deflated Sharpe under the validator's threshold counting every trial ever made; the best setting of half the
-   weeks losing on the other half too often (MAX_BEST_LOSES); the setting kept on the whole period not on a plateau;
-   its p-value dropped by Benjamini-Hochberg among every lab trial and the pairs
+   weeks losing on the other half too often (MAX_BEST_LOSES); one CPCV path not profitable (cpcv: the same choice
+   on 15 purged and embargoed splits, 5 full paths); the setting kept on the whole period not on a plateau; its p-value dropped by Benjamini-Hochberg among every lab trial and the pairs
    best_per_symbol picks from. Then (run): random entries, the validator's control, reach the result on all but
    one market or more.
 4. Last, once per strategy and never again: the final period, HOLDOUT_START to FORWARD_START.
@@ -55,6 +55,10 @@ MIN_GOOD = 2             # profitable markets, profitable years, markets where r
 # money on the other half in more than this share of them. Not the PBO itself: on a plateau of equal settings it is a
 # coin toss (0.30, 0.53, 0.80 on the tests' steady +0.5 % edge, seeds 1-3; this share 0.00 there, 0.995+ without edge).
 MAX_BEST_LOSES = 0.5
+# Combinatorial purged cross-validation (Lopez de Prado, Advances in Financial ML ch. 12; audit 2026-12-06 §3): the
+# search period in CPCV_GROUPS blocks, CPCV_TEST_GROUPS of them tested at a time, C(6, 2) = 15 choices, 5 full paths.
+CPCV_GROUPS = 6
+CPCV_TEST_GROUPS = 2
 COLUMNS = ["config", "symbol", "entry", "exit", "ret", "stress"]
 
 
@@ -201,6 +205,42 @@ def walk_forward(trades: pd.DataFrame, near: Dict[str, List[str]], default: str,
     return (pd.concat(parts) if parts else trades.iloc[:0]), windows
 
 
+def cpcv(pick: Callable[[Callable[[pd.DataFrame], pd.Series]], pd.DataFrame], start: pd.Timestamp,
+         embargo: pd.Timedelta) -> Dict[str, Any]:
+    """The setting choice replayed on every CPCV split of start..HOLDOUT_START.
+
+    pick(train) returns the trades of the setting chosen on the trades train(df) keeps. A training trade is left out
+    when it overlaps a test block (purge) or starts within `embargo` after one ends, so no trade seen in training
+    shares a moment with the test. Block g is tested C(N-1, k-1) times; path j gathers the j-th test of every block:
+    each path is one full out-of-sample record of the search period."""
+    edges = pd.to_datetime(np.linspace(start.value, HOLDOUT_START.value, CPCV_GROUPS + 1).astype("int64"), utc=True)
+    n_paths = len(list(itertools.combinations(range(CPCV_GROUPS - 1), CPCV_TEST_GROUPS - 1)))
+    paths: List[List[pd.DataFrame]] = [[] for _ in range(n_paths)]
+    seen = [0] * CPCV_GROUPS
+    for test in itertools.combinations(range(CPCV_GROUPS), CPCV_TEST_GROUPS):
+        def train(df: pd.DataFrame, test=test) -> pd.Series:
+            keep = (df["entry"] >= edges[0]) & (df["exit"] < HOLDOUT_START)
+            for g in test:
+                keep &= ~((df["entry"] < edges[g + 1] + embargo) & (df["exit"] >= edges[g]))
+            return keep
+
+        chosen = pick(train)
+        for g in test:
+            paths[seen[g]].append(chosen[(chosen["entry"] >= edges[g]) & (chosen["entry"] < edges[g + 1])])
+            seen[g] += 1
+    records = [pd.concat(p) if p else pd.DataFrame(columns=["ret"]) for p in paths]
+    means = [float(p["ret"].mean()) if len(p) else float("nan") for p in records]
+    return {"paths": [[int(len(p)), _r(m)] for p, m in zip(records, means)],
+            "profitable": int(sum(m > 0 for m in means)), "embargo_hours": round(embargo / pd.Timedelta(hours=1), 1)}
+
+
+def cpcv_reason(result: Dict[str, Any]) -> Optional[str]:
+    n = len(result["paths"])
+    if result["profitable"] == n:
+        return None
+    return f"CPCV: {result['profitable']} of {n} out-of-sample paths profitable (needs all {n})"
+
+
 def _r(x: Any) -> Optional[float]:
     return round(float(x), 5) if x is not None and np.isfinite(x) else None
 
@@ -273,6 +313,12 @@ def judge(trades: pd.DataFrame, sheet: Dict[str, Any], prior_trials: int, family
     if why := overfit_reason(overfit, len(all_settings)):
         reasons.append(why)
 
+    held = (trades["exit"] - trades["entry"]).max() if len(trades) else pd.Timedelta(0)   # embargo: longest trade
+    folds = cpcv(lambda train: trades[trades["config"] == choose(trades, near, train(trades), default)[0]],
+                 start, held)
+    if why := cpcv_reason(folds):
+        reasons.append(why)
+
     final, plateau = choose(trades, near, pd.Series(True, index=trades.index), default)
     if not plateau:
         reasons.append("no setting on a plateau over the whole search period (the sheet's own setting kept)")
@@ -284,7 +330,7 @@ def judge(trades: pd.DataFrame, sheet: Dict[str, Any], prior_trials: int, family
                        f"{len(family) + len(p_values)} p-values")
     return {
         "reasons": reasons, "final": final, "kept_default": final == default, "plateau": plateau,
-        "windows": windows, "trials": trials, "total_trials": total_trials, "p_values": p_values,
+        "windows": windows, "cpcv": folds, "trials": trials, "total_trials": total_trials, "p_values": p_values,
         "oos": {"trades": int(len(oos)), "mean_pct": _r(mean), "p_value": round(p, 4), "stress_mean_pct": _r(stress),
                 "deflated_sharpe": round(dsr, 4), "pbo": overfit.get("pbo"),
                 "best_loses_out_of_sample": overfit.get("best_loses_out_of_sample"),

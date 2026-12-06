@@ -110,6 +110,7 @@ def test_a_better_setting_becomes_a_chalom_copy_that_the_nightly_validation_runs
     assert ("RSI_CHALOM_EURUSD", "EURUSD") in validation_engine.chalom_pairs()
     assert "RSI_CHALOM_EURUSD" not in best_per_symbol.live_available_strategies("RSI")   # live-disabled like RSI
     assert entry["details"]["holdout"]["trades"] >= tune.HOLDOUT_MIN_TRADES and tune.done("RSI", "EURUSD")
+    assert entry["details"]["cpcv"]["profitable"] == len(entry["details"]["cpcv"]["paths"]) == 5
     assert registry.trials_total() == entry["trials"] > 10
     assert tune.run_unit("RSI", "EURUSD", []) == entry   # done once: never searched again
 

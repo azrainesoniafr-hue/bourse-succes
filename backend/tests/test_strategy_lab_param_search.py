@@ -48,6 +48,7 @@ def test_a_steady_edge_on_two_markets_passes_every_rule():
     assert len(verdict["windows"]) == 7 and all(w["trades"] >= ps.MIN_TRADES for w in verdict["windows"])
     assert verdict["trials"] == 25 * 2 and verdict["total_trials"] == N_VALIDATION_TRIALS + 50
     assert verdict["plateau"] and set(verdict["p_values"]) == {ps.key(s) for s in ps.settings(SHEET)}
+    assert verdict["cpcv"]["profitable"] == 5 and verdict["cpcv"]["embargo_hours"] == 2.0
 
 
 @pytest.mark.parametrize("edge, kwargs, why", [
@@ -77,6 +78,48 @@ def test_a_setting_chosen_on_half_the_weeks_that_loses_on_the_other_half_is_refu
     steady = _judge(_synthetic(lambda s, sym, t: 0.5))["oos"]
     assert steady["best_loses_out_of_sample"] == 0.0 and steady["pbo"] is not None
     assert "loses on the other half" in _reasons(_judge(_synthetic(lambda s, sym, t: -0.05)))
+
+
+def _cpcv_frame(edge_a):
+    """Settings a and b, one 1-hour trade a day from 2020 to HOLDOUT_START; a earns edge_a(block), b the opposite."""
+    start = pd.Timestamp("2020-01-01", tz="UTC")
+    days = pd.date_range(start, ps.HOLDOUT_START - pd.Timedelta(days=1), freq="D")
+    block = np.minimum(((days - start) / (ps.HOLDOUT_START - start) * ps.CPCV_GROUPS).astype(int), ps.CPCV_GROUPS - 1)
+    rows = [[c, "EURUSD", t, t + pd.Timedelta(hours=1), s * edge_a(g), 0.0]
+            for c, s in (("a", 1), ("b", -1)) for t, g in zip(days, block)]
+    return pd.DataFrame(rows, columns=ps.COLUMNS), start
+
+
+def _best_on(frame):
+    def pick(train):
+        means = frame[train(frame)].groupby("config")["ret"].mean()
+        return frame[frame["config"] == means.idxmax()]
+    return pick
+
+
+def test_cpcv_purges_and_embargoes_around_every_test_block_and_builds_five_full_paths():
+    frame, start = _cpcv_frame(lambda g: 0.5)
+    kept = []
+    got = ps.cpcv(lambda train: kept.append(train(frame)) or frame[frame["config"] == "a"], start, pd.Timedelta(days=3))
+    assert len(kept) == 15 and len(got["paths"]) == 5 and got["profitable"] == 5 and got["embargo_hours"] == 72
+    assert all(n == (frame["config"] == "a").sum() for n, _ in got["paths"])   # every block once in every path
+    edges = pd.to_datetime(np.linspace(start.value, ps.HOLDOUT_START.value, 7).astype("int64"), utc=True)
+    embargo = pd.Timedelta(days=3)
+    # test blocks 0 and 1: everything before the end of block 1 and 3 days more is out of training
+    assert (~kept[0]).sum() == (frame["entry"] < edges[2] + embargo).sum()
+    # test blocks 2 and 3 (10th split): only trades ending before block 2 or starting 3 days after block 3 train
+    train = frame[kept[9]]
+    assert ((train["exit"] < edges[2]) | (train["entry"] >= edges[4] + embargo)).all()
+    assert len(train) == ((frame["exit"] < edges[2]) | (frame["entry"] >= edges[4] + embargo)).sum()
+    assert ps.cpcv_reason(got) is None
+
+
+def test_cpcv_refuses_a_choice_that_only_fits_its_training_blocks():
+    frame, start = _cpcv_frame(lambda g: 1.0 if g < 3 else -1.0)   # a wins early and loses late, b the reverse
+    got = ps.cpcv(_best_on(frame), start, pd.Timedelta(hours=1))
+    assert got["profitable"] < 5 and "CPCV" in ps.cpcv_reason(got)
+    steady = ps.cpcv(_best_on(_cpcv_frame(lambda g: 0.5)[0]), start, pd.Timedelta(hours=1))
+    assert steady["profitable"] == 5 and all(m == 0.5 for _, m in steady["paths"])
 
 
 def test_a_lone_peak_is_never_chosen_and_the_sheet_setting_stays():
