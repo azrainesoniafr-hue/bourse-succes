@@ -131,3 +131,32 @@ and > 0 in A (entries to 2023-06-30) and B (from 2023-07-01); (3) one-sided t-te
   SAR, OBV steps, TEMA, Bollinger), and hand cases for the two candle patterns.
 - Look-ahead: every strategy's signal columns on data cut at 2024-01-15 00:00 UTC equal the full-data ones on every
   candle closed before the cut; a planted next-candle leak must fail.
+
+## Results (run once, 2026-12-07, after commit 3a7e2ec)
+
+Checks before the run: simulator self-check ok; indicators equal the pandas references (largest relative gap
+2.7e-10, BBANDS); look-ahead ok on all 57 strategies, the planted leak caught.
+
+**0 of 57 profitable.** 102 311 trades in all. Diamond, GodStra and PowerTower never trade, as expected.
+Holm's first threshold is 0.05 / 57 = 0.00088; the best p is 0.169 (CombinedBinHAndCluc, 56 trades, below the 100
+needed). One "positive, not proven": ReinforcedAverageStrategy (120 trades, +0.002 R, t 0.08, +0.035 % of the price a
+trade): zero in practice.
+
+Net mean R > 0: 6 of the 54 that trade, none with a usable sample:
+| strategy | trades | net % a trade | why not |
+|---|---|---|---|
+| CombinedBinHAndCluc | 56 | +0.37 | < 100 trades, A negative |
+| BinHV45 | 12 | +0.20 | 12 trades, B negative |
+| UniversalMACD | 31 | +0.15 | < 100 trades, A negative |
+| VolatilitySystem | 250 | +0.10 | t 0.19, B negative |
+| ReinforcedAverageStrategy | 120 | +0.04 | t 0.08 |
+| Low_BB | 11 | +0.01 | 11 trades, costs ×2 negative |
+
+The scalpers lose on costs: before commission and swap (spread and slippage already in the fills) 28 of 54 are
+positive; after them, 6. Scalp (19 523 trades, t −53.8), TechnicalExampleStrategy (28 368, t −31.6),
+ASDTSRockwellTrading (15 819, t −23.7) and CofiBitStrategy (4 050, t −10.1) are the clearest. FSampleStrategy,
+TrendFollowingStrategy and PatternRecognition are positive before swap and commission (+0.8 to +1.6 % a trade) and
+negative after (−0.6 to −0.9 %): long holds pay BTC's −30 % a year swap.
+
+Files: `results/freqtrade_results.json`, `results/freqtrade_verdicts.csv`; trades in `results/trades/FT_*` (not in
+git). The 57 are added to `RESEARCH_TRIALS` (32 463 → 32 520). Do not redo, do not tune.
