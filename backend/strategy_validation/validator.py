@@ -88,8 +88,9 @@ THRESHOLD_DEFLATED_SHARPE = 0.95  # survives every trial made on these markets
 # (research/chalom/PLAN.md). With 270 the Deflated Sharpe forgave the search. Add each new study here.
 # + 26 090 on 2026-11-30 (research/combos/PLAN.md): 25 680 same-symbol filters, 396 unions, 14 Chalom pairs.
 # + 165 on 2026-12-06 (research/social_strategies/PLAN.md) and 54 the same day (research/repo_strategies/PLAN.md).
+# + 594 the same day (research/repo_strategies/PLAN_ALL.md): 33 tqsdk, je-suis-tm and vn.py rules x 18 symbols.
 # The strategy lab's trials are counted from its registry (owner, 2026-12-01): no need to add them here.
-RESEARCH_TRIALS = 31_869
+RESEARCH_TRIALS = 32_463
 
 
 def validation_trials() -> int:

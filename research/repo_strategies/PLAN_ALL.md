@@ -111,6 +111,67 @@ the ones without trades included; (4) still > 0 with spread and slippage doubled
 equal the full-data ones on every bar before the cut (a
 planted next-day leak must fail it). The 594 pairs go into `RESEARCH_TRIALS`.
 
-## Results
+## Results (run once, 2026-12-06, after commit d91ba58; verdicts in `results/all_verdicts.csv`)
 
-(written after the single run)
+**0 of 594 pairs profitable.** 57 pairs are "positive, not proven". The best p-value is 0.0064 (HEIKIN_ASHI on
+GBPJPY: t 2.51, 159 trades, A +0.014 R, B +0.22 R); Holm's first threshold is 0.000084 (t about 3.8). Only 13
+pairs have p < 0.05 with a positive mean, fewer than the 29 that chance alone gives at 5 %.
+
+**Where the positive pairs come from: the drift, not the signals.**
+- 54 of the 57 are on the markets that rose over 2020-2026: yen crosses, gold, silver, BTC, US indices, oil.
+- 20 of them are long-only rules (AWESOME, MACD_OSC, PSAR_JS, HEIKIN_ASHI, BOLLINGER_W).
+- In the 37 that trade both ways, longs average +0.28 R and shorts -0.04 R; the longs do better in 32 of them.
+This is the same pattern as every earlier study.
+
+| Rule | Bars | Trades per symbol (median) | Negative symbols | Mean R (18 symbols) | Before spread and slippage* | Best symbol (mean R, t, trades) |
+|---|---|---|---|---|---|---|
+| AROON | M15 | 117 | 13 / 18 | -0.154 | -0.106 | USDCAD +0.092 (t 0.72, 80) |
+| CCI_TQ | M15 | 176 | 17 / 18 | -0.189 | -0.144 | BTCUSD +0.284 (t 1.13, 230) |
+| CMO | M15 | 140 | 16 / 18 | -0.107 | -0.040 | XAUUSD +0.159 (t 0.75, 151) |
+| KELTNER_TQ | M15 | 132 | 12 / 18 | -0.055 | -0.024 | BTCUSD +0.200 (t 1.98, 241) |
+| QSTICK | M15 | 76 | 12 / 18 | -0.042 | -0.012 | XAUUSD +0.063 (t 1.28, 89) |
+| RSI_TQ | M15 | 44 | 13 / 18 | -0.085 | -0.027 | USOIL +0.392 (t 0.93, 34) |
+| TRIX | M15 | 70 | 13 / 18 | -0.060 | -0.035 | XAUUSD +0.042 (t 0.35, 67) |
+| ABERRATION | M15 | 80 | 11 / 18 | -0.038 | -0.030 | XAGUSD +0.143 (t 0.95, 68) |
+| DUALTHRUST_TQ | M15 | 1024 | 14 / 18 | -0.011 | -0.003 | US100 +0.016 (t 1.50, 701) |
+| ESCALATOR | M15 | 75 | 7 / 18 | +0.064 | +0.115 | XAUUSD +0.552 (t 1.78, 67) |
+| FAIRY_FOUR_PRICE | M15 | 3272 | 18 / 18 | -0.490 | -0.395 | BTCUSD -0.196 (t -4.54, 2688) |
+| FRACTAL_TREND | M15 | 8730 | 18 / 18 | -0.068 | -0.028 | US100 -0.014 (t -2.19, 6086) |
+| HULL | M15 | 106 | 13 / 18 | -0.046 | -0.024 | USDCAD +0.046 (t 0.52, 105) |
+| MOMENTUM_AR | M15 | 90 | 15 / 18 | -0.044 | -0.025 | XAUUSD +0.042 (t 0.41, 98) |
+| PIVOT_POINT | M15 | 18 | 8 / 18 | +0.060 | +0.348 | EURJPY +1.145 (t 2.74, 21) |
+| RBREAKER | M15 | 166 | 11 / 18 | -0.044 | -0.027 | US100 +0.073 (t 0.95, 187) |
+| RBREAKER_DAY | M15 | 220 | 15 / 18 | -0.032 | -0.016 | USDJPY +0.015 (t 1.56, 312) |
+| VORTEX | M15 | 62 | 11 / 18 | -0.024 | +0.004 | XAGUSD +0.644 (t 1.15, 59) |
+| VOLUME_PRICE | M15 | 16 | 13 / 18 | -0.232 | -0.216 | XAGUSD +0.633 (t 0.63, 17) |
+| ZSCORE | M15 | 88 | 13 / 18 | -0.027 | -0.008 | US100 +0.041 (t 1.38, 56) |
+| DOUBLEMA_TQ | M1 | 41416 | 18 / 18 | -0.011 | -0.003 | US30 -0.003 (t -10.86, 39099) |
+| AWESOME | M15 | 34 | 9 / 18 | +0.070 | +0.091 | XAUUSD +0.387 (t 1.38, 34) |
+| SHOOTING_STAR | M15 | 0 | - | - | - | no trade on any symbol |
+| RSI_30_70 | M15 | 42 | 11 / 18 | -0.029 | -0.008 | US30 +0.090 (t 1.33, 40) |
+| BOLLINGER_W | M1 | 5064 | 16 / 18 | -0.002 | +0.007 | BTCUSD +0.089 (t 1.00, 178) |
+| MACD_OSC | M15 | 37 | 6 / 18 | +0.088 | +0.109 | XAUUSD +0.372 (t 1.37, 37) |
+| PSAR_JS | M15 | 104 | 10 / 18 | -0.006 | +0.013 | XAUUSD +0.157 (t 1.99, 96) |
+| HEIKIN_ASHI | M15 | 154 | 7 / 18 | +0.008 | +0.027 | GBPJPY +0.112 (t 2.51, 159) |
+| DUALTHRUST_JS | M1 | 312 | 10 / 18 | -0.003 | +0.005 | USDJPY +0.016 (t 1.33, 309) |
+| MULTI_TIMEFRAME | M5 | 5965 | 18 / 18 | -0.013 | -0.005 | US100 -0.002 (t -1.40, 4572) |
+| MULTI_SIGNAL | M1 | 306416 | 18 / 18 | -0.011 | -0.003 | US30 -0.003 (t -66.97, 289715) |
+| DUALTHRUST_VN | M1 | 1448 | 9 / 18 | -0.011 | +0.016 | BTCUSD +0.045 (t 2.05, 1441) |
+| DOUBLE_MA_VN | M1 | 123747 | 18 / 18 | -0.011 | -0.003 | US30 -0.003 (t -32.65, 115975) |
+
+\* 2 x mean R - mean R with costs x2 (spread and slippage scale linearly).
+
+- **SHOOTING_STAR** never trades on any symbol: its condition 3 compares the body with the signed mean body, as
+  coded.
+- **PIVOT_POINT** trades 18 times per symbol (median): on a continuous market the open is below S1 only after a
+  gap. Its best pair (EURJPY, +1.15 R, t 2.74) has 21 trades, under the 30-trade minimum.
+- **FAIRY_FOUR_PRICE** loses -0.49 R a trade on every symbol. Its stop at the day's open sits a few spreads from
+  the entry.
+- **The minute rules lose on all 18 symbols, before spread too:** DOUBLEMA_TQ, MULTI_SIGNAL, DOUBLE_MA_VN and
+  MULTI_TIMEFRAME, on 6 000 to 300 000 trades each, measured on the 3-day-ATR safety stop.
+- **The look-ahead check is stricter than in the two earlier studies.** Those (`research/social_strategies`,
+  `PLAN.md` here) compared signals up to three days before the cut, so a leak of a day or two would pass. Their
+  results were all negative, so no approval can come from it. This study compares every bar before the cut, and a
+  planted next-day leak fails it.
+- No rule is retuned or rerun: the published defaults were the test.
+- **Trials:** `RESEARCH_TRIALS` 31 869 -> 32 463 in the validator.
