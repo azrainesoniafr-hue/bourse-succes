@@ -10,6 +10,12 @@ citées ci-dessous), puis recherches X/Reddit ciblées sur les faiblesses trouv�
 test `backend/tests/test_ftmo_risk_paths.py`, et les scripts de ce dossier. Les corrections du §4 sont des
 propositions (diffs), à appliquer seulement sur accord.
 
+**Mise à jour du 2026-12-06 après-midi (accord du propriétaire : « fais maintenant ») : P1, P5, P7 et P9 sont
+appliqués** (bridge, `order_executor.py`, `correlation_manager.py`, `performance_calculator.py`), avec les tests
+`backend/tests/test_audit_2026_12_06.py`. Ils ne sont actifs qu'au prochain redémarrage du bridge (P1) et du
+backend (P5, P7, P9) : rien n'a été redémarré, la validation de nuit tournait (218/396). Tests en conteneur
+isolé (`--network none`, `USE_REAL_MT5=false`, 1-1,5 Go) : 62 + 272 (1 ignoré) + 32 réussis.
+
 Ce qui n'a pas pu être vérifié : `secrets.env` / `backend/.env` (non ouverts : `DRY_RUN`, `USE_REAL_MT5`,
 surcharges de `LIVE_DISABLED_STRATEGIES` inconnus), le mode d'exécution MT5 des symboles (market / instant), les
 vrais remplissages (aucune donnée de fill stockée), et les sous-titres YouTube (limite de débit, voir §5).
@@ -77,7 +83,7 @@ est faux mais aucune donnée ne chiffre la perte. Lignes vérifiées le 2026-12-
 | `backend/smc_ict_liquidity_strategy.py` | 393-399, 488-495 | Stop = moyenne des 3 plus bas sur 20 barres − 0,3 ATR, sans minimum ; si le R:R du marché est trop faible la cible est repoussée à un R:R fixe | Coût en R non borné sur les petits stops ; cible au-delà du niveau qui la justifiait | Même filtre (§4 P3) |
 | `backend/backtesting/engine.py` | 42-63 `SYMBOL_EXECUTION` | Spread fixe par symbole = 90e centile du spread *minimum* de chaque barre M15 (lignes 42-44) ; pas de profil horaire ; « Slippage is still an assumption: no fill data yet » | Sous-estime l'ouverture, le rollover et les annonces ; le moteur de recherche, lui, lit `spread_by_hour.json` | Profil horaire dans le validateur (§4 P6) |
 | `backend/trading/trade_executor.py` | 90-98, 124-130 | Le tick (bid/ask) est lu mais le spread n'est jamais comparé à rien ; l'ordre part avec `price=signal.entry_price`, stop et cible du signal | Le live paie les pics de spread que le backtest ne voit pas | Filtre de spread à l'envoi (§4 P2) ; prix du marché |
-| `backend/trading/trade_executor.py` | 140-154 | Le prix rempli n'est comparé au prix attendu que dans un log | Impossible de calibrer le slippage du backtest | Stocker le slippage en R par trade (§4 P4) |
+| `backend/trading/trade_executor.py` | 138-154, 224 | Le slippage réel (prix, pas R) est bien stocké par trade (224), mais rien ne le compare à l'hypothèse du backtest (`engine.py:44` : « no fill data yet ») | Le slippage du validateur reste une supposition | Comparer chaque semaine le slippage stocké à `slippage_pips` (§4 P4) |
 | `backend/mt5/order_executor.py` | 159 | `if result.retcode != 10009` : un remplissage partiel (10010), accepté par le bridge (`mt5_bridge_service.py:891`), est compté comme échec | Position ouverte mais non enregistrée | `not in (10009, 10010)` (§4 P5) |
 | `backend/mt5/bridge_client.py` | 75-77 | Un timeout de l'ordre renvoie « échec » alors que MT5 a pu remplir ; pas de relecture | Position fantôme possible | Relire les positions par commentaire/magic après un timeout |
 | `backend/trading/live_trading_engine.py` | 162, 603-606 | Boucle de 60 s non alignée sur la clôture ; pas de contrôle d'âge de la barre ; après redémarrage la dernière barre close est analysée quel que soit son âge | Entrée en retard possible (H4/D1 : plusieurs heures) | Refuser un signal dont la barre a fermé il y a plus d'un intervalle |
@@ -152,7 +158,7 @@ Sources : uniquement des fils retournés par Agent-Reach le 2026-12-06 (liens au
 
 | Pratique | Ce que disent les sources | Notre pipeline | Écart | Action |
 |---|---|---|---|---|
-| **Coûts, ticks contre OHLC** | u/Dismal_Amphibian_143 : même stratégie, Sharpe 1,4 sur OHLC, 0,9 sur ticks à spread variable. u/CommandantZ : un trailing instantané trouvé sur M1 OHLC n'est pas reproductible (freeze levels, spread, stop levels). u/hypertradeworx : quand stop et cible sont dans la même barre, supposer le stop d'abord | M1 FTMO 2020-2026 ; stop d'abord après lecture M1 (`validator._first_hit_on_m1`) ; spread fixe = p90 du spread minimum par barre (`engine.py:42-44`) ; commission et swap réels ; slippage supposé | Pas de ticks ni de spread horaire dans le validateur (le moteur de recherche l'a) ; slippage non calibré | P6 (spread horaire), P4 (slippage mesuré). Le live refuse déjà les sorties gérées, donc pas de logique sensible aux ticks en live |
+| **Coûts, ticks contre OHLC** | u/Dismal_Amphibian_143 : même stratégie, Sharpe 1,4 sur OHLC, 0,9 sur ticks à spread variable. u/CommandantZ : un trailing instantané trouvé sur M1 OHLC n'est pas reproductible (freeze levels, spread, stop levels). u/hypertradeworx : quand stop et cible sont dans la même barre, supposer le stop d'abord | M1 FTMO 2020-2026 ; stop d'abord après lecture M1 (`validator._first_hit_on_m1`) ; spread fixe = p90 du spread minimum par barre (`engine.py:42-44`) ; commission et swap réels ; slippage supposé | Pas de ticks ni de spread horaire dans le validateur (le moteur de recherche l'a) ; slippage non calibré | P6 (spread horaire), P4 (comparer le slippage stocké). Le live refuse déjà les sorties gérées, donc pas de logique sensible aux ticks en live |
 | **Walk-forward ancré ou glissant, ratio IS/OOS** | Howard Bandy (auteur, en commentaire) : les longueurs IS et OOS sont des variables à déterminer pendant le développement. u/axehind : glissant = s'adapte vite, ancré = variance plus faible, mieux si peu de données. u/noble_beggar : compter les trades, pas les années. u/BottleInevitable7278 : une coupure finale vraiment OOS après tous les WFO | Validateur : 3/1 mois, entraînement inutilisé (`validator.py:1240-1243`). Lab : glissant 24/6 mois avec ré-optimisation (`optimizer.py:27, 273-279`), holdout dès 2025-11-07 (`param_search.py:42`) lu une seule fois | La validation de nuit (paramètres fixes) n'a aucun OOS ; le lab est conforme | P8 : approbation = forward ; garder le lab en 24/6 et exiger ≥ 100 trades OOS cumulés |
 | **Monte Carlo** | u/Zestyclose-Eagle1809 : 10 000 rééchantillonnages, le 95e centile du DD doit tenir dans la limite de risque. u/eribertito : bootstrap par blocs de 5, 10 et 20 trades. u/Vahe_Sahakyan : le MC ne vaut que l'échantillon (40 trades d'un régime = fausse confiance) | `MonteCarloSimulator` en information seulement (`validator.py:250-254`) ; P&L en dollars additif ; « ruine » = DD −30 % (`monte_carlo.py:79-80`), sans rapport avec FTMO ; `challenge_attempts` déterministe (« not a probability », `ftmo_simulation.py:95`) | Pas de DD 95/99 % ni de probabilité de casse FTMO | Fait : `ftmo_risk_paths` (jours tirés par blocs, risque 1 %/0,5 % du live, kill-switch 4 %, limites 5 %/10 %, cible). À brancher : P(casse) < 5 % et DD p99 < 8 % |
 | **Deflated Sharpe** | u/Zestyclose-Eagle1809 : tuer si P(vrai Sharpe > 0) < 95 %. u/DanTheDan9 : c'est le PSR avec un seuil ajusté au nombre d'essais | DSR ≥ 0,95 avec 31 650 essais de recherche + paires + lab (`validator.py:83-101`) | Conforme ; dispersion entre essais approchée (`performance_calculator.py:132`) | Rien d'urgent |
@@ -163,32 +169,19 @@ Sources : uniquement des fils retournés par Agent-Reach le 2026-12-06 (liens au
 
 ## 4. Plan d'action priorisé, avec le code
 
-Ordre = impact sur le P&L, puis risque. **Rien de ce §4 n'est appliqué**, sauf le Monte Carlo (fait). Le
-backend n'a pas été redémarré (validation de nuit en cours, 216/396 à 12:34 UTC).
+Ordre = impact sur le P&L, puis risque. **Appliqués : P1, P5, P7, P9 et le Monte Carlo** ; le reste est proposé.
+Le backend n'a pas été redémarré (validation de nuit en cours) : les correctifs appliqués attendent le prochain
+redémarrage.
 
 **P0 — Décision, pas de code (impact n° 1, mesuré).** Aucune stratégie n'a d'avantage prouvé : le live ne
 devrait trader que des paires approuvées par le validateur, et il n'y en a aucune. Garder le paper et le forward.
 
-**P1 — Bridge : une erreur de lecture n'est plus « aucune position »** (`mt5_bridge_service.py`, sur l'hôte ;
-prend effet au redémarrage du bridge).
-```diff
-@@ get_positions (≈1018)
-         positions = mt5.positions_get()
--        if positions is None:
--            return {"success": True, "positions": []}
-+        if positions is None:   # None = MT5 error; an empty tuple means flat
-+            raise HTTPException(status_code=503, detail=f"positions_get failed: {mt5.last_error()}")
-@@ (≈1318)
-         positions = mt5.positions_get()
--        if positions is None:
--            return {
--                "success": True,
--                "positions": [],
--                "count": 0
--            }
-+        if positions is None:
-+            return {"success": False, "error": f"positions_get failed: {mt5.last_error()}", "positions": [], "count": 0}
-```
+**P1 — Bridge : une erreur de lecture n'est plus « aucune position » — appliqué** (`mt5_bridge_service.py`,
+sur l'hôte ; actif au redémarrage du bridge). Nouvelle fonction `_positions_or_error` utilisée par les trois routes
+(`/mt5/positions`, `/mt5/positions_get`, `/get_positions`) : `positions_get()` à `None` avec une erreur MT5
+(`last_error()` différent de `RES_S_OK`) renvoie `success: False` ; `None` sans erreur ou un tuple vide reste
+« aucune position ». Le backend lit déjà `success: False` comme « inconnu » (`bridge_client.positions_get` renvoie
+`None`, `position_manager.get_open_positions(strict=True)` lève `PositionsUnavailableError`).
 
 **P2 — Filtre de spread à l'envoi** (`backend/trading/trade_executor.py`, après la ligne 93).
 ```diff
@@ -216,11 +209,11 @@ def cost_share_of_stop(symbol: str, entry: float, stop: float) -> float:
 puis, dans `validator._simulate` avant l'entrée et dans `live_trading_engine._process_signal` :
 `if cost_share_of_stop(symbol, entry, stop) > MAX_COST_SHARE_OF_STOP: skip`.
 
-**P4 — Mesurer le slippage réel** (`trade_executor.py`, après le remplissage) : stocker
-`slippage_r = (fill - expected) * side / abs(expected - stop)` dans le trade Mongo ; comparer chaque semaine à
-`slippage_pips` de `SYMBOL_EXECUTION`.
+**P4 — Comparer le slippage réel** : il est déjà stocké par trade en unités de prix (`trade_executor.py:151, 224`).
+Reste à le ramener en R (`/ abs(entrée - stop)`) et à le comparer chaque semaine à `slippage_pips` de
+`SYMBOL_EXECUTION` (par exemple dans le contrôle quotidien).
 
-**P5 — Remplissage partiel** (`backend/mt5/order_executor.py:159`).
+**P5 — Remplissage partiel — appliqué** (`backend/mt5/order_executor.py:159`).
 ```diff
 -            if result.retcode != 10009:  # 10009 = TRADE_RETCODE_DONE
 +            if result.retcode not in (10009, 10010):  # DONE, DONE_PARTIAL: a position is open
@@ -230,10 +223,12 @@ puis, dans `validator._simulate` avant l'entrée et dans `live_trading_engine._p
 FTMO mesuré par heure, déjà utilisé par le moteur de recherche, `engine.py:71-73`) dans `validator._simulate` à
 la place de `spec["spread"]` ; garder le spread fixe en repli pour un symbole absent.
 
-**P7 — Corrélation à 0,70 incluse** (`backend/correlation_manager.py:399`).
+**P7 — Corrélation à 0,70 incluse — appliqué** (`backend/correlation_manager.py:399`, live et paper passent par
+`can_open_position_advanced`). Bloque désormais EURUSD/NZDUSD, GBPUSD/AUDUSD et GBPUSD/EURGBP ensemble : moins de
+trades, jamais plus.
 ```diff
 -            if abs(corr) > 0.70:
-+            if abs(corr) >= 0.70:
++            if abs(corr) >= self.HIGH_CORRELATION_THRESHOLD:   # 0.70 itself blocks, like get_correlated_pairs
 ```
 
 **P8 — Approbation sur le forward, pas sur le walk-forward sans entraînement.** Dans `validator.validate`, la
@@ -242,10 +237,10 @@ règle d'approbation lit aujourd'hui IS + WF (mêmes données). Proposition : ap
 actuels passent ; `best_per_symbol` ne lit que des paires approuvées. Conséquence honnête : aucune paire ne sera
 approuvée avant des mois, ce qui est la situation réelle.
 
-**P9 — p-value du bootstrap jamais nulle** (`performance_calculator.py:103`).
+**P9 — p-value du bootstrap jamais nulle — appliqué** (`performance_calculator.py:103`).
 ```diff
 -    p_value = float(np.mean(bootstrap_sharpes <= 0))
-+    p_value = float((np.sum(bootstrap_sharpes <= 0) + 1) / (len(bootstrap_sharpes) + 1))
++    p_value = float((np.sum(bootstrap_sharpes <= 0) + 1) / (n_permutations + 1))
 ```
 
 **P10 — Échec bruyant si le moteur SMC manque** : `git rm backend/FTMO_SMC_ICT_BEST.py` (0 octet) et, dans

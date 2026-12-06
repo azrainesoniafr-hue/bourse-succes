@@ -156,7 +156,8 @@ class MT5OrderExecutor:
                 result = self.mt5.mt5.order_send(request)
             
             # Check result
-            if result.retcode != 10009:  # 10009 = TRADE_RETCODE_DONE
+            # 10009 = DONE, 10010 = DONE_PARTIAL: a partial fill is an open position (its volume is result.volume)
+            if result.retcode not in (10009, 10010):
                 logger.error(
                     f"❌ Order failed: {symbol} {action.value} {volume} lots "
                     f"(retcode: {result.retcode})"

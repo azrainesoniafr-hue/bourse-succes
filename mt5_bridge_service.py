@@ -1006,20 +1006,32 @@ async def place_trade(request: Dict[str, Any]):
         raise HTTPException(status_code=400, detail=f"Trade rejected: {str(e)}")
 
 # Get positions
+def _positions_or_error(symbol: Optional[str] = None):
+    """mt5.positions_get, or an error text: MT5 returns None on error, and an error is not 'no position'
+    (the backend's risk checks would see zero exposure). None with last_error() == RES_S_OK means none open."""
+    positions = mt5.positions_get(symbol=symbol) if symbol else mt5.positions_get()
+    if positions is None:
+        error = mt5.last_error()
+        if error[0] != mt5.RES_S_OK:
+            logger.error(f"[ERROR] positions_get failed: {error}")
+            return None, f"positions_get failed: {error}"
+    return positions or (), None
+
+
 @app.get("/mt5/positions")
 async def get_positions():
     """Get all open positions"""
     if not MT5_AVAILABLE:
         raise HTTPException(status_code=500, detail="MetaTrader5 module not available")
-    
+
     if not _mt5_connected:
         raise HTTPException(status_code=400, detail="MT5 not connected")
-    
+
     try:
-        positions = mt5.positions_get()
-        if positions is None:
-            return {"success": True, "positions": []}
-        
+        positions, error = _positions_or_error()
+        if error:
+            return {"success": False, "error": error, "positions": []}
+
         positions_list = []
         for pos in positions:
             positions_list.append({
@@ -1051,9 +1063,9 @@ async def get_positions_filtered(request: Optional[SymbolRequest] = None):
     
     try:
         symbol = request.symbol if request and hasattr(request, 'symbol') and request.symbol else None
-        positions = mt5.positions_get(symbol=symbol) if symbol else mt5.positions_get()
-        if positions is None:
-            return {"success": True, "positions": []}
+        positions, error = _positions_or_error(symbol)
+        if error:
+            return {"success": False, "error": error, "positions": []}
         
         positions_list = []
         for pos in positions:
@@ -1313,14 +1325,9 @@ async def get_positions(request: dict):
         return {"success": False, "error": "MT5 not connected", "positions": [], "count": 0}
     
     try:
-        positions = mt5.positions_get()
-        
-        if positions is None:
-            return {
-                "success": True,
-                "positions": [],
-                "count": 0
-            }
+        positions, error = _positions_or_error()
+        if error:
+            return {"success": False, "error": error, "positions": [], "count": 0}
         
         positions_list = []
         for pos in positions:

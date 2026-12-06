@@ -73,7 +73,7 @@ def run_permutation_test(
     n^(1/3) consecutive trades, and compute Sharpe for each sample. Runs keep the losing streaks
     that drawing trades one by one would break up, which made the p-value too kind.
 
-    p_value = fraction of bootstrapped Sharpes <= 0.
+    p_value = (bootstrapped Sharpes <= 0, plus one) / (draws plus one): never 0 from a finite number of draws.
     Interpretation: probability that the strategy Sharpe is NOT above zero.
     A low p_value (< 0.05) means the Sharpe is statistically significant.
 
@@ -99,8 +99,8 @@ def run_permutation_test(
         sample = arr[((starts[:, None] + offsets) % n).ravel()[:n]]  # circular, with replacement
         bootstrap_sharpes[k] = compute_sharpe(sample)
 
-    # p_value: fraction of bootstraps where Sharpe <= 0 (one-sided H0: Sharpe <= 0)
-    p_value = float(np.mean(bootstrap_sharpes <= 0))
+    # one-sided H0: Sharpe <= 0; the +1 counts the observed sample, so p is never 0
+    p_value = float((np.sum(bootstrap_sharpes <= 0) + 1) / (n_permutations + 1))
     return {
         "actual_sharpe": round(actual, 4),
         "p_value": round(p_value, 4),

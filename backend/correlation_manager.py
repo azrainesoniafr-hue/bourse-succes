@@ -396,7 +396,7 @@ class CorrelationManager:
         # trade idea; opposite exposure is a hedge on correlated instruments. FTMO names both.
         for pos in open_positions:
             corr = self.get_correlation(new_symbol, pos.get('symbol', ''))
-            if abs(corr) > 0.70:
+            if abs(corr) >= self.HIGH_CORRELATION_THRESHOLD:   # 0.70 itself blocks, like get_correlated_pairs
                 return {
                     'allowed': False,
                     'reason': f"High correlation with {pos['symbol']} ({corr:.2f})",
