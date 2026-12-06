@@ -248,7 +248,7 @@ def evaluate(rule: str, sym: str) -> dict:
     return dict(rule=rule, sym=sym, **s)
 
 
-def verdicts(rows: list) -> pd.DataFrame:
+def verdicts(rows: list, min_trades=None) -> pd.DataFrame:
     """PLAN.md criteria; Holm step-down over every pair, the ones without trades included."""
     v = pd.DataFrame(rows)
     v["p"] = v["p"].fillna(1.0) if "p" in v else 1.0
@@ -258,7 +258,7 @@ def verdicts(rows: list) -> pd.DataFrame:
         if v.at[idx, "p"] >= 0.05 / (len(v) - rank):
             break
         holm[idx] = True
-    enough = v["n"] >= v["rule"].map(MIN_TRADES)
+    enough = v["n"] >= v["rule"].map(min_trades or MIN_TRADES)
     positive = (v.get("mean_r", 0) > 0) & (v.get("mean_a", 0) > 0) & (v.get("mean_b", 0) > 0) & (v.get("mean_r_cost2", 0) > 0)
     v["verdict"] = np.where(enough & positive & holm, "profitable",
                             np.where(enough & positive, "positive, not proven", "no"))
