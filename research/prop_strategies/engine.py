@@ -198,6 +198,11 @@ def run(m: Market, sig: dict, spread_mult=1.0, slip_mult=1.0, swap=True, delay=0
                     get("exit_at", np.full(n, n, dtype=np.int64)).astype(np.int64),
                     get("exit_long", np.zeros(n, dtype=np.bool_)), get("exit_short", np.zeros(n, dtype=np.bool_)),
                     m.day_id, int(get("max_per_day", 1)), sig["block"] if "block" in sig else m.news_block())
+    return frame(m, res, swap)
+
+
+def frame(m: Market, res, swap=True) -> pd.DataFrame:
+    """One row per trade from a simulator's output arrays, R net of spread, slippage, commission and swap."""
     e, x, d, ep, xp, risk, mae, why = res
     df = pd.DataFrame({"e": e, "x": x, "dir": d, "entry": ep, "exit": xp, "risk": risk, "mae": mae, "why": why})
     if df.empty:
