@@ -160,22 +160,26 @@ def test_lab_resume_goes_on_with_the_tuning_or_drops_a_past_search(monkeypatch):
     assert calls == [] and db.user_settings.docs == []
 
 
-def test_tuning_time_left_from_the_pace_of_this_run(monkeypatch):
+def test_tuning_time_left_strategy_by_strategy_and_the_nightly_pause(monkeypatch):
     from strategy_lab import job
 
     began = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
-    monkeypatch.setattr(job, "_listing", {"at": 1e18, "trials": [40, 60],
-                                          "files": {"RSI": [f"{i:012x}_EURUSD.json" for i in range(130)]}})
+    monkeypatch.setattr(job, "_listing", {"at": 1e18, "trials": {"RSI": [40, 60], "TJR": []},
+                                          "left": {"RSI": 4, "TJR": 2},
+                                          "files": {"RSI": [f"{i:012x}_EURUSD.json" for i in range(30)]}})
     monkeypatch.setattr(job, "_progress", {"running": True, "kind": "tune", "started_at": began,
-                                           "work_started_at": began, "total": 10, "done": 6, "files_at_start": 30,
-                                           "lanes": {0: {"unit": "RSI on EURUSD", "name": "RSI", "symbol": "EURUSD"}}})
-    out = job.progress()
-    assert out["simulations_this_run"] == 100 and out["lanes"][0]["simulations"] == 130
-    # 4 searches left x 50 settings - 130 done on the lane's = 70 settings, at 100 an hour: 42 minutes
-    assert abs(out["seconds_left"] - 70 * 36) <= 40
+                                           "work_started_at": began, "total": 10, "done": 4, "files_at_start": 0,
+                                           "setting_seconds": {"RSI": 30, "BB_SQUEEZE_SCALPING": 1830},
+                                           "lanes": {0: {"unit": "RSI on EURUSD", "name": "RSI", "symbol": "EURUSD"},
+                                                     1: {"unit": "paused while the validation runs"}}})
+    # RSI: 4 searches x 50 settings x 30 s = 6 000 s, less 30 done on the lane's = 5 100 s. TJR, never tuned: 2 x 50
+    # (all strategies' mean) x 930 s (the mean time of those measured) = 93 000 s. Two lanes: 49 050 s
+    assert job.progress()["seconds_left"] == 49_050
+    job._progress["validation_seconds"] = 8 * 3600   # the lanes work the other 16 h of the day
+    assert job.progress()["seconds_left"] == 49_050 * 3 // 2
 
 
-def test_tuning_time_left_before_this_run_has_a_pace(tmp_path, monkeypatch):
+def test_the_time_left_reads_each_strategys_median_and_the_last_validation(tmp_path, monkeypatch):
     import os
     from strategy_lab import job, tune
 
@@ -187,12 +191,27 @@ def test_tuning_time_left_before_this_run_has_a_pace(tmp_path, monkeypatch):
         os.utime(f, (1e9 + t, 1e9 + t))
     assert job._median_setting_seconds() == {"RSI": 1800}
 
-    began = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat(timespec="seconds")
-    monkeypatch.setattr(job, "_listing", {"at": 1e18, "trials": [10], "files": {"RSI": []}})
-    monkeypatch.setattr(job, "_progress", {"running": True, "kind": "tune", "started_at": began,
-                                           "work_started_at": began, "total": 3, "done": 1, "files_at_start": 0,
-                                           "setting_seconds": {"RSI": 1800, "MovingAverage": 30},
-                                           "lanes": {0: {"unit": "RSI on EURUSD", "name": "RSI", "symbol": "EURUSD"},
-                                                     1: {"unit": "TJR on GBPUSD", "name": "TJR", "symbol": "GBPUSD"}}})
-    # 2 searches x 10 settings left, 2 lanes at 30 min a setting (TJR never tuned: as slow as the slowest): 10 h
-    assert job.progress()["seconds_left"] == 20 * 900
+    db = _Db()   # the last full validation, 02:00 to 11:30
+    db.user_settings.docs = [{"key": "validation_last_run", "value": {"started_at": "2026-12-06T02:00:00+00:00",
+                                                                      "ended_at": "2026-12-06T11:30:00+00:00"}}]
+    monkeypatch.setattr(job, "_progress", {})
+    asyncio.run(job._pace_inputs(db))
+    assert job._progress == {"setting_seconds": {"RSI": 1800}, "validation_seconds": 9.5 * 3600}
+
+
+def test_a_full_validation_stops_the_lab_lanes_before_it_counts_memory_and_saves_its_length(engine, monkeypatch):
+    from strategy_lab import job
+    ve, ran, Runner = engine
+    order = []
+    monkeypatch.setattr(job, "release_memory", lambda: order.append("lab lanes stopped"))
+    monkeypatch.setattr(ve.ValidationEngine, "_new_runners",
+                        lambda self, n: order.append("lanes counted") or [Runner()])
+    monkeypatch.setattr(ve, "STRATEGIES", ["A"])
+    monkeypatch.setattr(ve, "SYMBOLS", ["EURUSD"])
+    monkeypatch.setattr(ve, "chalom_pairs", lambda: [])
+    db = _Db()
+    asyncio.run(ve.ValidationEngine().run_all(db))
+    assert order == ["lab lanes stopped", "lanes counted"] and ran == [("A", "EURUSD")]
+    assert [d["key"] for d in db.user_settings.docs] == [ve.LAST_RUN_KEY]   # the run's own state cleared
+    last = db.user_settings.docs[0]["value"]
+    assert last["started_at"] <= last["ended_at"]

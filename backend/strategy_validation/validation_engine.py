@@ -21,6 +21,7 @@ from strategies import StrategyFactory
 PER_TEST_TIMEOUT = 1200
 SLOW_TEST_TIMEOUT = 3600  # SLOW_STRATEGIES, run by name only
 RUN_KEY = "validation_run"            # run_state: the run in progress, so a restart resumes it
+LAST_RUN_KEY = "validation_last_run"  # run_state: start and end of the last full run, for the lab's time left
 RESUME_WITHIN = timedelta(hours=20)  # an older cut run is left to the next nightly one
 
 logger = logging.getLogger("validation_engine")
@@ -360,6 +361,8 @@ class ValidationEngine:
                 ValidationEngine._progress["done"] = ValidationEngine._progress["total"] - len(combos)
                 logger.info(f"[Engine] Resuming the run of {started_at}: {len(combos)} tests left")
             await run_state.save(db, RUN_KEY, {"strategies": strategies, "symbols": symbols, "started_at": started_at})
+            from strategy_lab import job as lab   # its tuning lanes stop now, before the free memory is read: 30 s
+            lab.release_memory()                   # later (its own guard), the nights of 2026-12 ran on 1 lane, ~18 h
             self._runners = self._new_runners(len(sym_list))
             lanes = [[c for c in combos if sym_list.index(c[1]) % len(self._runners) == k]
                      for k in range(len(self._runners))]
@@ -371,6 +374,9 @@ class ValidationEngine:
                 await repo.update_leaderboard_ranks()
             if ValidationEngine._progress["running"]:   # ended by itself (a stop or a shutdown leaves it False)
                 await run_state.clear(db, RUN_KEY)
+                if not strategies and not symbols:   # the nightly run's length: the lab's lanes pause that long
+                    await run_state.save(db, LAST_RUN_KEY, {"started_at": started_at,
+                                                            "ended_at": datetime.now(timezone.utc).isoformat()})
 
         finally:
             ValidationEngine._progress["running"] = False

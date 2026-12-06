@@ -200,15 +200,16 @@ def test_a_tuning_runs_progress_names_each_lane_and_counts_simulations(tmp_path,
         (tmp_path / "RSI" / f"h{i}_EURUSD.json").write_text("[]")
     (tmp_path / "RSI" / "h9_GBPUSD.json").write_text("[]")
     started = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="seconds")
-    monkeypatch.setattr(job, "_listing", {"at": 0.0, "files": {}, "trials": []})   # no listing cached by another test
+    monkeypatch.setattr(job, "_listing", {"at": 0.0, "files": {}, "trials": {}, "left": {}})   # none cached before
     monkeypatch.setattr(tune, "load_store", lambda name: {"symbols": {"EURUSD": {"status": "kept", "trials": 2},
                                                                       "GBPUSD": {"status": "rejected", "trials": 4}}})
     monkeypatch.setattr(job, "_progress", {**job._progress, "running": True, "kind": "tune", "done": 4, "total": 12,
                                             "started_at": started, "work_started_at": started, "files_at_start": 0,
-                                            "names": ["RSI"],
+                                            "names": ["RSI"], "setting_seconds": {"RSI": 600},
+                                            "validation_seconds": None,
                                             "lanes": {0: {"unit": "RSI on EURUSD", "name": "RSI",
                                                           "symbol": "EURUSD", "since": started}}})
     p = job.progress()
     assert p["lanes"][0]["simulations"] == 3 and p["simulations_total"] == 4 and p["simulations_this_run"] == 4
-    # 8 searches left x 3 settings - 3 done on the lane's = 21 settings, at 4 settings in 2 h: about 10.5 h
-    assert 37_500 <= p["seconds_left"] <= 38_100
+    # 16 of the 18 symbols left x 3 settings - 3 done on the lane's = 45 settings at 10 min, one lane: 7.5 h
+    assert p["seconds_left"] == 27_000

@@ -21,7 +21,7 @@ from database import run_state
 from strategies.strategy_factory import StrategyFactory
 from strategy_validation.best_per_symbol import live_available_strategies
 from strategy_validation.validation_engine import (
-    PER_TEST_TIMEOUT, ValidationEngine, _ValidationProcess, lane_count,
+    LAST_RUN_KEY, PER_TEST_TIMEOUT, ValidationEngine, _ValidationProcess, lane_count,
 )
 
 from . import param_search, registry
@@ -39,7 +39,7 @@ ORDER = {"paper": 0, "forward": 1, "validated": 2, "candidate": 3, "to_clarify":
 _progress: Dict[str, Any] = {"running": False, "kind": None, "current": "", "done": 0, "total": 0, "started_at": None,
                              "deadline": None, "finished": [], "errors": []}
 _lanes: List["_LabProcess"] = []
-_listing: Dict[str, Any] = {"at": 0.0, "files": {}, "trials": []}
+_listing: Dict[str, Any] = {"at": 0.0, "files": {}, "trials": {}, "left": {}}
 
 
 def _lab_worker(tasks, results, progress) -> None:
@@ -229,16 +229,19 @@ async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_a
             await asyncio.sleep(60)
         family = await family_p_values(db, disabled_csv) if db is not None else []
         _progress["files_at_start"] = sum(len(v) for v in _saved_simulations(force=True).values())
-        _progress["setting_seconds"] = await asyncio.to_thread(_median_setting_seconds)
+        await _pace_inputs(db)
         _progress["work_started_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         _lanes[:] = [_LabProcess() for _ in range(tune_lanes(len(symbols) or 1))]
         finished = asyncio.Event()
 
         async def guard() -> None:
+            ticks = 0
             while not finished.is_set():
                 if validating():
-                    for p in _lanes:
-                        p.stop()
+                    release_memory()
+                ticks += 1
+                if ticks % 120 == 0:   # hourly: the lanes measure strategies not tuned before
+                    await _pace_inputs(db)
                 await asyncio.sleep(30)
 
         async def lane(proc: _LabProcess) -> None:
@@ -290,6 +293,14 @@ def stop() -> None:
         p.stop()
 
 
+def release_memory() -> None:
+    """A tuning run's lanes stop at once and give their memory back; they resume from their saved simulations once
+    the validation ends. Called by the validation before it reads the free memory for its own lanes."""
+    if _progress.get("kind") == "tune":
+        for p in list(_lanes):
+            p.stop()
+
+
 def is_running() -> bool:
     return bool(_progress["running"])
 
@@ -298,23 +309,28 @@ def _saved_simulations(force: bool = False) -> Dict[str, List[str]]:
     """File names of the saved tuning simulations by strategy, and the settings each finished search tried, read at
     most every LISTING_TTL seconds and with no stat: on the Windows bind mount, 1 088 stats took 2 to 8 s and /status
     held the API that long every 10 s."""
+    from strategy_validation.validation_engine import SYMBOLS
     from . import tune
     if force or time.monotonic() - _listing["at"] > LISTING_TTL:
         root = tune.RUNS_DIR
         dirs = os.listdir(root) if root.exists() else []
         _listing["files"] = {d: os.listdir(root / d) for d in dirs if (root / d).is_dir()}
-        _listing["trials"] = [e["trials"] for n in _progress.get("names") or []
-                              for e in tune.load_store(n)["symbols"].values()
-                              if e.get("status") in tune.DONE and e.get("trials")]
+        _listing["trials"], _listing["left"] = {}, {}
+        for n in _progress.get("names") or []:
+            entries = tune.load_store(n)["symbols"]
+            _listing["trials"][n] = [e["trials"] for e in entries.values()
+                                     if e.get("status") in tune.DONE and e.get("trials")]
+            _listing["left"][n] = sum(entries.get(s, {}).get("status") not in tune.DONE for s in SYMBOLS)
         _listing["at"] = time.monotonic()
     return _listing["files"]
 
 
 def _median_setting_seconds() -> Dict[str, float]:
     """Median time a lane took for one setting, strategy by strategy, from the saved simulations' times (gaps between
-    two settings of the same search; over 4 h is a stop). Read once a run (one stat a file), so the time left shows at
-    once. Per strategy, as they differ 60-fold: RSI or MovingAverage about 35 s a setting, BB_SQUEEZE_SCALPING or
-    CHOON_SCALP 30 to 36 min (2026-12-05); one median for all said 53 s while every lane was on a slow one."""
+    two settings of the same search; over 4 h is a stop). Read at the start of a run and hourly (one stat a file), so
+    the time left shows at once. Per strategy, as they differ 60-fold: RSI or MovingAverage about 35 s a setting,
+    BB_SQUEEZE_SCALPING or CHOON_SCALP 30 to 36 min (2026-12-05); one median for all said 53 s while every lane was
+    on a slow one."""
     from . import tune
     root, out = tune.RUNS_DIR, {}
     for d in (os.listdir(root) if root.exists() else []):
@@ -330,26 +346,37 @@ def _median_setting_seconds() -> Dict[str, float]:
     return out
 
 
+async def _pace_inputs(db) -> None:
+    """What the time left reads: each strategy's median time a setting, and how long the last full validation took
+    (the lanes pause while it runs). At the start of a run, then hourly."""
+    _progress["setting_seconds"] = await asyncio.to_thread(_median_setting_seconds)
+    try:
+        last = await run_state.load(db, LAST_RUN_KEY)
+    except Exception as exc:   # the guard calling this hourly must go on pausing the lanes
+        logger.warning(f"[Lab] last validation's length not read: {exc!r}")
+        last = None
+    if last:
+        _progress["validation_seconds"] = (datetime.fromisoformat(last["ended_at"])
+                                           - datetime.fromisoformat(last["started_at"])).total_seconds()
+
+
 def _seconds_left(out: Dict[str, Any]) -> Optional[int]:
-    """Settings still to simulate (what a finished search tried on average, times the searches left, less what the
-    lanes did on theirs) over the pace: this run's once it has saved 3 settings in 5 min or more, before that each
-    lane at its strategy's median time a setting. Rough: a slow strategy's settings take longer, and a pause for the
-    validation slows the pace."""
-    if not out["running"] or not out.get("work_started_at") or not _listing["trials"]:
+    """Time until the tuning ends, rough. Each search left costs its strategy's mean settings a search (all strategies'
+    mean before one has finished) times its median time a setting, less what the lanes did on theirs; the lanes
+    share it; and each day the nightly validation takes its last length off. Strategies differ 60-fold, so not the
+    lanes' pace of the moment: on slow strategies it said 186 days (2026-12-06). A strategy not measured yet counts
+    at the mean of those measured (as the slowest, the first estimate was about 4 times too long); a lane measures
+    it after 2 settings, read within the hour."""
+    known, trials = out.get("setting_seconds") or {}, _listing["trials"]
+    every = [t for v in trials.values() for t in v]
+    if not out["running"] or not out.get("lanes") or not known or not every:
         return None
-    elapsed = datetime.now(timezone.utc).timestamp() - datetime.fromisoformat(out["work_started_at"]).timestamp()
-    lanes = len(out.get("lanes") or {})
-    if elapsed >= 300 and out["simulations_this_run"] >= 3:
-        pace = out["simulations_this_run"] / elapsed
-    elif out.get("setting_seconds") and lanes:
-        known = out["setting_seconds"]
-        slowest = max(known.values())   # a strategy never tuned yet: as slow as the slowest seen, never too short
-        pace = sum(1 / known.get(v.get("name"), slowest) for v in out["lanes"].values())
-    else:
-        return None
-    mean_trials = sum(_listing["trials"]) / len(_listing["trials"])
-    left = (out["total"] - out["done"]) * mean_trials - sum(v.get("simulations", 0) for v in out["lanes"].values())
-    return int(max(left, 0.0) / pace)
+    typical = sum(known.values()) / len(known)
+    mean = lambda v: sum(v) / len(v)   # noqa: E731
+    work = sum(left * mean(trials.get(n) or every) * known.get(n, typical) for n, left in _listing["left"].items())
+    work -= sum(v.get("simulations", 0) * known.get(v["name"], typical) for v in out["lanes"].values() if "name" in v)
+    night = min(out.get("validation_seconds") or 0.0, 20 * 3600.0)
+    return int(max(work, 0.0) / len(out["lanes"]) * 86400 / (86400 - night))
 
 
 def progress() -> Dict[str, Any]:
