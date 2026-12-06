@@ -9,8 +9,9 @@
    better setting, keep the sheet's" is a valid result.
 3. Rejected when (judge): a test window under 30 trades; a market under 30 test trades; the test record not above 0
    with a bootstrap p under 0.05; profitable on fewer than 2 markets or 2 years; not above 0 with costs x1.5; a
-   Deflated Sharpe under the validator's threshold counting every trial ever made; the setting kept on the whole
-   period not on a plateau; its p-value dropped by Benjamini-Hochberg among every lab trial and the pairs
+   Deflated Sharpe under the validator's threshold counting every trial ever made; the best setting of half the
+   weeks losing on the other half too often (MAX_BEST_LOSES); the setting kept on the whole period not on a plateau;
+   its p-value dropped by Benjamini-Hochberg among every lab trial and the pairs
    best_per_symbol picks from. Then (run): random entries, the validator's control, reach the result on all but
    one market or more.
 4. Last, once per strategy and never again: the final period, HOLDOUT_START to FORWARD_START.
@@ -30,7 +31,9 @@ from backtesting.engine import commission_per_lot
 from strategy_validation import optimizer
 from strategy_validation.data_loader import CSVDataLoader
 from strategy_validation.forward_test import FORWARD_START
-from strategy_validation.performance_calculator import N_PERMUTATIONS_DEFAULT, deflated_sharpe, run_permutation_test
+from strategy_validation.performance_calculator import (
+    N_PERMUTATIONS_DEFAULT, compute_pbo, deflated_sharpe, run_permutation_test,
+)
 from strategy_validation.validator import (
     _DEFAULT_SPEC, _SYMBOL_SPECS, INITIAL_CAPITAL, THRESHOLD_DEFLATED_SHARPE, StrategyValidator, validation_trials,
 )
@@ -48,6 +51,10 @@ PLATEAU = 0.8
 P_MAX = 0.05
 BH_Q = 0.10
 MIN_GOOD = 2             # profitable markets, profitable years, markets where random entries fall short
+# compute_pbo's splits (audit 2026-12-06 §3, owner 2026-12-06): refused when the best setting of half the weeks loses
+# money on the other half in more than this share of them. Not the PBO itself: on a plateau of equal settings it is a
+# coin toss (0.30, 0.53, 0.80 on the tests' steady +0.5 % edge, seeds 1-3; this share 0.00 there, 0.995+ without edge).
+MAX_BEST_LOSES = 0.5
 COLUMNS = ["config", "symbol", "entry", "exit", "ret", "stress"]
 
 
@@ -198,6 +205,26 @@ def _r(x: Any) -> Optional[float]:
     return round(float(x), 5) if x is not None and np.isfinite(x) else None
 
 
+def pbo(trades: pd.DataFrame, configs: Sequence[str]) -> Dict[str, Any]:
+    """compute_pbo of the settings tried on their weekly returns (% of capital), markets pooled. A setting without a
+    trade counts as a flat line. Its pbo and best_loses_out_of_sample are None when it cannot be measured (one
+    setting, or too few weeks)."""
+    if trades.empty:
+        return {"pbo": None, "best_loses_out_of_sample": None}
+    week = trades["exit"].dt.tz_convert(None).dt.to_period("W")
+    weekly = trades.assign(week=week).pivot_table(index="week", columns="config", values="ret", aggfunc="sum",
+                                                  fill_value=0.0)
+    return compute_pbo(weekly.reindex(columns=list(configs), fill_value=0.0).to_numpy())
+
+
+def overfit_reason(result: Dict[str, Any], settings_tried: int) -> Optional[str]:
+    loses = result.get("best_loses_out_of_sample")
+    if loses is None or loses <= MAX_BEST_LOSES:
+        return None
+    return (f"the best of {settings_tried} settings on half the weeks loses on the other half in {loses:.0%} of the "
+            f"splits (needs {MAX_BEST_LOSES:.0%} or less; PBO {result.get('pbo')})")
+
+
 def _p(returns: Sequence[float]) -> float:
     """The validator's bootstrap p as (hits + 1) / (draws + 1): its own share can be 0, which BH would always keep."""
     if len(returns) < 2:
@@ -242,6 +269,9 @@ def judge(trades: pd.DataFrame, sheet: Dict[str, Any], prior_trials: int, family
     dsr = float(deflated_sharpe(oos["ret"].tolist(), total_trials)) if len(oos) >= MIN_TRADES else 0.0
     if dsr < THRESHOLD_DEFLATED_SHARPE:
         reasons.append(f"Deflated Sharpe {dsr:.3f} at {total_trials} trials (needs {THRESHOLD_DEFLATED_SHARPE})")
+    overfit = pbo(trades, [key(s) for s in all_settings])
+    if why := overfit_reason(overfit, len(all_settings)):
+        reasons.append(why)
 
     final, plateau = choose(trades, near, pd.Series(True, index=trades.index), default)
     if not plateau:
@@ -256,7 +286,9 @@ def judge(trades: pd.DataFrame, sheet: Dict[str, Any], prior_trials: int, family
         "reasons": reasons, "final": final, "kept_default": final == default, "plateau": plateau,
         "windows": windows, "trials": trials, "total_trials": total_trials, "p_values": p_values,
         "oos": {"trades": int(len(oos)), "mean_pct": _r(mean), "p_value": round(p, 4), "stress_mean_pct": _r(stress),
-                "deflated_sharpe": round(dsr, 4), "good_markets": good_symbols, "good_years": good_years,
+                "deflated_sharpe": round(dsr, 4), "pbo": overfit.get("pbo"),
+                "best_loses_out_of_sample": overfit.get("best_loses_out_of_sample"),
+                "good_markets": good_symbols, "good_years": good_years,
                 "by_market": {s: [int(r["size"]), _r(r["mean"])] for s, r in by_symbol.iterrows()},
                 "by_year": {str(y): [int(r["size"]), _r(r["mean"])] for y, r in by_year.iterrows()}},
     }

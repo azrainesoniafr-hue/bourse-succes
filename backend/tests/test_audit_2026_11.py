@@ -3217,12 +3217,14 @@ def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothin
     calls = []
     passing = {"years_positive_share": 1.0, "without_best5_pnl": 1.0, "random_entries_p_value": 0.01,
                "exits_20pct_positive_share": 1.0}
+    safe = {"p_breach": 0.01, "max_dd_pct": {"p99": 5.0}}
 
-    def run_with(controls, shuffled):
+    def run_with(controls, shuffled, ftmo=safe):
         with pytest.MonkeyPatch.context() as mp:
             if controls is not None:
                 mp.setattr(StrategyValidator, "_trade_controls", staticmethod(lambda *a: dict(controls)))
             mp.setattr(StrategyValidator, "_shuffled_prices", lambda self, *a: calls.append(a) or shuffled)
+            mp.setattr(StrategyValidator, "_ftmo_paths", staticmethod(lambda *a: dict(ftmo)))
             return _validate_with_trades(strong)["tests"]
 
     alone = run_with(None, 0.5)   # stops on the entry: no replay, so random entries cannot pass
@@ -3230,6 +3232,11 @@ def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothin
     assert not alone["approved"] and calls == []
     assert not run_with({**passing, "without_best5_pnl": -1.0}, 0.5)["approved"] and calls == []
     assert run_with(passing, 0.5)["approved"] and len(calls) == 1
+    # the FTMO Monte Carlo: breaks the account too often, too deep a drawdown, or not computed
+    assert not run_with(passing, 0.5, {**safe, "p_breach": 0.05})["approved"]
+    assert not run_with(passing, 0.5, {**safe, "max_dd_pct": {"p99": 8.0}})["approved"]
+    assert not run_with(passing, 0.5, {"paths": 0, "days": 12})["approved"]
+    assert len(calls) == 1                                  # refused before the shuffled prices
     assert not run_with(passing, 0.01)["approved"]          # gains on shuffled prices: something looks ahead
     assert run_with(passing, None)["shuffled_prices_p_value"] is None
     assert not run_with(passing, None)["approved"]          # not run: not approved

@@ -62,6 +62,23 @@ def test_each_rule_rejects_on_its_own(edge, kwargs, why):
     assert why in _reasons(_judge(_synthetic(edge, **kwargs)))
 
 
+def test_a_setting_chosen_on_half_the_weeks_that_loses_on_the_other_half_is_refused():
+    weeks = pd.date_range("2021-01-04", periods=64, freq="W-MON", tz="UTC")
+    r = np.random.default_rng(5).normal(0, 1, 64)
+    r -= r.mean()   # b mirrors a and both sum to 0: whichever wins one half loses the other
+    trades = pd.DataFrame([[c, "EURUSD", t, t, s * x, s * x] for c, s in (("a", 1), ("b", -1)) for t, x in zip(weeks, r)],
+                          columns=ps.COLUMNS)
+    got = ps.pbo(trades, ["a", "b", "never_traded"])
+    assert got["trials"] == 3 and got["best_loses_out_of_sample"] == 1.0
+    assert "loses on the other half in 100%" in ps.overfit_reason(got, 3)
+    assert ps.pbo(trades[trades["config"] == "a"], ["a"])["pbo"] is None             # one setting: nothing chosen
+    assert ps.overfit_reason(ps.pbo(trades.iloc[:0], ["a", "b"]), 2) is None
+    # a steady edge shared by every setting passes, whatever its PBO (a coin toss among equal settings)
+    steady = _judge(_synthetic(lambda s, sym, t: 0.5))["oos"]
+    assert steady["best_loses_out_of_sample"] == 0.0 and steady["pbo"] is not None
+    assert "loses on the other half" in _reasons(_judge(_synthetic(lambda s, sym, t: -0.05)))
+
+
 def test_a_lone_peak_is_never_chosen_and_the_sheet_setting_stays():
     peak = {"target_atr": 1.5, "trend_n": 40.0}
     verdict = _judge(_synthetic(lambda s, sym, t: 2.0 if s == peak else -0.2))

@@ -7,7 +7,7 @@ Tests:
   3. Walk-Forward Test          — 3-month train + 1-month OOS, rolling by 1 month
   4. Walk-Forward Permutation   — permutation on each OOS period
 Controls (_trade_controls, _shuffled_prices): years, without the 5 best trades, random entries, stop and target
-±20 %, and shuffled prices for a pair that passes everything else.
+±20 %, the FTMO Monte Carlo (_ftmo_paths), and shuffled prices for a pair that passes everything else.
 Information only (_optimise): the entry, stop and target optimiser of research/optimizer/PLAN.md on the same trades.
 
 Calls strategy.analyze(df, index, indicators, **kwargs) exactly as
@@ -29,7 +29,7 @@ from strategies.base_strategy import BaseStrategy
 from config.ftmo_rules import build_rules, pre_close_block, utc_day
 from config.risk_config import M15_RISK_DRAWDOWN_PCT, M15_RISK_NORMAL_PCT
 from config.settings import get_settings
-from optimization.monte_carlo import MonteCarloSimulator
+from optimization.monte_carlo import MonteCarloSimulator, ftmo_risk_paths
 from backtesting.engine import (
     DEFAULT_EXECUTION,
     MAX_COST_SHARE_OF_STOP,
@@ -108,6 +108,11 @@ THRESHOLD_YEARS_POSITIVE = 0.6    # share of the years with 10 trades or more wh
 THRESHOLD_RANDOM_P = 0.05         # random entries: same clock time, direction, stop, target and costs
 THRESHOLD_EXITS_POSITIVE = 0.75   # stop and target 20 % nearer or further: 3 replays of 4 still positive
 THRESHOLD_SHUFFLED_P = 0.05       # on shuffled prices the strategy must not gain significantly (a look-ahead would)
+# FTMO Monte Carlo (optimization.monte_carlo.ftmo_risk_paths, live sizing, +10 % target), audit 2026-12-06 §3, owner
+# 2026-12-06: the challenge fails in under 5 % of the paths and the 99th-percentile drawdown stays under 8 %.
+THRESHOLD_FTMO_BREACH = 0.05
+THRESHOLD_FTMO_DD_P99 = 8.0
+FTMO_PATHS = 2_000                # 5 000 in the audit; 2 000 keeps the draw table small in a lane (RAM is the limit)
 RANDOM_DRAWS = 200
 SHUFFLED_YEARS = 2                # simulated after one year of shuffled warm-up
 OPTIMISER_RESERVE = 120           # s left before the limit to start it: it took 5 s at most on 2 500 trades (2026-11-27)
@@ -275,6 +280,7 @@ class StrategyValidator:
         curve_step = max(1, math.ceil(len(is_metrics["equity_curve"]) / 500))
 
         controls = self._trade_controls(is_trades, df_m15, symbol)
+        ftmo_paths = self._ftmo_paths(is_trades, symbol)
         approved = (
             is_metrics["sharpe"] >= THRESHOLD_IS_SHARPE
             and is_perm["p_value"] < THRESHOLD_IS_PVALUE
@@ -285,6 +291,9 @@ class StrategyValidator:
             and controls["without_best5_pnl"] > 0
             and controls["random_entries_p_value"] < THRESHOLD_RANDOM_P
             and controls["exits_20pct_positive_share"] >= THRESHOLD_EXITS_POSITIVE
+            # under 20 trading days, or an error, gives no p_breach: not approved
+            and ftmo_paths.get("p_breach", 1.0) < THRESHOLD_FTMO_BREACH
+            and (ftmo_paths.get("max_dd_pct") or {}).get("p99", 100.0) < THRESHOLD_FTMO_DD_P99
         )
         # A whole simulation more: only for a pair nothing else rejects, as it cannot change any other verdict.
         controls["shuffled_prices_p_value"] = None
@@ -338,6 +347,7 @@ class StrategyValidator:
             "equity_curve": is_metrics["equity_curve"][::curve_step],
             "equity_curve_step": curve_step,
             "monte_carlo": monte_carlo,
+            "ftmo_risk_paths": ftmo_paths,   # read by the approval rule
             # Information only: the approval rule above does not read these either.
             "stress_costs": self._stress_costs(is_trades, symbol, is_years),
             "ftmo_challenge": self._ftmo_attempts(is_trades, symbol, df_m15),
@@ -1235,6 +1245,24 @@ class StrategyValidator:
         except Exception as exc:  # information only: it must not cost the validation
             logger.warning(f"[Validator] FTMO attempts not computed for {symbol}: {exc}")
             return {"attempts": 0, "error": str(exc)[:120]}
+
+    @staticmethod
+    def _ftmo_paths(trades: List[Dict[str, Any]], symbol: str) -> Dict[str, Any]:
+        """ftmo_risk_paths on each trade's R (net P&L over the dollars at its first stop), booked on its exit day as
+        FTMO counts it: server clock - 1 h, like research/audit_2026_12_06/mc_ftmo.py."""
+        try:
+            spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
+            day_r: Dict[Any, List[float]] = {}
+            for t in sorted(trades, key=lambda t: t["exit_time"]):
+                stop = abs(float(t["entry_price"]) - float(t.get("initial_stop", t["stop_loss"])))
+                risk = stop / spec["pip"] * spec["pip_val"] * float(t["lot_size"])
+                if risk > 0:
+                    day = (pd.Timestamp(t["exit_time"]) - pd.Timedelta(hours=1)).date()
+                    day_r.setdefault(day, []).append(float(t["pnl"]) / risk)
+            return ftmo_risk_paths(list(day_r.values()), n_paths=FTMO_PATHS, target_pct=10.0)
+        except Exception as exc:   # a gate: the pair stays unapproved, the rest of the result is kept
+            logger.warning(f"[Validator] FTMO Monte Carlo not computed for {symbol}: {exc!r}")
+            return {"paths": 0, "error": repr(exc)[:200]}
 
     def _calc_pnl(
         self,

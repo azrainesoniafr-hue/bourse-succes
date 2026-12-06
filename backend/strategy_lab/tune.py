@@ -16,7 +16,8 @@ For each symbol (owner's rules of 2026-12-02):
 2. Walk-forward: the same search on each 24-month window alone, its setting traded on the next 6 months.
 3. Rejected unless: MIN_TRADES test trades or more; profitable in 2 years or more; a mean above 0 with a bootstrap
    p under 0.05 and above the file's own setting on the same months; above 0 with costs x1.5; a Deflated Sharpe at
-   every trial ever made; the kept setting on a plateau (every neighbour at PLATEAU of it); its p kept by
+   every trial ever made; the best setting of half the weeks not losing on the other half too often
+   (param_search.MAX_BEST_LOSES); the kept setting on a plateau (every neighbour at PLATEAU of it); its p kept by
    Benjamini-Hochberg among every lab trial and the pairs best_per_symbol picks from; random entries beaten (the
    validator's control).
 4. The final period, once per strategy and symbol; then the copy.
@@ -414,6 +415,10 @@ def run_unit(name: str, symbol: str, family: List[float]) -> Dict[str, Any]:
             reasons.append(f"with costs x{optimizer.COST_STRESS}: {param_search._r(stress)} % a trade")
         if dsr < THRESHOLD_DEFLATED_SHARPE:
             reasons.append(f"Deflated Sharpe {dsr:.3f} at {total_trials} trials")
+        overfit = param_search.pbo(
+            pd.concat([trades(validator, name, s, symbol).assign(config=fp) for fp, s in seen.items()]), list(seen))
+        if why := param_search.overfit_reason(overfit, len(seen)):
+            reasons.append(why)
         best = _mean(evaluate(final), everything(evaluate(final)))
         weak = [key(nb) for nb in _neighbours(final, ax)
                 if not _mean(evaluate(nb), everything(evaluate(nb))) >= param_search.PLATEAU * best]
@@ -442,7 +447,9 @@ def run_unit(name: str, symbol: str, family: List[float]) -> Dict[str, Any]:
         details.update({"windows": windows, "p_values": p_values, "total_trials": total_trials,
                         "oos": {"trades": int(len(oos)), "mean_pct": param_search._r(mean), "p_value": round(p, 4),
                                 "own_mean_pct": param_search._r(own_mean), "stress_mean_pct": param_search._r(stress),
-                                "deflated_sharpe": round(dsr, 4), "good_years": good_years}})
+                                "deflated_sharpe": round(dsr, 4), "pbo": overfit.get("pbo"),
+                                "best_loses_out_of_sample": overfit.get("best_loses_out_of_sample"),
+                                "good_years": good_years}})
         if reasons:
             status, text = "rejected", "; ".join(reasons)
         else:

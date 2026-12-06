@@ -30,3 +30,25 @@ def test_percentiles_are_ordered_and_reproducible():
     dd = a["max_dd_pct"]
     assert 0 < dd["p50"] <= dd["p95"] <= dd["p99"]
     assert ftmo_risk_paths(days[:10])["paths"] == 0
+
+
+def test_validator_feeds_r_at_the_first_stop_by_ftmo_day(monkeypatch):
+    import pandas as pd
+    import strategy_validation.validator as v
+
+    seen = {}
+    monkeypatch.setattr(v, "ftmo_risk_paths", lambda day_r, **kw: seen.update(day_r=day_r, **kw) or {"p_breach": 0.0})
+    spec = v._SYMBOL_SPECS["EURUSD"]
+    risk = 10 * spec["pip_val"] * 0.5   # 10 pips at 0.5 lot
+
+    def trade(server_time, r, stop=10):
+        return {"exit_time": pd.Timestamp(server_time, tz="UTC"), "entry_price": 1.1, "stop_loss": 1.1,   # at break-even
+                "initial_stop": 1.1 - stop * spec["pip"], "lot_size": 0.5, "pnl": r * risk}
+
+    trades = [trade("2024-03-05 00:30", 2.0), trade("2024-03-04 12:00", -1.0), trade("2024-03-05 01:30", 0.5),
+              trade("2024-03-05 02:00", 9.0, stop=0)]   # no stop: no R, left out
+    assert v.StrategyValidator._ftmo_paths(trades, "EURUSD") == {"p_breach": 0.0}
+    # 00:30 server is 23:30 the day before on FTMO's clock (CE(S)T = server - 1 h)
+    assert [[round(r, 9) for r in day] for day in seen["day_r"]] == [[-1.0, 2.0], [0.5]]
+    assert seen["target_pct"] == 10.0 and seen["n_paths"] == v.FTMO_PATHS
+    assert v.StrategyValidator._ftmo_paths([{"pnl": 1.0}], "EURUSD")["paths"] == 0   # unreadable trade: fails closed
