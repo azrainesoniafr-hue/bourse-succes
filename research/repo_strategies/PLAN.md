@@ -10,13 +10,14 @@ validator's rules, paper or live.
 | Repo | Rules it ships | Status in this repo |
 |---|---|---|
 | backtrader, zipline, bt, vectorbt, nautilus, lean (examples) | SMA cross, RSI, Bollinger, MACD, Donchian, pairs | already tested: census `research/prop_strategies/results/strategy_census.md` (58 rules), EMA crosses, Donchian, RSI(2), Bollinger MR, TTM squeeze |
-| QuantConnect Lean alphas | generic families (EMA cross, RSI, MACD, pairs, mean reversion) | same families, already tested |
+| QuantConnect Lean alphas | generic families (EMA cross, RSI, MACD, pairs, mean reversion) | same families tested, not each rule |
 | pysystemtrade (Carver) | EWMAC trend, carry, rel_mom, cs_mr | trend + carry tested (census #27/#28); rel_mom / cs_mr are continuous forecasts across instruments, not SL/TP trades: not codable for this bot |
 | Oil Money (je-suis-tm) | NOK / CAD vs oil regression | author's own result negative on CAD, model broke in 2017 on NOK; no NOK here: not retested |
-| je-suis-tm quant-trading | MACD, Dual Thrust, Parabolic SAR, Heikin-Ashi, London breakout, pairs, RSI pattern, Bollinger W | census #24, #16, #26, #29, London breakout, #49; all rejected |
+| je-suis-tm quant-trading | MACD, Dual Thrust, Parabolic SAR, Heikin-Ashi, London breakout, pairs, RSI pattern, Bollinger W, Awesome Oscillator, Shooting Star | London breakout and pairs (#49) tested; MACD #24, Dual Thrust #16, Parabolic SAR #26, Heikin-Ashi #29 were NOT tested: the census marks them covered by a tested sibling (#20, #15, #23); RSI pattern, Bollinger W, Awesome Oscillator, Shooting Star never tested (correction of 2026-12-06, after the owner asked) |
 | freqtrade-strategies | crypto 5-min indicator mixes | crypto exchanges only, several hundred variants: not retested (one BTC CFD here) |
 | **vn.py CTA (vnpy_ctastrategy/strategies)** | **AtrRsi, BollChannel, KingKeltner** | **never tested here: this study** |
-| vn.py CTA others | DualThrust, Turtle, DoubleMa, MultiTimeframe | Dual Thrust #16, Turtle (social R3), MA crosses: already tested |
+| tqsdk-python examples | Aroon, CCI, CMO, Keltner, Qstick, RSI, TRIX, Aberration, Dual Thrust, Escalator, Fairy four price, fractal trend, Hull, momentum, pivot points, R-Breaker (x2), Turtle, Vortex, VWAP, volume-price, z-score, Kalman pairs, random forest, Chinese futures spreads | not read before 2026-12-06's correction; none tested except Turtle and pairs |
+| vn.py CTA others | DualThrust, Turtle, DoubleMa, MultiTimeframe, MultiSignal | Turtle (social R3) and MA crosses tested; Dual Thrust only covered by #15; MultiTimeframe (RSI + 15-min MA trend) and MultiSignal never tested (correction of 2026-12-06) |
 
 ## The three rules (vn.py defaults, set on Chinese futures: FTMO data is out-of-sample for them)
 
