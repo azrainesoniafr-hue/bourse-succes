@@ -20,7 +20,9 @@ isolé (`--network none`, `USE_REAL_MT5=false`, 1-1,5 Go) : 62 + 272 (1 ignoré)
 sont appliqués** (détail au §4), branche `audit/p2-p10` : validateur, `BacktestEngine`, paper, live
 (`trade_executor`), contrôle quotidien, enregistrement des validations. Aucun fichier de stratégie touché. Ils changent
 les trades pris (P2, P3), les coûts du backtest (P6) et les approbations (P8) : actifs seulement au redémarrage du
-backend, après la fin de la validation en cours pour ne pas mélanger deux règles dans une même nuit. Tests en conteneur isolé : 628 réussis, 1 ignoré.
+backend. Sur accord du propriétaire (« Oui, maintenant »), branche fusionnée (3ffb8f1) et backend redémarré à
+19:10 UTC : actifs depuis. Les 123 tests restants de la validation en cours tournent avec les nouvelles règles ; celle
+de 02:00 UTC refait tout. Tests en conteneur isolé : 628 réussis, 1 ignoré.
 Mesure de P3 sur le paper réel (4 475 trades ouverts depuis le 7 novembre) : 52 % auraient été refusés ; ils
 totalisaient −6 821 $, ceux gardés +5 487 $ (un mois, et les comptes SMC prennent les mêmes trades).
 
@@ -179,7 +181,7 @@ Sources : uniquement des fils retournés par Agent-Reach le 2026-12-06 (liens au
 
 Ordre = impact sur le P&L, puis risque. **Tout est appliqué** : P1, P5, P7, P9 et le Monte Carlo (commit 8a82dab,
 actifs depuis les redémarrages de 18:18 UTC), puis P2, P3, P4, P6, P8, P10 sur demande du propriétaire (« oui ajoute
-les toutes », 2026-12-06), branche `audit/p2-p10`, actifs au prochain redémarrage du backend. P0 reste une décision.
+les toutes », 2026-12-06), commit 3ffb8f1, actifs depuis le redémarrage du backend de 19:10 UTC. P0 reste une décision.
 
 **P0 — Décision, pas de code (impact n° 1, mesuré).** Aucune stratégie n'a d'avantage prouvé : le live ne
 devrait trader que des paires approuvées par le validateur, et il n'y en a aucune. Garder le paper et le forward.
