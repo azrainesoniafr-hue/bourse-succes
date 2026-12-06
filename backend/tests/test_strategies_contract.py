@@ -154,6 +154,83 @@ def replay(name, symbol=None, when=None):
     return seen["signal"], seen["again"]
 
 
+def answers(validator, name, symbol, when, last, future):
+    """Every answer of `name` from the start of `when`'s day to `last`, through the validator's own loop on
+    `validator`'s bars, the M15 window followed by `future`. Same start, same state: only later data differs."""
+    bars = validator.loader.load(symbol, "M15")
+    signal_bar = pd.Timestamp(when, tz="UTC")
+    window = pd.concat([bars.iloc[bars.index.searchsorted(FIRST_BAR): bars.index.get_loc(last) + 1], future])
+    start = window.index.get_loc(signal_bar) if name == "MACRO_NEWS_SNIPER" else \
+        int(window.index.searchsorted(signal_bar.normalize()))
+    extra = news_of(name, when)
+    strategy = StrategyFactory.create(strategy_name=name, symbol=symbol, timeframe=15, parameters={"risk_per_trade": 0.5})
+    analyze, got = strategy.analyze, {}
+
+    def spy(**kwargs):
+        stamp = kwargs["df"].index[-1]
+        out = analyze(**({**kwargs, **extra} if stamp == signal_bar else kwargs))
+        if stamp <= last:
+            got[stamp] = (getattr(out.signal, "value", out.signal), out.entry_price, out.stop_loss, out.take_profit)
+        return out
+
+    strategy.analyze = spy
+    # columns are computed on the whole window, the loop stops after `last` (and its fill bar)
+    validator._simulate(strategy=strategy, df_m15=window, strategy_name=name, symbol=symbol, start_idx=start,
+                        end_idx=window.index.get_loc(last) + 2,
+                        runtime_context=validator._load_runtime_context(name, symbol))
+    return got
+
+
+def _same(a, b):
+    return a[0] == b[0] and all(x == y or (x is not None and y is not None and math.isclose(x, y, rel_tol=1e-9))
+                                for x, y in zip(a[1:], b[1:]))
+
+
+def later_bar_reads(name):
+    """freqtrade's lookahead-analysis, here: the day replayed with the bars running 5 days on, and again with every
+    symbol and timeframe cut after the bar (CutLoader) and the next M15 bar flat. Columns, models and series computed
+    once on the whole frame must give the same answers on the cut one: at the signal bar, and an hour before it.
+    Returns the answers that differ."""
+    from strategy_lab.param_search import CutLoader
+
+    symbol, when = SIGNAL_BARS[name]
+    bars = VALIDATOR.loader.load(symbol, "M15")
+    if bars is None or bars.empty:
+        pytest.skip(f"no backtest data for {symbol}")
+    signal_bar = pd.Timestamp(when, tz="UTC")
+    after = bars.iloc[bars.index.get_loc(signal_bar) + 1:]
+    full = answers(VALIDATOR, name, symbol, when, signal_bar, after[after.index < signal_bar + pd.Timedelta(days=5)])
+    cuts = [signal_bar] + [t for t in (signal_bar - pd.Timedelta(hours=1),)
+                           if t >= signal_bar.normalize() and t in bars.index and name != "MACRO_NEWS_SNIPER"]
+    differ = {}
+    for last in cuts:
+        step = pd.Timedelta(minutes=15)
+        flat = bars.loc[[last]].assign(open=bars.at[last, "close"], high=bars.at[last, "close"],
+                                       low=bars.at[last, "close"])
+        flat.index = flat.index + step
+        cut = answers(StrategyValidator(CutLoader(last + step)), name, symbol, when, last, flat)
+        assert (last in cut) == (last in full) and signal_bar in full, f"{name} was not asked at {last}"
+        differ.update({t: (full[t], cut[t]) for t in cut if t in full and not _same(full[t], cut[t])})
+    return differ
+
+
+@pytest.mark.parametrize("name", sorted(SIGNAL_BARS))
+def test_no_answer_reads_a_later_bar(name):
+    differ = later_bar_reads(name)
+    assert not differ, f"{name}: answers change when later bars are removed: {differ}"
+
+
+def test_the_check_sees_a_column_that_reads_four_bars_ahead(monkeypatch):
+    real = StrategyValidator._ensure_indicator_columns
+
+    def leaking(df):
+        out = real(df)
+        return out if out is None or "atr" not in out.columns else out.assign(atr=out["atr"].shift(-4))
+
+    monkeypatch.setattr(StrategyValidator, "_ensure_indicator_columns", staticmethod(leaking))
+    assert later_bar_reads("RSI")   # RSI sizes its stop on the atr column when it has one
+
+
 def test_every_registered_strategy_is_covered():
     assert set(StrategyFactory.list_strategies()) == set(SIGNAL_BARS) | M1_ONLY
 
