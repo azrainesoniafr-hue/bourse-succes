@@ -64,6 +64,23 @@ Readings fixed here, where vn.py does not say or cannot apply:
 - **Live:** neither the bot's live engine nor paper moves a stop after entry. A rule that passes would need that
   first; nothing is wired to the bot by this study.
 
-## Results
+## Results (run once, 2026-12-06, after commit 1855f14; verdicts in `results/verdicts.csv`)
 
-(written after the single run)
+**0 of 54 pairs profitable.** 1 pair "positive, not proven": ATR_RSI on USDJPY, 863 trades, +0.046 R
+(t 1.24, p 0.11; A +0.072, B +0.022, costs x2 +0.038): a yen pair that trended for six years, far from Holm's
+first threshold (p 0.0009).
+
+| Rule | Negative symbols | Mean R (18 symbols) | Before spread and slippage* | Best symbol |
+|---|---|---|---|---|
+| ATR_RSI (M1) | 16 / 18 | -0.085 | -0.034 | USDJPY +0.046 (t 1.24) |
+| BOLL_CHANNEL (M15) | 15 / 18 | -0.080 | -0.021 | USDJPY +0.005, US30 +0.005, US100 +0.001 |
+| KING_KELTNER (M5) | 17 / 18 | -0.092 | -0.042 | USDJPY +0.013 (t 0.34) |
+
+\* 2 x mean R - mean R with costs x2 (spread and slippage scale linearly). Even without them, the three rules
+lose on average; the few symbols above zero before costs are the yen crosses and US indices, the markets that
+drifted over the window (same pattern as every earlier study).
+
+- Stops are what the rule says: the first stop sits at a median 0.79-0.87 % of the price.
+- XAGUSD, USOIL, UKOIL, BTCUSD lose about -0.3 R per trade on 10 000-18 000 trades: a 0.8 % stop is about an
+  hour of their noise on M1/M5 (median hold 1 h, 24-26 % winners), so the rule pays the spread over and over.
+- No rule is retuned or rerun: the defaults were the test.
