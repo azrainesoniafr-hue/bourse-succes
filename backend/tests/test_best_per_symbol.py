@@ -8,7 +8,7 @@ from strategy_validation.best_per_symbol import MIN_TRADES, best_per_symbol
 from test_audit_2026_11 import FakeBridge, conn, run
 
 
-def _v(name, symbol, n, mean, sd=1.0, at="2026-11-30", approved=False):
+def _v(name, symbol, n, mean, sd=1.0, at="2026-11-30", approved=True):
     return {"strategy_name": name, "symbol": symbol, "validated_at": at,
             "controls": {"return_per_trade": [n, mean, sd]}, "tests": {"approved": approved, "max_drawdown": 5.0}}
 
@@ -22,6 +22,7 @@ def test_best_per_symbol_keeps_the_strongest_positive_pair_of_each_symbol():
         _v("SMC_ICT_BEST", "US100.cash", 1722, 0.023, 0.6, at="2026-11-29"),
         _v("SMC_ICT_BEST", "US100.cash", 1722, -0.02, 0.6, at="2026-11-30"),   # the latest run is the one that counts
         _v("TREND_BREAKOUT_D1", "BTCUSD", 40, 0.4),             # live refuses it
+        _v("ASIAN_RANGE", "EURUSD", 900, 0.5, approved=False),  # strongest, not approved (audit P8)
     ], available={StrategyFactory.resolve_name(n) for n in
                   ("EMA_PULLBACK", "ASIAN_RANGE", "RSI_STRATEGY", "MOVING_AVERAGE", "SMC_ICT_BEST")})
     assert [(r["symbol"], r["strategy"]) for r in rows] == [("XAUUSD", "EMA_PULLBACK_TREND")]

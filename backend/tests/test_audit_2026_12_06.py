@@ -64,3 +64,188 @@ def test_p7_a_correlation_of_exactly_070_blocks():
 def test_p9_the_bootstrap_p_value_is_never_zero():
     strong = np.random.default_rng(0).normal(1.0, 0.1, 500).tolist()
     assert run_permutation_test(strong, n_permutations=999)["p_value"] == round(1 / 1000, 4)
+
+
+# ── P2, P3, P4, P6, P8, P10 (owner: "oui ajoute les toutes", 2026-12-06) ─────────────────────────────────────────
+
+import pandas as pd
+
+from backtesting.engine import DEFAULT_EXECUTION, MAX_COST_SHARE_OF_STOP, cost_share_of_stop, spread_at
+from test_audit_2026_11 import FakeBridge, conn, executor, run
+from trading.trade_executor import TradeExecutor
+
+
+def test_p6_the_spread_follows_the_server_hour():
+    assert spread_at("EURUSD", 0) > 5 * spread_at("EURUSD", 10)          # the rollover
+    assert spread_at("BTCUSD", 12) > 9.0                                 # FTMO's, not the flat 1 $
+    assert spread_at("NOPE", 3) == DEFAULT_EXECUTION["spread_pips"] * DEFAULT_EXECUTION["pip_size"]
+
+
+def test_p3_cost_share_of_stop():
+    # gold at 10:00: spread 0.45 + slippage 0.10 + commission 6 $ a lot = 0.06 of price: 0.61 a round trip
+    assert cost_share_of_stop("XAUUSD", 4000.0, 3997.0, 10) == pytest.approx(0.61 / 3, rel=1e-3)
+    assert cost_share_of_stop("XAUUSD", 4000.0, 3990.0, 10) < MAX_COST_SHARE_OF_STOP
+
+
+def _bars(n, price, low_wick):
+    from strategy_validation.validator import WARMUP_BARS
+    idx = pd.date_range("2025-03-04 08:00", periods=WARMUP_BARS + n, freq="15min", tz="UTC")
+    m = len(idx)
+    return pd.DataFrame({"open": [price] * m, "high": [price + low_wick] * m, "low": [price - low_wick] * m,
+                         "close": [price] * m, "volume": [1.0] * m}, index=idx)
+
+
+def test_p3_the_validator_refuses_a_trade_whose_costs_eat_its_stop():
+    from strategies.base_strategy import Signal, StrategySignal
+    from strategy_validation.validator import StrategyValidator
+
+    df = _bars(20, 4000.0, 0.5)
+
+    class Buys:
+        symbol = "XAUUSD"
+
+        def __init__(self, stop):
+            self.stop = stop
+
+        def analyze(self, df, **kwargs):
+            return StrategySignal(signal=Signal.BUY, confidence=80, entry_price=4000.0,
+                                  stop_loss=4000.0 - self.stop, take_profit=4000.0 + 3 * self.stop)
+
+    context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
+    tight = StrategyValidator()._simulate(strategy=Buys(3.0), df_m15=df, strategy_name="TEST",
+                                          runtime_context=context, symbol="XAUUSD")
+    wide = StrategyValidator()._simulate(strategy=Buys(20.0), df_m15=df, strategy_name="TEST",
+                                         runtime_context=context, symbol="XAUUSD")
+    assert tight == [] and len(wide) == 1 and wide[0]["spread"] == spread_at("XAUUSD", 9)
+
+
+class TickBridge(FakeBridge):
+    def __init__(self, bid, ask):
+        super().__init__()
+        self.tick = SimpleNamespace(bid=bid, ask=ask)
+
+    async def symbol_info_tick(self, symbol):
+        return self.tick
+
+
+def _executor(fake):
+    async def size(**kw):
+        return 0.1
+    return TradeExecutor(executor(fake, dry_run=False), None, risk_manager=SimpleNamespace(calculate_position_size=size))
+
+
+def _signal(stop):
+    return SimpleNamespace(signal="BUY", entry_price=4000.0, stop_loss=stop, take_profit=4100.0, confidence=80)
+
+
+def test_p2_a_spread_spike_is_refused_before_the_order():
+    fake = TickBridge(bid=3999.0, ask=4000.0)    # 1 $ spread on a 9 $ stop: 11 %
+    result = run(_executor(fake).execute_signal("XAUUSD", "T", _signal(3991.0)))
+    assert result["success"] is False and "spread" in result["error"] and fake.sent == []
+
+
+def test_p3_live_refuses_costs_over_15_percent_of_the_stop():
+    fake = TickBridge(bid=3999.9, ask=4000.0)    # quiet spread, 3 $ stop: costs 20 %
+    result = run(_executor(fake).execute_signal("XAUUSD", "T", _signal(3997.0)))
+    assert result["success"] is False and "costs are" in result["error"] and fake.sent == []
+
+
+def test_p4_the_order_keeps_its_quote_and_spread():
+    fake = TickBridge(bid=3999.9, ask=4000.0)
+    result = run(_executor(fake).execute_signal("XAUUSD", "T", _signal(3980.0)))
+    assert result["success"] is True and len(fake.sent) == 1
+    assert result["quote_price"] == 4000.0 and result["spread_at_send"] == pytest.approx(0.1)
+
+
+def test_p4_slippage_report_flags_fills_worse_than_the_backtest():
+    from trading.daily_check import SLIPPAGE_MIN_ORDERS, slippage_report
+
+    order = {"symbol": "EURUSD", "action": "BUY", "quote_price": 1.10010, "fill_price": 1.10013,
+             "stop_loss": 1.09913, "spread_at_send": 0.00002, "timestamp": "2026-12-07T10:00:00+00:00"}
+    report = slippage_report([order] * SLIPPAGE_MIN_ORDERS + [{"symbol": "EURUSD", "fill_price": 1.1}])
+    row = report["symbols"]["EURUSD"]
+    assert row["orders"] == SLIPPAGE_MIN_ORDERS and row["slip_r"] == pytest.approx(0.03, abs=1e-4)
+    assert row["model_slip_r"] == pytest.approx(0.015, abs=1e-4)
+    assert len(report["alerts"]) == 1 and "backtest charges less" in report["alerts"][0]
+    assert slippage_report([order])["alerts"] == []   # one order is not enough to alert
+
+
+class _Coll:
+    def __init__(self, docs):
+        self.docs = docs
+
+    def find(self, query, projection=None):
+        def ok(d):
+            for key, want in query.items():
+                if isinstance(want, dict) and "$in" in want:
+                    if d.get(key) not in want["$in"]:
+                        return False
+                elif isinstance(want, dict) and "$gte" in want:
+                    if not d.get(key, "") >= want["$gte"]:
+                        return False
+                elif d.get(key) != want:
+                    return False
+            return True
+
+        async def to_list(n):
+            return [dict(d) for d in self.docs if ok(d)]
+        return SimpleNamespace(to_list=to_list)
+
+
+def test_p8_approval_needs_100_forward_trades_with_t_over_2(monkeypatch):
+    from strategy_validation import forward_test
+
+    name = "RSI"
+    canonical = forward_test.StrategyFactory.resolve_name(name)
+    monkeypatch.setattr(forward_test, "load_manifest", lambda: {canonical: "frozen"})
+    monkeypatch.setattr(forward_test, "strategy_fingerprint", lambda n: "frozen")
+    win = {"strategy": canonical, "symbol": "EURUSD", "opened_at": "2026-11-20", "account_id": "A", "profit": 100.0}
+    loss = dict(win, profit=-60.0)
+    best = dict(win, account_id="BEST")   # the best-per-symbol account's copy is not counted
+    db = {"paper_accounts": _Coll([{"account_id": "A", "initial_balance": 10_000.0},
+                                   {"account_id": "BEST", "assignments": {"EURUSD": [canonical]}}])}
+
+    def result():
+        return {"strategy_name": name, "symbol": "EURUSD", "error": None, "tests": {"approved": True}}
+
+    db["paper_trades"] = _Coll([win, loss] * 50 + [best] * 50)
+    out = run(forward_test.forward_gate(db, result()))
+    assert out["forward"]["trades"] == 100 and out["forward"]["t"] > 2
+    assert out["tests"]["approved"] is True and out["tests"]["backtest_approved"] is True
+
+    db["paper_trades"] = _Coll([win, loss] * 49)                                    # 98 trades
+    assert run(forward_test.forward_gate(db, result()))["tests"]["approved"] is False
+    monkeypatch.setattr(forward_test, "strategy_fingerprint", lambda n: "changed")  # code changed since the freeze
+    db["paper_trades"] = _Coll([win, loss] * 50)
+    assert run(forward_test.forward_gate(db, result()))["tests"]["approved"] is False
+    failed = result()
+    failed["tests"]["approved"] = False
+    assert run(forward_test.forward_gate(db, failed))["tests"]["approved"] is False
+    assert run(forward_test.forward_gate({}, result()))["tests"]["approved"] is False   # no database: fails closed
+
+
+def test_p10_smc_validation_without_its_engine_is_an_error(monkeypatch):
+    import smc_ict_liquidity_strategy
+    from strategy_validation.validator import SMC_ENGINE_MISSING, StrategyValidator
+
+    monkeypatch.setattr(smc_ict_liquidity_strategy, "STRATEGY_AVAILABLE", False)
+    loader = SimpleNamespace(load=lambda symbol, tf: _bars(200, 1.1, 0.0005))
+    assert SMC_ENGINE_MISSING in StrategyValidator(loader)._prepare("SMC_ICT_BEST", "EURUSD")
+
+
+def test_p10_the_smc_engine_is_loaded_here():
+    import smc_ict_liquidity_strategy
+    assert smc_ict_liquidity_strategy.STRATEGY_AVAILABLE, "mount the repository's FTMO_SMC_ICT_BEST.py over /app's"
+
+
+def test_p6_replay_takes_one_cost_or_one_a_trade():
+    from strategy_validation.validator import _replay
+
+    n = 40
+    o = np.full(n, 100.0)
+    c = np.linspace(100.0, 101.0, n)
+    args = (o, o + 0.5, o - 0.5, c, np.zeros(n, bool), np.array([1, 5]), np.array([1, -1]),
+            np.full(2, 0.05), np.full(2, 0.05), 10)
+    one, each = _replay(*args, 0.1), _replay(*args, np.array([0.1, 0.1]))
+    assert np.allclose(one, each)
+    assert one[0] == pytest.approx((c[10] - 100.1 - 0.1) / (0.05 * 100.1))   # out at the last close before the cap

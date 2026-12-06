@@ -11,6 +11,7 @@ Key features:
 """
 import asyncio
 import csv
+import json
 from bisect import bisect_right
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -79,6 +80,37 @@ def commission_per_lot(symbol: str, price: float = 0.0) -> float:
     if price > 0 and symbol.upper().startswith("BTC"):
         return price * BTC_COMMISSION_RATE
     return 0.0 if symbol.endswith(".cash") and "OIL" not in symbol else COMMISSION_PER_LOT
+
+
+# Spread by server-clock hour, in price units (research/prop_strategies/data_prep.py, 2026-11-11): the larger of the
+# flat figure above and FTMO's mean spread at that hour on the MT5 bars of 2025-10 to 2026-11. It differs at the
+# rollover (hour 0: 7 to 17 times on forex) and on BTCUSD (about 10.5 $, not 1). Audit P6, 2026-12-06.
+# shortcut: one mean an hour of each bar's lowest spread; the rollover spike sits in its first minutes, so entries late
+# in hour 0 pay too much and those at 00:00 too little. Per-bar spreads from the M1 files would fix both.
+SPREAD_BY_HOUR: Dict[str, List[float]] = json.loads(Path(__file__).with_name("spread_by_hour.json").read_text())
+
+# A trade whose round-trip cost is over this share of its stop is refused, in the validator, the backtest, paper and
+# live alike (audit P3, owner 2026-12-06): with stops of 0.5 ATR the cost was 0.44 R a trade (median).
+MAX_COST_SHARE_OF_STOP = 0.15
+# Paper and live only (audit P2): a spread over this share of the stop at the order is a spike no backtest sees.
+MAX_SPREAD_SHARE_OF_STOP = 0.10
+
+
+def spread_at(symbol: str, hour: int) -> float:
+    """Spread in price units at a server-clock hour; the flat figure for a symbol never measured."""
+    hours = SPREAD_BY_HOUR.get(symbol)
+    if hours:
+        return hours[hour]
+    spec = SYMBOL_EXECUTION.get(symbol, DEFAULT_EXECUTION)
+    return spec["spread_pips"] * spec["pip_size"]
+
+
+def cost_share_of_stop(symbol: str, entry: float, stop: float, hour: int) -> float:
+    """Round trip as the validator charges it (spread at that server hour, slippage, commission), over the stop."""
+    spec = SYMBOL_EXECUTION.get(symbol, DEFAULT_EXECUTION)
+    cost = (spread_at(symbol, hour) + spec["slippage_pips"] * spec["pip_size"]
+            + commission_per_lot(symbol, entry) * spec["pip_size"] / spec["pip_value_per_lot"])
+    return cost / max(abs(entry - stop), 1e-12)
 
 
 # Swap in dollars per lot per night (long, short). Read 2026-11-28 from the FTMO terminal (they were read 2026-11-05;
@@ -744,6 +776,10 @@ class BacktestEngine:
                 continue
 
             if not self._is_signal_geometry_valid(signal_result, exec_price, direction, config.symbol):
+                continue
+            # Audit P3: the validator, paper and live refuse it too (stop measured from the open, before the spread).
+            if cost_share_of_stop(config.symbol, exec_price, signal_result.stop_loss,
+                                  pd.Timestamp(exec_time).hour) > MAX_COST_SHARE_OF_STOP:
                 continue
 
             position = self._open_position_realistic(

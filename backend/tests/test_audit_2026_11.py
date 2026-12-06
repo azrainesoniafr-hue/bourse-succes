@@ -2372,7 +2372,8 @@ def test_bitcoin_pays_its_commission_on_the_price_in_paper_and_backtests(monkeyp
     context = {"runtime_spec": {}, "timeframes": {}, "basket": {}, "smt": None}
     trades = validator.StrategyValidator()._simulate(strategy=BuyOnce(), df_m15=df, strategy_name="TEST",
                                                      runtime_context=context, symbol="BTCUSD")
-    assert len(trades) == 1 and asked == [("BTCUSD", pytest.approx(60_000.0, abs=10.0))]
+    # the Ask: FTMO's BTC spread at that hour, about 10.7 $ since audit P6 (was a flat 1 $), and the slippage
+    assert len(trades) == 1 and asked == [("BTCUSD", pytest.approx(60_000.0, abs=15.0))]
 
 
 def test_usdchf_fallback_pip_value_is_not_undersized():

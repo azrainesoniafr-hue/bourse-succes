@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Set
 import aiohttp
 import pandas as pd
 
-from backtesting.engine import commission_per_lot
+from backtesting.engine import MAX_COST_SHARE_OF_STOP, MAX_SPREAD_SHARE_OF_STOP, commission_per_lot, cost_share_of_stop
 from config.ftmo_rules import market_closed, pre_close_block, server_time
 from config.settings import get_settings
 
@@ -956,6 +956,24 @@ class PaperPositionMonitor:
                     except Exception as e:
                         logger.warning(f"Sentiment filter error: {e} — trade bloqué par précaution")
                         continue
+
+                    # Audit P2 and P3, as live's trade_executor: a spread spike, or a round trip over 15 % of the stop.
+                    if sl_price > 0:
+                        real_stop = abs(actual_entry - sl_price)
+                        spread = max(float(tick["ask"]) - float(tick["bid"]), 0.0)
+                        share = cost_share_of_stop(symbol, actual_entry, sl_price,
+                                                   server_time(datetime.now(timezone.utc)).hour)
+                        if spread > MAX_SPREAD_SHARE_OF_STOP * real_stop or share > MAX_COST_SHARE_OF_STOP:
+                            await self._log_paper_signal(
+                                db, account_id, strategy_name, symbol,
+                                sig_value, confidence, actual_entry, False,
+                                f"Rejected: spread {spread:.5g}, costs {share:.0%} of the stop {real_stop:.5g} "
+                                f"(max {MAX_SPREAD_SHARE_OF_STOP:.0%} and {MAX_COST_SHARE_OF_STOP:.0%})",
+                                reasons,
+                                timeframes=sig_timeframes,
+                            )
+                            await self._follow_signal(db, account_id, strategy_name, symbol, signal, "cost", tick)
+                            continue
 
                     volume   = self._calc_volume(account, signal, extra_kwargs.get("df_h4"), current_symbol=symbol, actual_entry=actual_entry)
                     if volume <= 0:

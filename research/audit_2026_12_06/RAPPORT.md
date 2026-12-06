@@ -16,6 +16,14 @@ appliqués** (bridge, `order_executor.py`, `correlation_manager.py`, `performanc
 backend (P5, P7, P9) : rien n'a été redémarré, la validation de nuit tournait (218/396). Tests en conteneur
 isolé (`--network none`, `USE_REAL_MT5=false`, 1-1,5 Go) : 62 + 272 (1 ignoré) + 32 réussis.
 
+**Mise à jour du 2026-12-06 soir (accord du propriétaire : « oui ajoute les toutes ») : P2, P3, P4, P6, P8 et P10
+sont appliqués** (détail au §4), branche `audit/p2-p10` : validateur, `BacktestEngine`, paper, live
+(`trade_executor`), contrôle quotidien, enregistrement des validations. Aucun fichier de stratégie touché. Ils changent
+les trades pris (P2, P3), les coûts du backtest (P6) et les approbations (P8) : actifs seulement au redémarrage du
+backend, après la fin de la validation en cours pour ne pas mélanger deux règles dans une même nuit. Tests en conteneur isolé : 628 réussis, 1 ignoré.
+Mesure de P3 sur le paper réel (4 475 trades ouverts depuis le 7 novembre) : 52 % auraient été refusés ; ils
+totalisaient −6 821 $, ceux gardés +5 487 $ (un mois, et les comptes SMC prennent les mêmes trades).
+
 Ce qui n'a pas pu être vérifié : `secrets.env` / `backend/.env` (non ouverts : `DRY_RUN`, `USE_REAL_MT5`,
 surcharges de `LIVE_DISABLED_STRATEGIES` inconnus), le mode d'exécution MT5 des symboles (market / instant), les
 vrais remplissages (aucune donnée de fill stockée), et les sous-titres YouTube (limite de débit, voir §5).
@@ -169,9 +177,9 @@ Sources : uniquement des fils retournés par Agent-Reach le 2026-12-06 (liens au
 
 ## 4. Plan d'action priorisé, avec le code
 
-Ordre = impact sur le P&L, puis risque. **Appliqués : P1, P5, P7, P9 et le Monte Carlo** ; le reste est proposé.
-Le backend n'a pas été redémarré (validation de nuit en cours) : les correctifs appliqués attendent le prochain
-redémarrage.
+Ordre = impact sur le P&L, puis risque. **Tout est appliqué** : P1, P5, P7, P9 et le Monte Carlo (commit 8a82dab,
+actifs depuis les redémarrages de 18:18 UTC), puis P2, P3, P4, P6, P8, P10 sur demande du propriétaire (« oui ajoute
+les toutes », 2026-12-06), branche `audit/p2-p10`, actifs au prochain redémarrage du backend. P0 reste une décision.
 
 **P0 — Décision, pas de code (impact n° 1, mesuré).** Aucune stratégie n'a d'avantage prouvé : le live ne
 devrait trader que des paires approuvées par le validateur, et il n'y en a aucune. Garder le paper et le forward.
@@ -192,7 +200,9 @@ sur l'hôte ; actif au redémarrage du bridge). Nouvelle fonction `_positions_or
 +                return {"success": False, "error": f"Refused {symbol}: spread {spread:.5f} over "
 +                                                   f"{MAX_SPREAD_SHARE_OF_STOP:.0%} of the stop"}
 ```
-avec `MAX_SPREAD_SHARE_OF_STOP = 0.10` en tête de module (valeur à choisir par le propriétaire).
+avec `MAX_SPREAD_SHARE_OF_STOP = 0.10`. **Appliqué** : `trade_executor.execute_signal` (live) et le paper (porte
+`cost`, suivie comme les autres refus), sur la distance réelle prix du moment → stop ; constante dans
+`backtesting/engine.py`. Le backtest ne peut pas la reproduire (pas de ticks) : c'est voulu, elle ne vise que les pics.
 
 **P3 — Filtre coût/stop hors des fichiers de stratégie** (même règle dans le validateur et le live, sinon le
 backtest ne représente plus le live). Change les trades pris : accord du propriétaire requis.
@@ -207,11 +217,18 @@ def cost_share_of_stop(symbol: str, entry: float, stop: float) -> float:
     return cost_px / max(abs(entry - stop), 1e-12)
 ```
 puis, dans `validator._simulate` avant l'entrée et dans `live_trading_engine._process_signal` :
-`if cost_share_of_stop(symbol, entry, stop) > MAX_COST_SHARE_OF_STOP: skip`.
+`if cost_share_of_stop(symbol, entry, stop) > MAX_COST_SHARE_OF_STOP: skip`. **Appliqué**, avec le spread de l'heure
+serveur (P6) : `cost_share_of_stop(symbol, entry, stop, hour)` dans `backtesting/engine.py`, lu par le validateur (donc
+aussi le lab et le réglage CHALOM, qui passent par `_simulate`), `BacktestEngine`, le paper et le live
+(`trade_executor`). Aucun fichier de stratégie touché.
 
 **P4 — Comparer le slippage réel** : il est déjà stocké par trade en unités de prix (`trade_executor.py:151, 224`).
 Reste à le ramener en R (`/ abs(entrée - stop)`) et à le comparer chaque semaine à `slippage_pips` de
-`SYMBOL_EXECUTION` (par exemple dans le contrôle quotidien).
+`SYMBOL_EXECUTION` (par exemple dans le contrôle quotidien). **Appliqué autrement** : le `slippage` stocké compare le
+remplissage au prix du *signal* (clôture ou niveau théorique), pas au prix du broker. L'ordre garde maintenant
+`quote_price` (ask ou bid lu juste avant l'envoi) et `spread_at_send` ; le contrôle quotidien
+(`daily_check.slippage_report`) compare chaque semaine, par symbole et en R, le slippage réel (remplissage − cotation)
+et le spread réel à ce que le validateur compte ; pire que le backtest sur 10 ordres ou plus = alerte.
 
 **P5 — Remplissage partiel — appliqué** (`backend/mt5/order_executor.py:159`).
 ```diff
@@ -221,7 +238,12 @@ Reste à le ramener en R (`/ abs(entrée - stop)`) et à le comparer chaque sema
 
 **P6 — Spread horaire dans le validateur** : lire `research/prop_strategies/data/spread_by_hour.json` (spread
 FTMO mesuré par heure, déjà utilisé par le moteur de recherche, `engine.py:71-73`) dans `validator._simulate` à
-la place de `spec["spread"]` ; garder le spread fixe en repli pour un symbole absent.
+la place de `spec["spread"]` ; garder le spread fixe en repli pour un symbole absent. **Appliqué** : table copiée dans
+`backend/backtesting/spread_by_hour.json` (le conteneur ne voit pas `research/`). Elle vaut le plus grand du spread fixe
+et du spread FTMO moyen de l'heure : elle ne diffère qu'au rollover (heure 0 serveur, 7 à 17 fois le fixe sur le
+forex) et sur BTCUSD (~10,5 $ au lieu de 1 $). Elle part du spread minimal de chaque barre : les pics d'annonces
+restent invisibles, d'où P2. Les contrôles (entrées au hasard, stops ±20 %, coûts doublés, optimiseur) facturent à
+chaque trade son propre spread.
 
 **P7 — Corrélation à 0,70 incluse — appliqué** (`backend/correlation_manager.py:399`, live et paper passent par
 `can_open_position_advanced`). Bloque désormais EURUSD/NZDUSD, GBPUSD/AUDUSD et GBPUSD/EURGBP ensemble : moins de
@@ -235,7 +257,14 @@ trades, jamais plus.
 règle d'approbation lit aujourd'hui IS + WF (mêmes données). Proposition : approuver seulement si le forward
 (`FORWARD_START` = 2026-11-07, `forward_test.py:26`) a ≥ 100 trades, moyenne R > 0, t > 2, ET si les tests
 actuels passent ; `best_per_symbol` ne lit que des paires approuvées. Conséquence honnête : aucune paire ne sera
-approuvée avant des mois, ce qui est la situation réelle.
+approuvée avant des mois, ce qui est la situation réelle. **Appliqué** : `forward_test.forward_gate`, appelé avant
+chaque enregistrement de validation (`validation_engine`), garde le verdict du backtest dans `tests.backtest_approved`
+et met `tests.approved` = backtest ET forward de la paire (trades paper ouverts depuis le 7 novembre, sans le compte
+« meilleure stratégie par symbole », ≥ 100 trades, moyenne > 0, t > 2, stratégie non modifiée depuis le gel). Sans
+base ou sur erreur : non approuvé. La règle forward par stratégie écrite avant le premier trade reste inchangée. Le mode
+« meilleure stratégie par symbole » (live et paper) ne trade donc plus aucun symbole tant qu'aucune paire n'est
+approuvée. Le live sur le compte démo peut toujours trader des paires non validées (`_demo_trades_unvalidated`) : c'est
+la décision P0.
 
 **P9 — p-value du bootstrap jamais nulle — appliqué** (`performance_calculator.py:103`).
 ```diff
@@ -245,7 +274,11 @@ approuvée avant des mois, ce qui est la situation réelle.
 
 **P10 — Échec bruyant si le moteur SMC manque** : `git rm backend/FTMO_SMC_ICT_BEST.py` (0 octet) et, dans
 `backend/smc_ict_liquidity_strategy.py:47-49`, remplacer le `print` par `raise` : une exécution sans le fichier
-doit s'arrêter au lieu de produire 0 trade.
+doit s'arrêter au lieu de produire 0 trade. **Appliqué autrement** : le fichier vide est le point de montage que Docker
+crée pour `docker-compose.yml:84` ; le supprimer ne sert à rien (Docker le recrée) et pourrait gêner le conteneur en
+marche, il reste. `smc_ict_liquidity_strategy.py` est le moteur des stratégies SMC : non touché. À la place, la
+validation d'une stratégie SMC sans moteur renvoie une erreur (`validator._prepare`, `_ensure_smc_columns` lève), le
+démarrage du backend écrit une erreur, et un test échoue si le moteur n'est pas monté.
 
 **Fait — Monte Carlo FTMO** (`backend/optimization/monte_carlo.py`, `ftmo_risk_paths`). Utilisation :
 ```python

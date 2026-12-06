@@ -69,7 +69,11 @@ async def lifespan(app: FastAPI):
     # Pre-load heavy strategy modules to avoid slow first-start
     try:
         import smc_ict_liquidity_strategy
-        logger.info("[OK] SMC/ICT liquidity strategy pre-loaded")
+        if smc_ict_liquidity_strategy.STRATEGY_AVAILABLE:
+            logger.info("[OK] SMC/ICT liquidity strategy pre-loaded")
+        else:   # audit P10: they would only return HOLD, with no error anywhere else
+            logger.error("[ERROR] FTMO_SMC_ICT_BEST.py not importable: every SMC strategy returns HOLD. "
+                         "Check the docker-compose mount of the repository's root file.")
     except Exception as e:
         logger.warning(f"[WARN] SMC/ICT module pre-load: {e}")
     

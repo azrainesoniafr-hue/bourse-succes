@@ -13,6 +13,8 @@ from typing import Dict, Any, Optional
 
 import pandas as pd
 
+from backtesting.engine import MAX_COST_SHARE_OF_STOP, MAX_SPREAD_SHARE_OF_STOP, cost_share_of_stop
+from config.ftmo_rules import server_time
 from config.logging_config import get_logger
 from mt5.order_executor import MT5OrderExecutor
 from mt5.position_manager import PositionManager
@@ -97,6 +99,17 @@ class TradeExecutor:
                 return {"success": False, "error": f"Refused {symbol}: market {market} already past SL {signal.stop_loss}"}
             sl_distance = max(sl_distance, abs(market - signal.stop_loss))
 
+            real_stop = abs(market - signal.stop_loss)
+            spread = float(getattr(tick, "ask", 0) or 0) - float(getattr(tick, "bid", 0) or 0)
+            if spread > MAX_SPREAD_SHARE_OF_STOP * real_stop:   # P2
+                return {"success": False, "error": f"Refused {symbol}: spread {spread:.5g} over "
+                                                   f"{MAX_SPREAD_SHARE_OF_STOP:.0%} of the stop {real_stop:.5g}"}
+            # P3: the round trip the validator charges at this server hour, as in the backtest that judged the pair
+            share = cost_share_of_stop(symbol, market, signal.stop_loss, server_time(datetime.now(timezone.utc)).hour)
+            if share > MAX_COST_SHARE_OF_STOP:
+                return {"success": False, "error": f"Refused {symbol}: costs are {share:.0%} of the stop "
+                                                   f"(max {MAX_COST_SHARE_OF_STOP:.0%})"}
+
             try:
                 # FIX 3: Pass df_h4 for volatility regime adjustment
                 volume = await self.risk_manager.calculate_position_size(
@@ -130,6 +143,7 @@ class TradeExecutor:
                 comment=f"{strategy_name}"
             )
             
+            result["quote_price"], result["spread_at_send"] = market, spread   # P4: real slippage = fill - quote
             # Ensure volume is always available in result (fallback to requested)
             if not result.get("volume") or result.get("volume", 0) == 0:
                 result["volume"] = volume
@@ -222,6 +236,8 @@ class TradeExecutor:
                 "theoretical_price": signal.entry_price,
                 "fill_price": fill_price,
                 "slippage": order_result.get("slippage"),
+                "quote_price": order_result.get("quote_price"),   # ask (buy) or bid (sell) read just before the order
+                "spread_at_send": order_result.get("spread_at_send"),
                 "stop_loss": signal.stop_loss,
                 "take_profit": signal.take_profit,
                 "confidence": signal.confidence,

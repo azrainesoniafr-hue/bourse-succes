@@ -32,9 +32,12 @@ from config.settings import get_settings
 from optimization.monte_carlo import MonteCarloSimulator
 from backtesting.engine import (
     DEFAULT_EXECUTION,
+    MAX_COST_SHARE_OF_STOP,
     SYMBOL_EXECUTION,
     _TF_BAR_DURATION,
     commission_per_lot,
+    cost_share_of_stop,
+    spread_at,
     swap_amount,
 )
 
@@ -133,7 +136,7 @@ SMC_PRECOMPUTE_STRATEGIES = frozenset({
 def _replay(o, h, l, c, unusable, fill, direction, stop_frac, target_frac, cap: int, cost: float) -> np.ndarray:
     """R of trades replayed on bars with a stop and a target only.
 
-    Filled at the open of bar `fill` plus `cost` (half spread and slippage), the stop and the target set at fractions
+    Filled at the open of bar `fill` plus `cost` (half spread and slippage; one figure or one a trade), the stop and the target set at fractions
     of that price. Out at the stop (at the open when it gaps through), the target, or the last close before `cap` bars,
     the end of the data or an unusable bar; the stop wins a bar that holds both. NaN when the fill bar is unusable."""
     n, span = len(o), np.arange(cap)
@@ -141,12 +144,13 @@ def _replay(o, h, l, c, unusable, fill, direction, stop_frac, target_frac, cap: 
     step = max(1, 2_000_000 // cap)   # rows per block: a few arrays of 2 M cells at a time
     for a in range(0, len(fill), step):
         f, d = fill[a:a + step], direction[a:a + step]
+        side_cost = cost[a:a + step] if np.ndim(cost) else cost
         idx = f[:, None] + span
         bad = idx >= n
         idx = np.minimum(idx, n - 1)
         bad |= unusable[idx]
         end = np.where(bad.any(1), bad.argmax(1), cap)
-        price = o[f] + d * cost
+        price = o[f] + d * side_cost
         risk = stop_frac[a:a + step] * price
         stop = price - d * risk
         target = price + d * target_frac[a:a + step] * price
@@ -161,8 +165,24 @@ def _replay(o, h, l, c, unusable, fill, direction, stop_frac, target_frac, cap: 
         gap = o[idx[rows, np.minimum(k_stop, cap - 1)]]
         stop_fill = np.where(d > 0, np.minimum(gap, stop), np.maximum(gap, stop))
         exit_price = np.where((k_stop <= k_target) & (k_stop < end), stop_fill, exit_price)
-        out[a:a + step] = np.where(end > 0, (d * (exit_price - price) - cost) / risk, np.nan)
+        out[a:a + step] = np.where(end > 0, (d * (exit_price - price) - side_cost) / risk, np.nan)
     return out
+
+
+# backend/FTMO_SMC_ICT_BEST.py is an empty file, Docker's mount point for the repository's root file (docker-compose).
+SMC_ENGINE_MISSING = "FTMO_SMC_ICT_BEST.py not importable (mount the repository's root file over the empty backend one)"
+
+
+def smc_engine_loaded() -> bool:
+    """Whether the SMC strategies' engine imported. Without it they return HOLD at every bar, with no error."""
+    import smc_ict_liquidity_strategy
+    return smc_ict_liquidity_strategy.STRATEGY_AVAILABLE
+
+
+def _trade_spread(trade: Dict[str, Any], spec: Dict[str, float]) -> float:
+    """Spread a simulated trade paid at its fill; the flat figure for a trade made before it was recorded."""
+    spread = trade.get("spread")
+    return float(spread) if spread is not None else spec["spread"] * spec["pip"]
 
 
 def _finite(x: float) -> Optional[float]:
@@ -354,6 +374,8 @@ class StrategyValidator:
         # colonnes existantes) → no-op, résultats inchangés.
         df_m15 = self._ensure_indicator_columns(df_m15)
         if StrategyFactory.base_name(strategy_name) in SMC_PRECOMPUTE_STRATEGIES:
+            if not smc_engine_loaded():
+                return f"{SMC_ENGINE_MISSING}: the SMC strategies would only return HOLD"
             df_m15 = self._ensure_smc_columns(df_m15)
             self._cache_smc_swings(df_m15, symbol)
         if StrategyFactory.base_name(strategy_name) == "QNN_REGIME":
@@ -483,8 +505,8 @@ class StrategyValidator:
             return df
         try:
             from FTMO_SMC_ICT_BEST import calculate_indicators
-        except ImportError:
-            return df
+        except ImportError as exc:   # silently returning df gave 0 trades, read as a verdict (audit P10)
+            raise RuntimeError(SMC_ENGINE_MISSING) from exc
         return calculate_indicators(df)
 
     @staticmethod
@@ -777,8 +799,8 @@ class StrategyValidator:
         # MT5 bars are Bid prices (2026-11-29). As at the broker: a buy fills at the Ask (Bid + spread) and leaves
         # at the Bid; a sell fills at the Bid, and its stop and target go off on the Ask. Treating the bars as mid
         # prices kept the round-trip cost but went off a spread late on the stops of sells: replayed against
-        # the paper, 20 sells were stopped there and not here.
-        spread = spec["spread"] * pip
+        # the paper, 20 sells were stopped there and not here. The spread is FTMO's at each bar's server hour (P6).
+        bar_spread = np.array([spread_at(symbol, h) for h in range(24)])[df_m15.index.hour]
         # Expected value of the engine's uniform(0, max) slippage; deterministic on purpose.
         slippage = spec["slippage"] * pip / 2.0
 
@@ -889,6 +911,9 @@ class StrategyValidator:
             day_start = min(server_day_start, utc_day_start)
 
             if position is not None:
+                spread = float(bar_spread[i])
+                if position["direction"] == "sell":
+                    position["ask_shift"] = spread   # watched on this bar's Ask
                 exit_reason = self._check_exit(position, bar)
                 if exit_reason:
                     if exit_reason == "take_profit":
@@ -916,6 +941,7 @@ class StrategyValidator:
                         "stop_loss": position["sl"],
                         "initial_stop": position.get("initial_stop", position["sl"]),
                         "take_profit": position["tp"],
+                        "spread": position["spread"],
                     })
                     capital += pnl
                     # As live (2026-11-29): the strategy is asked at every closed bar, in a position too, and the
@@ -962,6 +988,7 @@ class StrategyValidator:
                 continue
             # Same fill as BacktestEngine: open of the next bar, at the Ask for a buy, and slippage.
             next_open = float(df_m15["open"].iloc[i + 1])
+            spread = float(bar_spread[i + 1])
             if direction == "buy":
                 entry = next_open + spread + slippage
             else:
@@ -984,6 +1011,9 @@ class StrategyValidator:
             sl_dist = abs(entry - sig.stop_loss)
             if sl_dist < pip * 2:
                 continue
+            # Live, paper and BacktestEngine refuse it too (audit P3): its costs would eat the edge.
+            if cost_share_of_stop(symbol, entry, sig.stop_loss, df_m15.index[i + 1].hour) > MAX_COST_SHARE_OF_STOP:
+                continue
 
             # Same policy as trading/risk_manager.py: 1 %, 0.5 % once below the starting capital.
             risk_pct = M15_RISK_NORMAL_PCT if capital >= INITIAL_CAPITAL else M15_RISK_DRAWDOWN_PCT
@@ -1005,6 +1035,7 @@ class StrategyValidator:
                 # Exit costs: slippage (a sell's exit price is already an Ask), round-trip commission.
                 "exit_cost": slippage,
                 "ask_shift": 0.0 if direction == "buy" else spread,   # a sell's stop and target are Ask levels
+                "spread": spread,   # paid at the fill: the controls below charge each trade its own
                 "commission": commission_per_lot(symbol, entry) * lots,
                 # Exits a signal may ask for: LONDON_BREAKOUT_XAU, the only one so far.
                 "breakeven_r": sig.metadata.get("breakeven_r"),
@@ -1035,6 +1066,7 @@ class StrategyValidator:
             "stop_loss": position["sl"],
             "initial_stop": position.get("initial_stop", position["sl"]),
             "take_profit": position["tp"],
+            "spread": position.get("spread"),
         }
 
     def _check_exit(self, position: Dict[str, Any], bar: pd.Series) -> Optional[str]:
@@ -1089,9 +1121,9 @@ class StrategyValidator:
     def _stress_costs(trades: List[Dict[str, Any]], symbol: str, period_years: float) -> Dict[str, float]:
         """The same trades with spread and slippage paid twice. Stops are not replayed, so this is a little kind."""
         spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
-        extra_pips = spec["spread"] + spec["slippage"]  # what _simulate charges on a round trip
         stressed = []
         for trade in trades:
+            extra_pips = _trade_spread(trade, spec) / spec["pip"] + spec["slippage"]  # what _simulate charged it
             pnl = float(trade["pnl"]) - extra_pips * spec["pip_val"] * float(trade["lot_size"])
             stressed.append({"pnl": pnl, "return_pct": pnl / INITIAL_CAPITAL * 100.0})
         metrics = compute_metrics(stressed, INITIAL_CAPITAL, period_years=period_years)
@@ -1126,10 +1158,11 @@ class StrategyValidator:
         ok = (fill > 0) & (fill < len(index)) & (stop > 0) & (target > 0)   # NaN compares False
         if ok.sum() < MIN_TRADES_FOR_SHARPE:
             return out
+        spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
+        # per side, as _simulate charged each trade; moved by whole weeks, a random entry keeps its hour and spread
+        cost = np.array([(_trade_spread(t, spec) + spec["slippage"] * spec["pip"]) / 2.0 for t in trades])[ok]
         fill, direction, stop, target = fill[ok], direction[ok], stop[ok], target[ok]
         cap = int(np.clip(held[ok].max(), 16, 2880))
-        spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
-        cost = (spec["spread"] + spec["slippage"]) * spec["pip"] / 2.0   # per side, as _simulate charges it
         bars = (df_m15["open"].to_numpy(float), df_m15["high"].to_numpy(float), df_m15["low"].to_numpy(float),
                 df_m15["close"].to_numpy(float), np.zeros(len(index), bool))   # no unusable bar on FTMO's bars
 
@@ -1146,7 +1179,7 @@ class StrategyValidator:
                 moved_to = index.get_indexer(index[0] + (since_start + shift) % pd.Timedelta(weeks=weeks))
                 keep = moved_to >= 0
                 if keep.any():
-                    r = _replay(*bars, moved_to[keep], direction[keep], stop[keep], target[keep], cap, cost)
+                    r = _replay(*bars, moved_to[keep], direction[keep], stop[keep], target[keep], cap, cost[keep])
                     if np.isfinite(r).any():
                         draws.append(float(np.nanmean(r)))
         draws = np.array(draws)
@@ -1165,7 +1198,9 @@ class StrategyValidator:
     def _optimise(trades: List[Dict[str, Any]], df_m15: pd.DataFrame, symbol: str) -> Dict[str, Any]:
         """research/optimizer/PLAN.md on the in-sample trades, with this validator's costs and commission."""
         spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
-        cost = (spec["spread"] + spec["slippage"]) * spec["pip"] / 2.0   # per side, as _simulate charges it
+        # per side; the optimiser takes one figure: the mean of what _simulate charged these trades
+        spreads = [_trade_spread(t, spec) for t in trades] or [spec["spread"] * spec["pip"]]
+        cost = (float(np.mean(spreads)) + spec["slippage"] * spec["pip"]) / 2.0
         per_price = spec["pip_val"] / spec["pip"]                        # $ per lot per 1.0 of price
         m, s = optimizer.prepare(trades, df_m15, cost, lambda p: commission_per_lot(symbol, p) / per_price)
         return optimizer.optimise(m, s)

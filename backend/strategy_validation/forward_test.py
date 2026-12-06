@@ -103,6 +103,50 @@ def strategy_report(name: str, trades: List[Dict[str, Any]], initial: float, n_t
     }
 
 
+# Audit P8 (owner, 2026-12-06): the validator's walk-forward retrains nothing on data the strategy was built on, so a
+# pair is approved only if its paper trades since FORWARD_START, which no backtest saw, gain too. Per pair, unlike the
+# per-strategy rule above, which stays as it was written.
+PAIR_MIN_TRADES = 100
+PAIR_MIN_T = 2.0
+
+
+def pair_forward(trades: List[Dict[str, Any]], initial: Dict[str, float], modified: bool) -> Dict[str, Any]:
+    """Forward verdict of one strategy on one symbol. trades: its closed paper trades since FORWARD_START."""
+    returns = [float(t.get("profit", 0.0)) / initial.get(t.get("account_id"), 10_000.0) * 100.0 for t in trades]
+    n = len(returns)
+    mean = sum(returns) / n if n else 0.0
+    sd = math.sqrt(sum((r - mean) ** 2 for r in returns) / (n - 1)) if n > 1 else 0.0
+    t = mean / sd * math.sqrt(n) if sd > 0 else 0.0
+    return {"trades": n, "mean_pct": round(mean, 4), "t": round(t, 2), "modified": modified,
+            "passed": not modified and n >= PAIR_MIN_TRADES and mean > 0 and t > PAIR_MIN_T}
+
+
+async def forward_gate(db, result: Dict[str, Any]) -> Dict[str, Any]:
+    """The validation result with tests.approved also needing pair_forward; the backtest's own verdict is kept in
+    tests.backtest_approved. Fails closed: without the forward, not approved."""
+    tests = result.get("tests")
+    if not tests or result.get("error"):
+        return result
+    tests["backtest_approved"] = backtest = bool(tests.get("approved"))
+    try:
+        canonical = StrategyFactory.resolve_name(result["strategy_name"])
+        names = {result["strategy_name"], canonical} | {
+            alias for alias, target in StrategyFactory._ALIASES.items() if target == canonical}
+        accounts = await db["paper_accounts"].find({}, {"account_id": 1, "initial_balance": 1, "assignments": 1,
+                                                        "_id": 0}).to_list(None)
+        mixed = {a.get("account_id") for a in accounts if a.get("assignments")}   # same signals, counted twice
+        trades = [t for t in await db["paper_trades"].find(
+            {"strategy": {"$in": sorted(names)}, "symbol": result["symbol"], "opened_at": {"$gte": FORWARD_START}},
+            {"profit": 1, "account_id": 1, "_id": 0}).to_list(None) if t.get("account_id") not in mixed]
+        modified = load_manifest().get(canonical) != strategy_fingerprint(canonical)
+        result["forward"] = pair_forward(trades, {a.get("account_id"): a.get("initial_balance", 10_000.0)
+                                                  for a in accounts}, modified)
+    except Exception as exc:
+        result["forward"] = {"passed": False, "error": repr(exc)[:200]}
+    tests["approved"] = backtest and result["forward"]["passed"]
+    return result
+
+
 def drift(trades: List[Dict[str, Any]], initial: float, reference: Dict[str, Tuple[float, float]]) -> Dict[str, Any]:
     """Forward paper trades against what the backtest of the same pairs expects of them.
 

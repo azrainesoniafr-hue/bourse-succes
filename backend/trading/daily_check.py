@@ -8,6 +8,8 @@
 3. Runs: nightly validation saved and without errors, cut runs not resumed, the tuning saving settings, paper and live
    analysing while the market is open, the MT5 bridge.
 4. Drift: paper against the backtest of the same pairs (forward_test.drift); a strategy newly flagged is an alert.
+5. Slippage (audit P4, 2026-12-06): live orders of the last 7 days, the fill against the quote read just before the
+   order and the spread then, in R of the stop, against what the validator charges; worse than charged is an alert.
 
 It runs at 21:30 UTC, after New York's close and far from the 02:00 validation. Its result is stored in daily_checks
 and its summary goes to Telegram and to the Dashboard card."""
@@ -19,7 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
 
-from config.ftmo_rules import market_closed
+from backtesting.engine import DEFAULT_EXECUTION, SYMBOL_EXECUTION, spread_at
+from config.ftmo_rules import market_closed, server_time
 from config.risk_config import M15_MAX_RISK_PCT, M15_RISK_DRAWDOWN_PCT
 from config.settings import get_settings
 
@@ -159,6 +162,40 @@ def lot_report(trades: List[Dict[str, Any]]) -> Dict[str, Any]:
         if risk > t["limit"] * RISK_SLACK:
             out["over"].append(f"{t['label']}: {risk:.0f} $ at its stop, the rule allows {t['limit']:.0f} $")
     return out
+
+
+SLIPPAGE_MIN_ORDERS = 10   # a symbol's mean over fewer orders is noise
+
+
+def slippage_report(orders: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Per symbol, means in R of the stop: real slippage (fill - quote, + is worse) against the validator's (half its
+    slippage_pips at the entry), and the spread at the order against the validator's at that server hour. Orders
+    without a quote (before 2026-12-06) are left out."""
+    rows: Dict[str, Dict[str, float]] = {}
+    for o in orders:
+        fill, quote, stop, at = o.get("fill_price"), o.get("quote_price"), o.get("stop_loss"), _t(o.get("timestamp"))
+        if not fill or not quote or not stop or not at or fill == stop:
+            continue
+        symbol, risk = o.get("symbol", ""), abs(float(fill) - float(stop))
+        spec = SYMBOL_EXECUTION.get(symbol, DEFAULT_EXECUTION)
+        sign = 1.0 if str(o.get("action", "")).upper() == "BUY" else -1.0
+        r = rows.setdefault(symbol, {"orders": 0, "slip_r": 0.0, "model_slip_r": 0.0, "spread_r": 0.0,
+                                     "model_spread_r": 0.0})
+        r["orders"] += 1
+        r["slip_r"] += sign * (float(fill) - float(quote)) / risk
+        r["model_slip_r"] += spec["slippage_pips"] * spec["pip_size"] / 2.0 / risk
+        r["spread_r"] += float(o.get("spread_at_send") or 0.0) / risk
+        r["model_spread_r"] += spread_at(symbol, server_time(at).hour) / risk
+    alerts, info = [], []
+    for symbol, r in sorted(rows.items()):
+        for key in ("slip_r", "model_slip_r", "spread_r", "model_spread_r"):
+            r[key] = round(r[key] / r["orders"], 4)
+        line = (f"{symbol}: {r['orders']} orders, slippage {r['slip_r']:+.3f} R (backtest {r['model_slip_r']:.3f}), "
+                f"spread {r['spread_r']:.3f} R (backtest {r['model_spread_r']:.3f})")
+        worse = r["slip_r"] > r["model_slip_r"] or r["spread_r"] > r["model_spread_r"]
+        (alerts if worse and r["orders"] >= SLIPPAGE_MIN_ORDERS else info).append(
+            f"slippage: {line}" + (": the backtest charges less" if worse else ""))
+    return {"symbols": rows, "alerts": alerts, "info": info}
 
 
 def _open_minutes(start: datetime, end: datetime) -> int:
@@ -408,15 +445,17 @@ async def run(db, notify: bool = True) -> Optional[Dict[str, Any]]:
         except Exception as e:
             drift = {"flagged": prev.get("drift") or {}, "alerts": [f"drift: not computed ({e!r})"], "info": []}
 
+        slippage = slippage_report(orders)
         alerts = ([f"twin: {u}" for u in twins["unexplained"]] + [f"lot: {o}" for o in lots["over"]]
-                  + runs["alerts"] + silence_alerts + drift["alerts"])
-        info = runs["info"] + silence_info + drift["info"]
+                  + runs["alerts"] + silence_alerts + drift["alerts"] + slippage["alerts"])
+        info = runs["info"] + silence_info + drift["info"] + slippage["info"]
         if paused:
             info.append(f"paper: {', '.join(paused)} is marked running but its strategy is paused in paper_monitor")
         if not live_lots_read:
             info.append("live lots not checked: MT5 bridge unreachable")
         doc = {"at": now.isoformat(), "since": since.isoformat(), "alerts": alerts, "info": info,
-               "twins": twins, "lots": lots, "runs": runs["state"], "drift": drift["flagged"], "notified": False}
+               "twins": twins, "lots": lots, "runs": runs["state"], "drift": drift["flagged"],
+               "slippage": slippage["symbols"], "notified": False}
         if notify:
             doc["notified"] = await _telegram(summary(doc))
         await db[COLLECTION].insert_one(dict(doc))

@@ -2,13 +2,14 @@
 "Best strategy a symbol" (owner, 2026-11-30): live and paper trade each symbol with one strategy only, the one whose
 latest validation backtest gains the most reliably on it, net of every cost.
 
-Rule: latest validation of each pair; a pair counts with at least MIN_TRADES trades and a positive mean gain a trade
+Rule: latest validation of each pair; a pair counts only if the validation approved it (its backtest controls and,
+since audit P8 of 2026-12-06, its forward paper trades), with at least MIN_TRADES trades and a positive mean gain a trade
 (% of the capital, live's lot); per symbol the highest t of that gain (mean / sd x sqrt(n)) wins. Symbols without
 such a pair are not traded. Strategies live refuses (LIVE_DISABLED_STRATEGIES) or cannot build are left out, so
 paper trades what live would.
 
-A backtest gain is not an approval: the validator approved none of these pairs, and on 2026-11-30 the pairs picked
-this way on their past lost 2.2 % a year on average the year after (research note in Obsidian).
+A backtest gain alone is not enough: on 2026-11-30 the pairs picked this way on their past lost 2.2 % a year on
+average the year after (research note in Obsidian). Until a pair is approved, no symbol is traded in this mode.
 """
 import math
 from typing import Any, Dict, Iterable, List
@@ -16,8 +17,9 @@ from typing import Any, Dict, Iterable, List
 from strategies.strategy_factory import StrategyFactory
 
 MIN_TRADES = 30
-RULE = (f"Latest validation backtest of each strategy on the symbol, at least {MIN_TRADES} trades and a positive net "
-        "gain a trade; the highest t of that gain wins. Symbols without one are not traded.")
+RULE = (f"Latest validation of each strategy on the symbol, approved (backtest controls and forward paper trades), "
+        f"at least {MIN_TRADES} trades and a positive net gain a trade; the highest t of that gain wins. "
+        "Symbols without one are not traded.")
 
 
 def best_per_symbol(validations: Iterable[Dict[str, Any]], available: Iterable[str]) -> List[Dict[str, Any]]:
@@ -30,12 +32,14 @@ def best_per_symbol(validations: Iterable[Dict[str, Any]], available: Iterable[s
     best: Dict[str, Dict[str, Any]] = {}
     for (strategy, symbol), v in latest.items():
         n, mean, sd = ((v.get("controls") or {}).get("return_per_trade") or [0, None, None])
+        tests = v.get("tests") or {}
+        if not tests.get("approved"):   # audit P8
+            continue
         if strategy not in available or not n or n < MIN_TRADES or mean is None or mean <= 0 or not sd:
             continue
         t = mean / sd * math.sqrt(n)
         if symbol in best and best[symbol]["t"] >= t:
             continue
-        tests = v.get("tests") or {}
         best[symbol] = {
             "symbol": symbol,
             "strategy": strategy,

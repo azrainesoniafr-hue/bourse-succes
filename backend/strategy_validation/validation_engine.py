@@ -14,6 +14,7 @@ import queue
 
 from database import run_state
 from strategies import StrategyFactory
+from .forward_test import forward_gate
 
 # Max seconds to wait for a single strategy×symbol validation before skipping
 # JUAN_SWING_FIB x EURUSD took 613 s (2026-11-18). Since 2026-11-29 the strategy is also asked during positions
@@ -327,6 +328,8 @@ class ValidationEngine:
                 timeout = SLOW_TEST_TIMEOUT if StrategyFactory.base_name(strategy_name) in SLOW_STRATEGIES else PER_TEST_TIMEOUT
                 try:
                     result = await runner.run(strategy_name, symbol, timeout, lambda pct: _bar_progress(lane, pct))
+                    if repo is not None:
+                        result = await forward_gate(db, result)   # P8: approved needs the forward too
                     results.append(result)
                     if repo is not None:
                         await repo.save(result)
@@ -407,7 +410,7 @@ class ValidationEngine:
             try:
                 from database.repositories.validation_repository import ValidationRepository
                 repo = ValidationRepository(db)
-                await repo.save(result)
+                await repo.save(await forward_gate(db, result))   # P8: approved needs the forward too
             except Exception as e:
                 logger.error(f"[Engine] DB save error: {e}")
         return result
