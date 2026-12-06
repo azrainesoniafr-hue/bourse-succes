@@ -11,6 +11,80 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+def ftmo_risk_paths(
+    day_r: List[List[float]],
+    n_paths: int = 10_000,
+    horizon_days: int = None,
+    block_days: int = None,
+    risk_pct: float = 1.0,
+    drawdown_risk_pct: float = 0.5,
+    daily_stop_pct: float = 4.0,
+    daily_loss_pct: float = 5.0,
+    max_loss_pct: float = 10.0,
+    target_pct: float = None,
+    seed: int = 0,
+) -> Dict[str, Any]:
+    """
+    Accounts rebuilt from resampled trading days, sized like live (risk_manager): risk_pct of min(balance,
+    capital), drawdown_risk_pct below the start. day_r = R of each trade, grouped by FTMO day, in order.
+    Blocks of consecutive days are drawn (circular) so that losing streaks survive. A day stops taking
+    trades once its loss reaches daily_stop_pct (the live kill switch at 0.8 of 5 %).
+    shortcut: closed P&L only (no floating loss) and trades of a day taken one after the other, so the
+    daily limit is slightly optimistic; use simulate_ftmo on bars for the historical path.
+    """
+    days = [np.asarray(d, dtype=float) for d in day_r if len(d)]
+    n = len(days)
+    if n < 20:
+        return {"paths": 0, "days": n}
+    width = max(len(d) for d in days)
+    table = np.zeros((n, width))
+    for i, d in enumerate(days):
+        table[i, :len(d)] = d
+    horizon = horizon_days or n
+    block = block_days or max(1, round(n ** (1 / 3)))
+    rng = np.random.default_rng(seed)
+    starts = rng.integers(0, n, (n_paths, -(-horizon // block)))
+    pick = ((starts[:, :, None] + np.arange(block)) % n).reshape(n_paths, -1)[:, :horizon]
+
+    bal, peak, max_dd = np.ones(n_paths), np.ones(n_paths), np.zeros(n_paths)
+    alive = np.ones(n_paths, dtype=bool)
+    daily_hit, total_hit, passed = (np.zeros(n_paths, dtype=bool) for _ in range(3))
+    for d in range(horizon):
+        rows = table[pick[:, d]]
+        start, low = bal.copy(), bal.copy()
+        for j in range(width):
+            trading = alive & (start - bal < daily_stop_pct / 100.0)
+            pct = np.where(bal >= 1.0, risk_pct, drawdown_risk_pct) / 100.0
+            bal = np.where(trading, bal + rows[:, j] * pct * np.minimum(bal, 1.0), bal)
+            low = np.minimum(low, bal)
+            peak = np.maximum(peak, bal)
+            max_dd = np.maximum(max_dd, peak - bal)
+        day_breach = alive & (start - low >= daily_loss_pct / 100.0)
+        total_breach = alive & (low <= 1.0 - max_loss_pct / 100.0)
+        daily_hit |= day_breach
+        total_hit |= total_breach
+        alive &= ~(day_breach | total_breach)
+        if target_pct is not None:
+            done = alive & (bal >= 1.0 + target_pct / 100.0)
+            passed |= done
+            alive &= ~done
+
+    def pct_of(a, q):
+        return round(float(np.percentile(a, q)) * 100.0, 2)
+
+    return {
+        "paths": n_paths,
+        "days": horizon,
+        "block_days": block,
+        "max_dd_pct": {"p50": pct_of(max_dd, 50), "p95": pct_of(max_dd, 95), "p99": pct_of(max_dd, 99)},
+        "p_daily_limit": round(float(daily_hit.mean()), 4),
+        "p_total_limit": round(float(total_hit.mean()), 4),
+        "p_breach": round(float((daily_hit | total_hit).mean()), 4),
+        "p_target": round(float(passed.mean()), 4) if target_pct is not None else None,
+        "final_return_pct": {"p5": pct_of(bal - 1.0, 5), "p50": pct_of(bal - 1.0, 50), "p95": pct_of(bal - 1.0, 95)},
+    }
+
+
 class MonteCarloSimulator:
     """Run Monte Carlo simulations on historical trade sequences."""
 
