@@ -279,7 +279,7 @@ def evaluate(rule: str, sym: str):
     s = stats(base)
     if s["n"]:
         s["mean_r_cost2"] = float(run(m, sig, spread_mult=2.0, slip_mult=2.0)["r"].mean())
-        base.to_parquet(OUT / "trades" / f"{rule}_{sym}.parquet")
+        base.to_pickle(OUT / "trades" / f"{rule}_{sym}.pkl")
     return dict(rule=rule, sym=sym, **s)
 
 
