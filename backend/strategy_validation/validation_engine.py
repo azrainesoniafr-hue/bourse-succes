@@ -377,7 +377,9 @@ class ValidationEngine:
                 await repo.update_leaderboard_ranks()
             if ValidationEngine._progress["running"]:   # ended by itself (a stop or a shutdown leaves it False)
                 await run_state.clear(db, RUN_KEY)
-                if not strategies and not symbols:   # the nightly run's length: the lab's lanes pause that long
+                # the nightly run's length: the lab's lanes pause that long. A resumed run's clock counts the
+                # restarts' downtime (12-06: 22.7 h, so the page showed 100 days), so the last clean night stays
+                if not strategies and not symbols and not resume_from:
                     await run_state.save(db, LAST_RUN_KEY, {"started_at": started_at,
                                                             "ended_at": datetime.now(timezone.utc).isoformat()})
 

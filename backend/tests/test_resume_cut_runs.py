@@ -215,3 +215,7 @@ def test_a_full_validation_stops_the_lab_lanes_before_it_counts_memory_and_saves
     assert [d["key"] for d in db.user_settings.docs] == [ve.LAST_RUN_KEY]   # the run's own state cleared
     last = db.user_settings.docs[0]["value"]
     assert last["started_at"] <= last["ended_at"]
+
+    db = _Db()   # a run resumed after a restart: its clock counts the downtime, so its length is not kept
+    asyncio.run(ve.ValidationEngine().run_all(db, resume_from="2026-12-06T02:00:00+00:00"))
+    assert db.user_settings.docs == []
