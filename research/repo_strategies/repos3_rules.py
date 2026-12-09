@@ -1565,7 +1565,7 @@ RULES = {
     "Z_BOLLINGER": (z_bollinger, 60, "btc", 100), "Z_CCI_SRSI": (z_cci_srsi, 20, "btc", 100),
     "Z_CROSSOVER_VWAP": (z_crossover_vwap, 120, "btc", 100), "Z_DEMA": (z_dema, 60, "btc", 100),
     "Z_EHLERS_FT": (z_ehlers_ft, 30, "btc", 100), "Z_EHLERS_MAMA": (z_ehlers_nan, 60, "btc", 100),
-    "Z_EHLERS_TREND": (z_ehlers_nan, 30, "btc", 100), "Z_ICHIMOKU": (z_ichimoku, 240, "btc", 30),
+    "Z_EHLERS_TREND": (z_ehlers_nan, 30, "btc", 100), "Z_ICHIMOKU": (z_ichimoku, 240, "btc", 100),
     "Z_ICHIMOKU_SCORE": (z_ichimoku_score, 60, "btc", 100), "Z_KC": (z_kc, 60, "btc", 100),
     "Z_MACD": (z_macd, 60, "btc", 100), "Z_MOMENTUM": (z_momentum, 60, "btc", 100), "Z_MULTI": (z_multi, 30, "btc", 100),
     "Z_PIVOT": (z_pivot, 30, "btc", 100), "Z_RENKO": (z_renko, 15, "btc", 100), "Z_RSI": (z_rsi, 2, "btc", 100),
@@ -1583,7 +1583,7 @@ RULES = {
     "C_MACD": (c_macd, 15, "btc", 100), "C_PSAR": (c_psar, 15, "btc", 100), "C_OBV_PUMP": (c_obv_pump, 15, "btc", 100),
     "C_TRADER": (c_trader, 15, "btc", 100), "C_PIVOT_REVERSAL": (c_pivot_reversal, 15, "btc", 100),
     "C_DIP_CATCHER": (c_dip_catcher, 15, "btc", 100),
-    "GCT_RSI": (g_ct_rsi, 180, "btc", 30), "V_MOON": (v_moon, 1, "btc", 30),
+    "GCT_RSI": (g_ct_rsi, 180, "btc", 100), "V_MOON": (v_moon, 1, "btc", 100),
     "ABU_BREAK_FUT": (abu_fut, "D", "all", 30), "ABU_BREAK_STK": (abu_stk, "D", "all", 30),
     "QB_ADX": (qb_adx, "D", "all", 30), "QB_SMA15": (qb_sma(15), "D", "all", 30), "QB_SMA5": (qb_sma5, "D", "all", 30),
     "QB_BOLL": (qb_boll, "D", "all", 30), "QB_RSI50": (qb_rsi50, "D", "all", 30),
@@ -1688,7 +1688,50 @@ def evaluate(rule, sym, data):
     return dict(rule=rule, sym=sym, **s)
 
 
+@njit(cache=True)
+def _hz_held(c, buy, start, cap):
+    """_hz_turtle with its entry days given (for the random-entry control); same exit, same cap."""
+    n = len(c)
+    pos = np.zeros(n, np.int64)
+    p = 0
+    for i in range(start, n):
+        if buy[i]:
+            p = min(cap, p + 1)
+        elif c[i] > c[i - 26: i].max() and p > 0:
+            p -= 1
+        pos[i] = p
+    return pos
+
+
+def hz_turtle_checks(sym="GBPJPY", draws=300):
+    """Checks run after the result (2026-12-09), on the one pair that passed: its trades grouped into episodes (a new
+    episode opens when every earlier unit is closed), and random entry days with the same exit."""
+    from scipy.stats import ttest_1samp
+    t = pd.read_pickle(OUT / "trades" / f"R3_HZ_TURTLE_{sym}.pkl").sort_values("e")
+    ep, last, k = [], -1, -1
+    for e, x in zip(t.e, t.x):
+        k += e >= last
+        ep.append(k)
+        last = max(last, x)
+    g = t.groupby(np.array(ep))["r"].sum()
+    tt = ttest_1samp(g, 0.0, alternative="greater")
+    print(f"{sym}: {len(t)} trades, {len(g)} episodes, episode t {tt.statistic:.2f} p {tt.pvalue:.5f}")
+    m = Data(sym)["D"]
+    c = dframe(m)["close"].to_numpy()
+    real = np.r_[np.zeros(WARM, bool), [c[i] < c[i - 26: i].min() for i in range(WARM, len(c))]]
+    run = lambda b: simulate(m, day_units(m, _hz_held(c, b, WARM, 3)))["r"].mean()  # noqa: E731
+    rng, idx = np.random.default_rng(1), np.arange(WARM, len(c) - 1)
+    rr = run(real)
+    means = np.array([run(np.isin(np.arange(len(c)), rng.choice(idx, int(real.sum()), replace=False)))
+                      for _ in range(draws)])
+    print(f"{sym}: rule {rr:.3f} R, random entries {means.mean():.3f} R (95 % {np.quantile(means, 0.95):.3f}), "
+          f"share >= rule {(means >= rr).mean():.3f}")
+
+
 if __name__ == "__main__":
+    if "--hz-check" in sys.argv:
+        hz_turtle_checks()
+        sys.exit(0)
     (OUT / "trades").mkdir(parents=True, exist_ok=True)
     self_check()
     planted_leak_fails()

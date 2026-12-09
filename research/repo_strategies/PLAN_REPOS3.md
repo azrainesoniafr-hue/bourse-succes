@@ -276,3 +276,36 @@ Per rule × symbol: at least 100 trades (30 for rules deciding once a day); mean
 pairs of this study, the ones without trades included; still > 0 with spread and slippage doubled. Without Holm =
 "positive, not proven". Look-ahead check before any result (data cut at 2024-01-15, a planted leak must fail).
 Every pair goes into `RESEARCH_TRIALS`. BTC-only rules count 1 pair each.
+
+## Results (run once, 2026-12-09; `results/repos3_results.json`, `results/repos3_verdicts.csv`)
+
+Code and plan committed before the run (e4c2b7f). Before any result was read, three intraday rules found with a
+30-trade minimum (Z_ICHIMOKU 4 h, GCT_RSI 3 h, V_MOON M1) were set back to the plan's 100; the verdicts were
+computed with them.
+
+- **580 pairs** (58 BTCUSD + 29 rules x 18 symbols), 6 739 158 trades. Holm threshold 0.05 / 580 = 0.0000862.
+- **Pre-registered test: 1 "profitable", 66 "positive, not proven", 513 "no".** 4 pairs never trade (zenbot
+  ehlers_mama, ehlers_trend, vpt; the volatility bot), 197 pairs have fewer trades than their minimum.
+- **The one pass, HZ_TURTLE GBPJPY** (huseinzol05 turtle agent: buy one unit on a close under the previous 26
+  closes, up to 3, sell one on a close over them): 60 trades, +0.591 R, t 5.12, p 0.000002; A +0.650, B +0.542,
+  costs doubled +0.534; swaps +0.02 R a trade. Checked after the result (`repos3_rules.py --hz-check`):
+  - its 60 trades are **23 episodes** (units opened on following days and closed on following days: one outcome
+    counted up to 3 times). Per episode: t 3.55, **p 0.0009, above Holm's 0.0000862: not proven** once the
+    dependence is counted;
+  - random entry days with the same exit earn +0.166 R on GBPJPY (95 % of 300 draws under 0.294; none reach 0.591):
+    buying 26-day-low closes adds to the drift there;
+  - the same rule loses on 9 of the 18 symbols (EURUSD -0.225 R t -2.05, UKOIL -0.264, XAUUSD -0.188); GBPJPY went
+    131.5 -> 211.6 over the data. 2022 (the yen's fall) gives 14.5 of its 35.5 R; 2024 lost 2.3 R.
+  - **Reading: buying dips in a market that rose 60 %; not proven** (the per-trade t of PLAN_ALL counts each unit of
+    a pyramiding rule as independent; it should count episodes).
+- The 66 "positive, not proven" pairs are long-only rules on markets that rose: BTCUSD 15, XAGUSD 10, XAUUSD 9,
+  USDJPY 8, GBPJPY 6, US100 6, EURJPY 4, US30 3 (drift, as in `PLAN_ALL.md`). Next best p: CQ_RSI_MR GBPJPY
+  (24 trades, under its minimum), QB_SMA5 XAUUSD p 0.0053.
+- By repo (mean R a trade, net / gross): wtpy dual thrust M5 -0.010 / -0.008 (2.0 M trades), Qbot -0.010 / -0.007
+  (4.4 M, almost all its RSI(6) M1 rule), zenbot -0.004 / -0.002, gekko -0.004 / -0.001, crypto-trading-bot -0.003 /
+  +0.001, charliedream1 -0.024 / -0.004, huseinzol05 -0.002 / +0.033, gocryptotrader -0.112 / -0.027, zvt +0.033 /
+  +0.070, abu +0.019 / +0.122, hikyuu +0.158 / +0.288 (685 trades, long-only daily trend rules, no pair with enough
+  trades and Holm).
+
+**Verdict: 0 of 580 pairs proven.** HZ_TURTLE GBPJPY passes the per-trade test but not the same test on its 23
+independent episodes. Do not redo, do not tune. The 580 pairs go into `RESEARCH_TRIALS` (32 520 -> 33 100).
