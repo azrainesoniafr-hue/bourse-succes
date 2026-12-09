@@ -6,6 +6,7 @@ the bar, so a signal that needed later bars would fail here. No database, no net
 import importlib
 import math
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -23,7 +24,9 @@ SIGNAL_BARS = {
     "ASIAN_RANGE_BREAKOUT": ("EURUSD", "2024-01-02 09:45"),
     "BB_SQUEEZE_SCALPING": ("EURUSD", "2024-01-02 03:45"),
     "CHOON_SCALP": ("EURUSD", "2024-01-02 09:15"),
-    "EMA_PULLBACK_TREND": ("EURUSD", "2024-01-19 16:00"),
+    # Not 2024-01-19 16:00: that SELL came from an EMA200 on the whole history (1.091304 > EMA50 1.091220);
+    # on live's 499 H4 bars it is 1.091211, no stack, no signal (2026-12-09).
+    "EMA_PULLBACK_TREND": ("EURUSD", "2024-01-23 11:45"),
     "ICT_KILLZONE_JUDAS": ("EURUSD", "2025-04-21 09:30"),  # its only EURUSD signal on FTMO bars from 2024-05 to 2026-11
     "ICT_SILVER_BULLET": ("EURUSD", "2024-04-24 17:00"),
     "JUAN_SWING_FIB": ("EURUSD", "2024-01-04 19:45"),
@@ -223,12 +226,26 @@ def test_no_answer_reads_a_later_bar(name):
 def test_the_check_sees_a_column_that_reads_four_bars_ahead(monkeypatch):
     real = StrategyValidator._ensure_indicator_columns
 
-    def leaking(df):
-        out = real(df)
+    def leaking(df, *timeframe):
+        out = real(df, *timeframe)
         return out if out is None or "atr" not in out.columns else out.assign(atr=out["atr"].shift(-4))
 
     monkeypatch.setattr(StrategyValidator, "_ensure_indicator_columns", staticmethod(leaking))
     assert later_bar_reads("RSI")   # RSI sizes its stop on the atr column when it has one
+
+
+def test_ema_columns_are_the_ema_live_computes_on_its_bars():
+    """Live reads its last 499 closed H4 bars, so its EMA200 starts there, not at the start of the history
+    (LIQUIDITY_SWEEP and EMA_PULLBACK read these columns)."""
+    close = pd.Series(100 + np.random.default_rng(7).normal(size=3000).cumsum())
+    df = pd.DataFrame({"open": close, "high": close + 1, "low": close - 1, "close": close})
+    out = StrategyValidator._ensure_indicator_columns(df, "H4")
+    n = StrategyFactory.get_runtime_bar_count("H4") - 1
+    for i in (n - 1, 1234, len(df) - 1):
+        live = close.iloc[i - n + 1:i + 1]
+        for span in (20, 50, 200):
+            assert out[f"ema_{span}"].iloc[i] == pytest.approx(live.ewm(span=span, adjust=False).mean().iloc[-1],
+                                                               rel=1e-12, abs=0)
 
 
 def test_every_registered_strategy_is_covered():

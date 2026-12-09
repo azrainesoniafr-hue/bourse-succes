@@ -436,9 +436,10 @@ class StrategyValidator:
         return df
 
     @staticmethod
-    def _ensure_indicator_columns(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    def _ensure_indicator_columns(df: Optional[pd.DataFrame], timeframe: str = "M15") -> Optional[pd.DataFrame]:
         """
         Pré-calcule ATR + RSI(14 Wilder) + SMA20/50 en une seule passe.
+        `timeframe`: the frame's bars, for the EMA columns (computed on the bars live reads).
 
         Sans colonne `rsi`, les stratégies qui la lisent (ex.
         TREND_RSI_PULLBACK) retombent sur un recalcul ewm du préfixe COMPLET
@@ -468,15 +469,19 @@ class StrategyValidator:
         # la valeur à la position i ne dépend que des barres ≤ i, donc la
         # colonne pré-calculée sur le DF complet donne EXACTEMENT la même
         # valeur qu'un recalcul sur la tranche iloc[:i+1].
-        if "ema_20" not in df.columns:
-            df = df.copy()
-            df["ema_20"] = df["close"].ewm(span=20, adjust=False).mean()
-        if "ema_50" not in df.columns:
-            df = df.copy()
-            df["ema_50"] = df["close"].ewm(span=50, adjust=False).mean()
-        if "ema_200" not in df.columns:
-            df = df.copy()
-            df["ema_200"] = df["close"].ewm(span=200, adjust=False).mean()
+        # But live and paper compute it on their last closed bars only (499 H4), so the EMA starts there:
+        # two adjust=False recursions on the same closes differ by (1-a)^k times their gap k bars earlier.
+        # Full history put the H4 close on the other side of EMA200 on 0.22 % of bars (2026-12-09).
+        window = StrategyFactory.get_runtime_bar_count(timeframe) - 1   # minus the forming bar
+        for span in (20, 50, 200):
+            col = f"ema_{span}"
+            if col not in df.columns:
+                df = df.copy()
+                close = df["close"]
+                full = close.ewm(span=span, adjust=False).mean()
+                lag = window - 1
+                start_gap = close.shift(lag) - full.shift(lag)
+                df[col] = (full + (1 - 2 / (span + 1)) ** lag * start_gap).fillna(full)
         if "adx" not in df.columns:
             # Réplique exacte de ema_pullback_strategy._adx (n=14, Wilder ewm).
             df = df.copy()
@@ -620,7 +625,7 @@ class StrategyValidator:
         for tf_name in sorted(set(runtime_spec.get("timeframes", {}).values())):
             tf_df = self.loader.load(symbol, tf_name)
             if isinstance(tf_df, pd.DataFrame) and not tf_df.empty:
-                tf_df = self._ensure_indicator_columns(tf_df)
+                tf_df = self._ensure_indicator_columns(tf_df, tf_name)
                 if StrategyFactory.base_name(strategy_name) in SMC_PRECOMPUTE_STRATEGIES:
                     tf_df = self._ensure_smc_columns(tf_df)
                 if StrategyFactory.base_name(strategy_name) == "QNN_REGIME":
@@ -645,16 +650,17 @@ class StrategyValidator:
                     continue
                 basket_df = self.loader.load(basket_symbol, basket_tf)
                 if isinstance(basket_df, pd.DataFrame) and not basket_df.empty:
-                    basket_data[basket_symbol] = self._ensure_indicator_columns(basket_df)
+                    basket_data[basket_symbol] = self._ensure_indicator_columns(basket_df, basket_tf)
 
         smt_data = None
         smt_cfg = runtime_spec.get("smt")
         if smt_cfg:
             smt_pair = StrategyFactory.get_smt_pair(strategy_name, symbol)
             if smt_pair:
-                smt_df = self.loader.load(smt_pair, smt_cfg.get("timeframe", "H4"))
+                smt_tf = smt_cfg.get("timeframe", "H4")
+                smt_df = self.loader.load(smt_pair, smt_tf)
                 if isinstance(smt_df, pd.DataFrame) and not smt_df.empty:
-                    smt_data = self._ensure_indicator_columns(smt_df)
+                    smt_data = self._ensure_indicator_columns(smt_df, smt_tf)
 
         context: Dict[str, Any] = {
             "runtime_spec": runtime_spec,
