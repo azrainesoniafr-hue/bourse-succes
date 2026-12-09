@@ -389,6 +389,19 @@ def test_validator_never_sees_the_forming_higher_timeframe_bar():
     assert list(sliced["close"]) == [1.0]
 
 
+def test_other_timeframes_are_live_s_last_closed_bars_only():
+    from strategies.strategy_factory import StrategyFactory
+    n = StrategyFactory.get_runtime_bar_count("H4") - 1
+    index = pd.date_range("2024-01-01", periods=n + 50, freq="4h", tz="UTC")
+    h4 = pd.DataFrame({"close": np.arange(n + 50.0)}, index=index)
+    at = index[-1]   # the last bar is still forming
+    state = dict(positions={"H4": 0}, indexes={"H4": h4.index}, lengths={"H4": len(h4)})
+    v = StrategyValidator._slice_named_dataframe_until(h4, "H4", at, timeframe="H4", **state)
+    e = engine()._slice_timeframe_until(h4, "H4", at, {"H4": 0}, {"H4": h4.index}, {"H4": len(h4)})
+    for sliced in (v, e):
+        assert len(sliced) == n and sliced.index[-1] == index[-2]
+
+
 def _m5_frame():
     idx = pd.date_range("2024-01-08 10:00", periods=8, freq="5min", tz="UTC")
     return pd.DataFrame({"close": range(8)}, index=idx)

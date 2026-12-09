@@ -667,6 +667,9 @@ class StrategyValidator:
             "timeframes": timeframes,
             "basket": basket_data,
             "smt": smt_data,
+            # QNN's validation prediction cache is keyed on the H4 prefix length: a fixed window would give every bar
+            # the same prediction. Its model differs from live's anyway (trained once vs live's daily 499 bars).
+            "whole_prefix": StrategyFactory.base_name(strategy_name) == "QNN_REGIME",
         }
 
         if runtime_spec.get("requires_news_events"):
@@ -686,6 +689,7 @@ class StrategyValidator:
         indexes: Dict[str, Any],
         lengths: Dict[str, int],
         timeframe: Optional[str] = None,
+        window: bool = True,
     ) -> Optional[pd.DataFrame]:
         if not isinstance(df, pd.DataFrame) or key not in indexes:
             return df
@@ -703,7 +707,10 @@ class StrategyValidator:
             pos += 1
 
         positions[key] = pos
-        return df.iloc[:pos]
+        # Live and paper hand a strategy their last closed bars only (runtime count minus the forming bar).
+        # PAUL_COT samples its weekly proxy from the frame's first bar: the whole prefix gave other signals (2026-12-09).
+        start = max(0, pos - (StrategyFactory.get_runtime_bar_count(timeframe) - 1)) if window else 0
+        return df.iloc[start:pos]
 
     def _build_runtime_kwargs(
         self,
@@ -733,6 +740,7 @@ class StrategyValidator:
                 tf_indexes,
                 tf_lengths,
                 timeframe=tf_name,
+                window=not runtime_context.get("whole_prefix", False),
             )
             if isinstance(tf_slice, pd.DataFrame) and not tf_slice.empty:
                 kwargs[kwarg_name] = tf_slice

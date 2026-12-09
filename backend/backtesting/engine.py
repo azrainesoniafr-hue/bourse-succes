@@ -849,6 +849,7 @@ class BacktestEngine:
                     sliced = df.loc[df.index + basket_duration <= closed_at]
                 else:
                     sliced = df.loc[df.index <= closed_at]
+                sliced = sliced.iloc[-(StrategyFactory.get_runtime_bar_count(basket_cfg.get("timeframe", "")) - 1):]
                 if len(sliced) > 0:
                     sliced_basket[symbol] = sliced
             if sliced_basket:
@@ -899,7 +900,8 @@ class BacktestEngine:
                 pos += 1
 
         tf_positions[tf_name] = pos
-        return tf_df.iloc[:pos]
+        # Live's last closed bars only, as the validator (_slice_named_dataframe_until).
+        return tf_df.iloc[max(0, pos - (StrategyFactory.get_runtime_bar_count(tf_name) - 1)):pos]
 
     def _get_execution_bar(self, df_m15: pd.DataFrame, i: int, config: BacktestConfig):
         # Anti look-ahead (B2): a signal computed at the close of bar i cannot be
