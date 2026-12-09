@@ -1,0 +1,976 @@
+[
+ {
+  "strategy": "ASIAN_RANGE_BREAKOUT",
+  "symbol": "EURUSD",
+  "asked": 5127,
+  "full_signals": 32,
+  "live_signals": 32,
+  "identical": 32,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 28
+ },
+ {
+  "strategy": "BB_SQUEEZE_SCALPING",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 315,
+  "live_signals": 315,
+  "identical": 315,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 125
+ },
+ {
+  "strategy": "CHOON_SCALP",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 29,
+  "live_signals": 29,
+  "identical": 29,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 144
+ },
+ {
+  "strategy": "EMA_PULLBACK_TREND",
+  "symbol": "EURUSD",
+  "asked": 3474,
+  "full_signals": 4,
+  "live_signals": 4,
+  "identical": 4,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 35
+ },
+ {
+  "strategy": "ICT_KILLZONE_JUDAS",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 0,
+  "live_signals": 0,
+  "identical": 0,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 62
+ },
+ {
+  "strategy": "ICT_SILVER_BULLET",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 1,
+  "live_signals": 1,
+  "identical": 1,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 54
+ },
+ {
+  "strategy": "JUAN_SWING_FIB",
+  "symbol": "EURUSD",
+  "asked": 4591,
+  "full_signals": 46,
+  "live_signals": 46,
+  "identical": 46,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 83
+ },
+ {
+  "strategy": "KILLZONE_ORDER_BLOCK",
+  "symbol": "EURUSD",
+  "asked": 5532,
+  "full_signals": 2,
+  "live_signals": 2,
+  "identical": 2,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 54
+ },
+ {
+  "strategy": "LIQUIDITY_SWEEP_REVERSAL",
+  "symbol": "EURUSD",
+  "asked": 4550,
+  "full_signals": 184,
+  "live_signals": 184,
+  "identical": 184,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 63
+ },
+ {
+  "strategy": "MOMENTUM_CROSS_ASSET",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 0,
+  "live_signals": 0,
+  "identical": 0,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 275
+ },
+ {
+  "strategy": "MovingAverage",
+  "symbol": "EURUSD",
+  "asked": 5947,
+  "full_signals": 186,
+  "live_signals": 186,
+  "identical": 186,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 33
+ },
+ {
+  "strategy": "ORB_LONDON_OPEN",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 0,
+  "live_signals": 0,
+  "identical": 0,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 52
+ },
+ {
+  "strategy": "PAUL_COT_FUNDAMENTAL",
+  "symbol": "EURUSD",
+  "asked": 5819,
+  "full_signals": 1,
+  "live_signals": 17,
+  "identical": 1,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 16,
+  "live_errors": 0,
+  "diffs": [
+   {
+    "bar": "2024-02-28 11:45:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 12:00:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 12:15:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 12:30:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 12:45:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 13:00:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 13:15:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 13:30:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 13:45:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 14:00:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 14:15:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 14:30:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 14:45:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 15:00:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 15:15:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   },
+   {
+    "bar": "2024-02-28 15:30:00+00:00",
+    "full": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "live": [
+     "SELL",
+     1.07998,
+     1.0870907857142857,
+     1.0693138214285711
+    ],
+    "same": false
+   }
+  ],
+  "seconds": 62
+ },
+ {
+  "strategy": "PEPIJN_PYRAMID",
+  "symbol": "EURUSD",
+  "asked": 5414,
+  "full_signals": 63,
+  "live_signals": 63,
+  "identical": 63,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 89
+ },
+ {
+  "strategy": "QNN_REGIME",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 0,
+  "live_signals": 0,
+  "identical": 0,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 503
+ },
+ {
+  "strategy": "RSI",
+  "symbol": "EURUSD",
+  "asked": 5717,
+  "full_signals": 52,
+  "live_signals": 51,
+  "identical": 51,
+  "same_side_other_levels": 0,
+  "full_only": 1,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [
+   {
+    "bar": "2024-03-26 10:00:00+00:00",
+    "full": [
+     "SELL",
+     1.08507,
+     1.08607,
+     1.082737
+    ],
+    "live": [
+     "HOLD",
+     null,
+     null,
+     null
+    ],
+    "same": false
+   }
+  ],
+  "seconds": 31
+ },
+ {
+  "strategy": "TJR",
+  "symbol": "EURUSD",
+  "asked": 5029,
+  "full_signals": 14,
+  "live_signals": 14,
+  "identical": 14,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 67
+ },
+ {
+  "strategy": "SMC_ICT",
+  "symbol": "EURUSD",
+  "asked": 4247,
+  "full_signals": 136,
+  "live_signals": 136,
+  "identical": 136,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 115
+ },
+ {
+  "strategy": "SMC_ICT_BEST",
+  "symbol": "EURUSD",
+  "asked": 4247,
+  "full_signals": 136,
+  "live_signals": 136,
+  "identical": 136,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 114
+ },
+ {
+  "strategy": "SMC_ICT_BOOST",
+  "symbol": "EURUSD",
+  "asked": 4247,
+  "full_signals": 136,
+  "live_signals": 136,
+  "identical": 136,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 116
+ },
+ {
+  "strategy": "SMC_ICT_LIQUIDITY",
+  "symbol": "EURUSD",
+  "asked": 4247,
+  "full_signals": 136,
+  "live_signals": 136,
+  "identical": 136,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 114
+ },
+ {
+  "strategy": "STATISTICAL_ARBITRAGE",
+  "symbol": "EURUSD",
+  "asked": 5835,
+  "full_signals": 123,
+  "live_signals": 123,
+  "identical": 123,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 444
+ },
+ {
+  "strategy": "TRADING_SASHA",
+  "symbol": "EURUSD",
+  "asked": 5997,
+  "full_signals": 6,
+  "live_signals": 6,
+  "identical": 6,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 54
+ },
+ {
+  "strategy": "TREND_BREAKOUT_D1",
+  "symbol": "EURUSD",
+  "asked": 2715,
+  "full_signals": 3,
+  "live_signals": 3,
+  "identical": 3,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 15
+ },
+ {
+  "strategy": "LONDON_BREAKOUT_XAU",
+  "symbol": "XAUUSD",
+  "asked": 5774,
+  "full_signals": 29,
+  "live_signals": 29,
+  "identical": 29,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 25
+ },
+ {
+  "strategy": "ICHIMOKU_XAU_H1",
+  "symbol": "XAUUSD",
+  "asked": 144,
+  "full_signals": 2,
+  "live_signals": 2,
+  "identical": 2,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 1
+ },
+ {
+  "strategy": "TREND_RSI_PULLBACK",
+  "symbol": "EURUSD",
+  "asked": 6053,
+  "full_signals": 115,
+  "live_signals": 115,
+  "identical": 115,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 35
+ },
+ {
+  "strategy": "TRIPLE_RSI_MEAN_REVERSION",
+  "symbol": "EURUSD",
+  "asked": 4891,
+  "full_signals": 1,
+  "live_signals": 1,
+  "identical": 1,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 66
+ },
+ {
+  "strategy": "VWAP_INSTITUTIONAL_REVERSAL",
+  "symbol": "EURUSD",
+  "asked": 5072,
+  "full_signals": 122,
+  "live_signals": 122,
+  "identical": 122,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 46
+ },
+ {
+  "strategy": "VolumeProfile_FTMO",
+  "symbol": "EURUSD",
+  "asked": 5424,
+  "full_signals": 38,
+  "live_signals": 38,
+  "identical": 38,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 34
+ },
+ {
+  "strategy": "PROP_SILVER_BULLET",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 17,
+  "live_signals": 17,
+  "identical": 17,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 169
+ },
+ {
+  "strategy": "PROP_TURTLE_SOUP",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 30,
+  "live_signals": 30,
+  "identical": 30,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 163
+ },
+ {
+  "strategy": "PROP_ASIAN_BREAKOUT",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 64,
+  "live_signals": 64,
+  "identical": 64,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 130
+ },
+ {
+  "strategy": "PROP_NY_ORB",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 58,
+  "live_signals": 58,
+  "identical": 58,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 129
+ },
+ {
+  "strategy": "PROP_NR7",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 11,
+  "live_signals": 11,
+  "identical": 11,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 238
+ },
+ {
+  "strategy": "PROP_WILLIAMS_VB",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 45,
+  "live_signals": 45,
+  "identical": 45,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 273
+ },
+ {
+  "strategy": "PROP_EMA_CROSS_ADX",
+  "symbol": "EURUSD",
+  "asked": 4112,
+  "full_signals": 10,
+  "live_signals": 10,
+  "identical": 10,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 95
+ },
+ {
+  "strategy": "PROP_HOLY_GRAIL",
+  "symbol": "EURUSD",
+  "asked": 4809,
+  "full_signals": 16,
+  "live_signals": 16,
+  "identical": 16,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 131
+ },
+ {
+  "strategy": "PROP_DONCHIAN",
+  "symbol": "EURUSD",
+  "asked": 48,
+  "full_signals": 1,
+  "live_signals": 1,
+  "identical": 1,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 2
+ },
+ {
+  "strategy": "PROP_SUPERTREND",
+  "symbol": "EURUSD",
+  "asked": 1540,
+  "full_signals": 20,
+  "live_signals": 20,
+  "identical": 20,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 59
+ },
+ {
+  "strategy": "PROP_RSI2",
+  "symbol": "EURUSD",
+  "asked": 3547,
+  "full_signals": 3,
+  "live_signals": 3,
+  "identical": 3,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 71
+ },
+ {
+  "strategy": "PROP_BOLLINGER_MR",
+  "symbol": "EURUSD",
+  "asked": 4815,
+  "full_signals": 83,
+  "live_signals": 83,
+  "identical": 83,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 116
+ },
+ {
+  "strategy": "PROP_IBS",
+  "symbol": "EURUSD",
+  "asked": 5851,
+  "full_signals": 12,
+  "live_signals": 12,
+  "identical": 12,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 116
+ },
+ {
+  "strategy": "PROP_NIGHT_MR",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 137,
+  "live_signals": 137,
+  "identical": 137,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 134
+ },
+ {
+  "strategy": "PROP_TTM_SQUEEZE",
+  "symbol": "EURUSD",
+  "asked": 1948,
+  "full_signals": 12,
+  "live_signals": 12,
+  "identical": 12,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 48
+ },
+ {
+  "strategy": "LEAD_OVERNIGHT_US100",
+  "symbol": "US100",
+  "asked": 5760,
+  "full_signals": 49,
+  "live_signals": 49,
+  "identical": 49,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 148
+ },
+ {
+  "strategy": "LEAD_NOISE_AREA_US100",
+  "symbol": "US100",
+  "asked": 5760,
+  "full_signals": 212,
+  "live_signals": 212,
+  "identical": 212,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 237
+ },
+ {
+  "strategy": "SCALP_VWAP_TREND_US100",
+  "symbol": "US100",
+  "asked": 5760,
+  "full_signals": 1554,
+  "live_signals": 1554,
+  "identical": 1554,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 226
+ },
+ {
+  "strategy": "SCALP_EMA_STOCH",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 237,
+  "live_signals": 237,
+  "identical": 237,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 140
+ },
+ {
+  "strategy": "SCALP_EMA_RSI",
+  "symbol": "EURUSD",
+  "asked": 6139,
+  "full_signals": 135,
+  "live_signals": 135,
+  "identical": 135,
+  "same_side_other_levels": 0,
+  "full_only": 0,
+  "live_only": 0,
+  "live_errors": 0,
+  "diffs": [],
+  "seconds": 147
+ }
+]
