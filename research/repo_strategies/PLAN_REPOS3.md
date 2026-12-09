@@ -194,6 +194,81 @@ close, order "tomorrow".
   exit, stop or position: no trading rule, as Crypto-Signal. Several need A-share data (limit-up, private
   placements, RPS ranks over the market). `instock/trade/strategies` are broker demos (IPO subscription).
 
+## Added while coding, before any result (2026-12-09, `repos3_rules.py`)
+
+- **Bars:** built from the FTMO M1 csv on the server clock, left-labelled (minute sizes divide the hour, so H1 and
+  below match UTC candles; 120m and 4h buckets are server-clock ones). Indicators: TA-Lib equivalents from
+  `freqtrade_rules.py`; EMA seeds (first value or SMA) only differ during the warm-up.
+- **Positions:** a buy / sell (or long / short / close) decided on a bar's close is the target from the next open
+  (`units`, safety stop); after a safety stop the rule re-enters only when its target changes (`PLAN_ALL.md`).
+- **gekko:** tulip-adx runs on its own `candleSize = 10` (10 min), tulip-multi-strat on `candleSize = 1` (M1); the
+  others on the sample config's 60 min. The trend counter keeps its count through neutral candles (StochRSI resets).
+- **zenbot:** lib/sma.js and lib/bollinger.js use the periods before the current one; keltnerchannel 1.4 = SMA of
+  the typical price ± SMA of high - low, previous 20 periods; bollinger-bands 3.0 = population sd.
+  - macd: its overbought RSI(25) >= 70 is a real `sell` that returns before the histogram test (the reading note
+    above was wrong); dema's overbought gives `sold` (no order) and skips the test; ta_macd's gives `sold`,
+    ta_macd_ext's `sell` with SMA averages: **ta_macd and ta_macd_ext differ from macd, both are tested.**
+  - ehlers_mama and ehlers_trend pass the strategy state to `tv.HAohlc4` (no OHLC on it): NaN source, they never
+    trade; vpt sets `s.trend`, never `s.signal`: never trades. Kept, as coded (as Diamond in `PLAN_FREQTRADE.md`).
+  - **wavetrend: excluded** — its order size changes with the zone (`sell_pct` / `buy_pct` 99, 5 or 1 %): it scales
+    in and out, like the DCA and grid rules left out.
+  - rsi: `s.asset_capital` is set by the engine and stays > 0 after the first buy (`sell_pct` 99 leaves 1 %);
+    `s.currency_capital` is never set (false). multi: its four sub-strategies share `s.signal` (not reset between
+    them) and `s.trend`. renko: rebuilt each period from 201 periods back, walking newest to oldest, as coded.
+    trend_bollinger's oversold branch reads a value nothing computes (never taken). sar: before any trade it
+    signals its trend every period.
+- **crypto-trading-bot:** `lastSignal` = the open position's side. obv_pump_dump, trader and
+  pivot_reversal_strategy only open positions (their exits are the user's watchdog settings, none by default):
+  out at the safety stop only, a new entry when flat. dip_catcher's three HMAs are all HMA(9) of the close (its
+  `hma_*_candle_source` defaults are 'close'); its cloud is Ichimoku x 4 (spanB = 208-period mid, not displaced).
+
+- **OctoBot: both profiles out.** DailyTradingMode sizes each order from the evaluation's strength (10 to 90 % of
+  the funds left, limit orders priced from the risk setting) and buys again on each new LONG state; DipAnalyser
+  buys a weighted share of the funds on every dip signal, each with its own sell orders. Both scale in and out, like
+  wavetrend above and the DCA rules: not one position. (Its DoubleMovingAverage evaluator also normalises over the
+  whole candle buffer.)
+- **Superalgos: both systems out.** Their rules are in the workspaces `Weak-Hands-Buster v2.json` and
+  `BB-Top-Bounce.json`, which are not in the repo (no such file in its tree); the pages give no condition for WHB and
+  one of BBTB's eight strategies, whose phase switches "may vary in each strategy". Both pages also state that their
+  fixed volatility filters stop them trading since 2021 (our data starts in 2020).
+- **gocryptotrader rsi:** the example buys up to 2 BTC (40 000 USDT) on every 3 h candle at RSI <= 30 and sells up to
+  2 BTC on every candle at >= 70; read as one position, as pre-registered (in on the first, out on the first).
+- **Binance volatility bot:** a rise is the close against the lowest low of this M1 bar and the one before (every
+  low of a bar comes before its close); stop 5 %, and its moving take profit read as a 0.4 % trail from the best
+  close once in profit. It finds no entry on FTMO BTCUSD: it stays, as coded (0 trades).
+- **abu:** each buy factor (xd, side) skips xd days after its buy, its orders stay open together (net units, up to 3,
+  PLAN_ALL's pyramiding cap); ATR = Wilder ATR(14) and ATR(21) of the day; lecture 11's sells per order on the
+  close (stop 1.0 x (ATR21 + ATR14), target 3.0 x the same, one-day drop > 1.5 ATR21, give-back > 1.5 ATR21 once
+  the best close is ATR21 in profit); lecture 1: out when the close is the lowest of 120 days. Its own fill (the
+  next day's mean price) read as the next open.
+- **Qbot:** QB_ADX holds from the next open for 3 days after the first bar of each run of signals (the file drops
+  the following bars of a run); QB_SMA5 (`klines_bt.py`) buys one lot on every bar above SMA(5) and sells one per bar
+  below: units up to 3; QB_RSI6_MIN: `CCI.py` reads RSI(6) of the last and previous bar, its average cost from our
+  fills, and skips its 20-bar stop on any bar of the RSI > 80 branch, as coded. backtrader RSI = Wilder, Bollinger =
+  population sd.
+- **huseinzol05:** `GOOG-year.csv` has 252 rows: turtle N = ceil(25.2) = 26 (one unit per signal day, up to 3),
+  moving average 6 / 12 (int(6.3), int(12.6)), signal rolling delay 4, starting held (initial_state 1).
+- **charliedream1 vibe skills:** the contract (`strategy-generate/SKILL.md`) makes the series the target position
+  (1 long, -1 short, 0 flat), so event signals hold one day, as coded. In: candlestick, ichimoku, seasonal,
+  technical-basic, volatility. **Out:** chanlun (built on czsc's bi / zhongshu and five czsc signal functions:
+  the library excluded in `PLAN_ALL.md`); elliott-wave and harmonic (swings from centred rolling windows, signals
+  written on the swing bar: future bars, as abcd); smc (smartmoneyconcepts: swings from a centred window, BOS / CHoCH
+  written on an earlier swing's bar, FVG on the middle candle: future bars); minute-analysis (VWAP / volume profile
+  tools, no SignalEngine).
+- **hikyuu:** quick_crtsg's turtle uses the highest / lowest **close** of the previous 20 days (not the high / low
+  read above). `default.sys.趋势双均线` is in hikyuu_hub (`sys/趋势双均线/part.py`, read there): MA(10) > MA(120) long,
+  else flat. **Demo1 and Demo2 out:** Demo1's money manager sells half the position on every day under MA(20),
+  Demo2 builds 50 % then buys and sells equal tranches on each cross: they scale in and out.
+- **wtpy DualThrust:** one position, long first when both bounds are touched by the same bar, no reversal in one
+  bar (as coded).
+- **zvt:** a target is bought when selected and not held and sold when not selected (`filter_result` False); the
+  default profit control sells at +300 % or -30 % of the close; the weekly factor is the last completed week (server
+  weeks). EMA with min_periods (NaN warm-up = not selected). **ZV_KEEP_RUN out:** its pool step ranks stocks by
+  volume and fund holdings.
+- **Count:** 12 gekko + 35 zenbot (wavetrend out) + 9 crypto-trading-bot + gocryptotrader + volatility bot on BTCUSD
+  (58 rules); 2 abu + 7 Qbot + 3 huseinzol05 + 5 + 5 charliedream1 + 2 hikyuu + wtpy + 4 zvt on the 18 symbols
+  (29 rules).
+
 ## Verdict (as `PLAN_ALL.md`)
 
 Per rule × symbol: at least 100 trades (30 for rules deciding once a day); mean R > 0 after costs, overall, in A
