@@ -1,0 +1,13 @@
+//! Computing core of the bot in Rust (step 1 of the migration, owner 2026-12-12: "par étapes").
+//!
+//! Each module mirrors one Python file and says which. The rule is the same trades as Python, bit for bit:
+//! research/rust_port/compare.py checks it on every symbol before anything uses this code.
+
+pub mod clock;
+pub mod costs;
+pub mod data;
+pub mod indicators;
+pub mod pyfloat;
+pub mod sim;
+pub mod sizing;
+pub mod strategies;
