@@ -2,7 +2,8 @@
 
 python research/rust_port/compare.py <python dir> <rust dir>
 Each dir holds <STRATEGY>_<SYMBOL>.json from py_ref.py (Python, isolated container) and rust/ `simulate` (Rust).
-With <STRATEGY>_<SYMBOL>_cols.npz / _cols.bin present it also compares the bars and indicator columns.
+With <STRATEGY>_<SYMBOL>_cols.npz / _cols.bin present it also compares the bars and indicator columns, and with
+"signals" in both (--days runs) every answer of the strategy, in the order asked.
 Exit code 1 on any difference.
 """
 import json
@@ -18,6 +19,18 @@ def same(a, b) -> bool:
     if isinstance(a, float) or isinstance(b, float):
         return float(a) == float(b) or (a != a and b != b)
     return a == b
+
+
+def compare_signals(py: list, rs: list) -> list:
+    diffs = []
+    if len(py) != len(rs):
+        diffs.append(f"answer count {len(py)} (Python) vs {len(rs)} (Rust)")
+    for k, (a, b) in enumerate(zip(py, rs)):
+        if not all(same(x, y) for x, y in zip(a, b)):
+            diffs.append(f"answer {k}: {a!r} vs {b!r}")
+            if len(diffs) > 5:
+                break
+    return diffs
 
 
 def compare_trades(py: dict, rs: dict) -> list:
@@ -78,12 +91,16 @@ def main() -> int:
         npz, binfile = py_dir / (py_file.stem + "_cols.npz"), rs_dir / (py_file.stem + "_cols.bin")
         if npz.exists() and binfile.exists():
             diffs += compare_columns(npz, binfile)
+        if "signals" in py and "signals" in rs:
+            diffs += compare_signals(py["signals"], rs["signals"])
         total_py += py["simulate_s"]
         total_rs += rs["simulate_s"]
         status = "IDENTICAL" if not diffs else "DIFFERENT"
         failed += bool(diffs)
-        print(f"{py_file.stem}: {status}, {len(py['trades'])} trades, simulate {py['simulate_s']:.1f} s (Python) "
-              f"vs {rs['simulate_s']:.3f} s (Rust)")
+        answers = py.get("signals")
+        entries = f", {sum(a[1] != 'HOLD' for a in answers)}/{len(answers)} answers BUY or SELL" if answers else ""
+        print(f"{py_file.stem}: {status}, {len(py['trades'])} trades{entries}, simulate {py['simulate_s']:.1f} s "
+              f"(Python) vs {rs['simulate_s']:.3f} s (Rust)")
         for d in diffs:
             print("   ", d)
     if total_rs:

@@ -111,18 +111,39 @@ pub fn resample(m1: &Bars, secs: i64) -> Bars {
     out
 }
 
-/// A frame with the columns `_calculate_indicators` adds (the strategies read them when present).
+/// A frame with the columns `_calculate_indicators` and the validator's `_ensure_indicator_columns` add (the
+/// strategies read them when present). All are causal: computed on cut bars, they equal the full history's
+/// columns on the rows kept.
 pub struct Frame {
     pub bars: Bars,
     pub rsi: Vec<f64>,
     pub atr: Vec<f64>,
+    /// sma_20, also `ma` and `ma_fast`.
+    pub sma20: Vec<f64>,
+    /// sma_50, also `ma_slow`.
+    pub sma50: Vec<f64>,
+    /// ema_20 / ema_50 / ema_200: the EMA live computes on its last closed bars.
+    pub ema20: Vec<f64>,
+    pub ema50: Vec<f64>,
+    pub ema200: Vec<f64>,
+    pub adx: Vec<f64>,
 }
 
 impl Frame {
-    pub fn new(bars: Bars) -> Frame {
-        let rsi = indicators::rsi_com13(&bars.close);
-        let atr = indicators::rolling_mean(&indicators::true_range(&bars.high, &bars.low, &bars.close), 14);
-        Frame { bars, rsi, atr }
+    /// `live_bars`: the timeframe's `_RUNTIME_BAR_COUNTS`, where the EMA columns start.
+    pub fn new(bars: Bars, live_bars: usize) -> Frame {
+        let (h, l, c) = (&bars.high, &bars.low, &bars.close);
+        Frame {
+            rsi: indicators::rsi_com13(c),
+            atr: indicators::rolling_mean(&indicators::true_range(h, l, c), 14),
+            sma20: indicators::rolling_mean(c, 20),
+            sma50: indicators::rolling_mean(c, 50),
+            ema20: indicators::windowed_ema(c, 20, live_bars),
+            ema50: indicators::windowed_ema(c, 50, live_bars),
+            ema200: indicators::windowed_ema(c, 200, live_bars),
+            adx: indicators::adx14(h, l, c),
+            bars,
+        }
     }
 }
 

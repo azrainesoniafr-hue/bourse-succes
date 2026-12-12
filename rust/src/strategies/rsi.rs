@@ -3,11 +3,10 @@
 //! Known Python flaw kept as is (owner's rule: same trades first, fixes later and one by one): its pip table lacks
 //! AUDJPY, USDCAD, USDCHF, US500 and the oils, so their minimum stop is 10 x 0.0001 in price, nothing on AUDJPY.
 
-use super::{Side, Signal, Strategy, Tf, View};
+use super::{Daily, Side, Signal, Strategy, Tf, View};
 use crate::clock;
 use crate::indicators::{com_from_span, ewm_last};
 use crate::pyfloat;
-use chrono::NaiveDate;
 
 const OVERSOLD: f64 = 30.0;
 const OVERBOUGHT: f64 = 70.0;
@@ -45,30 +44,17 @@ fn min_sl_pips(sym: &str) -> f64 {
 
 pub struct Rsi {
     symbol: String,
-    /// `_daily_signals`: only today's key survives an increment, so one (day, count) is the same state.
-    daily: Option<(NaiveDate, u32)>,
+    daily: Daily,
 }
 
 impl Rsi {
     pub fn new(symbol: &str) -> Rsi {
-        Rsi { symbol: symbol.to_string(), daily: None }
-    }
-
-    fn daily_count(&self, today: NaiveDate) -> u32 {
-        match self.daily {
-            Some((day, n)) if day == today => n,
-            _ => 0,
-        }
-    }
-
-    fn daily_increment(&mut self, today: NaiveDate) {
-        let n = self.daily_count(today);
-        self.daily = Some((today, n + 1));
+        Rsi { symbol: symbol.to_string(), daily: Daily::default() }
     }
 }
 
-/// `_h4_trend`: close against EMA50 of the H4 bars handed over, 0.1 % bands.
-fn h4_trend(close: &[f64]) -> i8 {
+/// `_h4_trend`: close against EMA50 of the H4 bars handed over, 0.1 % bands (VOLUME_PROFILE's is the same).
+pub(super) fn h4_trend(close: &[f64]) -> i8 {
     if close.len() < 55 {
         return 0;
     }
@@ -119,7 +105,7 @@ impl Strategy for Rsi {
     }
 
     fn reset_daily_state(&mut self) {
-        self.daily = None;
+        self.daily.reset();
     }
 
     fn analyze(&mut self, v: &View) -> Signal {
@@ -137,7 +123,7 @@ impl Strategy for Rsi {
         if !(8..21).contains(&hour) {
             return Signal::hold(0.0);
         }
-        if self.daily_count(v.today) >= MAX_DAILY {
+        if self.daily.count(v.today) >= MAX_DAILY {
             return Signal::hold(0.0);
         }
 
@@ -186,7 +172,7 @@ impl Strategy for Rsi {
             Side::Sell => (entry + sl_dist, entry - tp_dist),
         };
 
-        self.daily_increment(v.today);
+        self.daily.increment(v.today);
         Signal {
             side: Some(side),
             confidence,

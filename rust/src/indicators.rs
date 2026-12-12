@@ -7,6 +7,11 @@
 
 /// `Series.rolling(window).mean()` (min_periods = window).
 pub fn rolling_mean(values: &[f64], window: usize) -> Vec<f64> {
+    rolling_mean_min(values, window, window)
+}
+
+/// `Series.rolling(window, min_periods=min_periods).mean()`.
+pub fn rolling_mean_min(values: &[f64], window: usize, min_periods: usize) -> Vec<f64> {
     // window 1 makes pandas restart its sums at every row, a path not replayed here
     assert!(window >= 2, "rolling window under 2 not ported");
     let n = values.len();
@@ -56,7 +61,7 @@ pub fn rolling_mean(values: &[f64], window: usize) -> Vec<f64> {
             }
             add(values[i], &mut nobs, &mut sum_x, &mut neg_ct, &mut same_run, &mut prev_value);
         }
-        if nobs >= window as i64 && nobs > 0 {
+        if nobs >= min_periods as i64 && nobs > 0 {
             let mut result = sum_x / nobs as f64;
             if same_run >= nobs {
                 result = prev_value;
@@ -66,6 +71,57 @@ pub fn rolling_mean(values: &[f64], window: usize) -> Vec<f64> {
                 result = 0.0;
             }
             out[i] = result;
+        }
+    }
+    out
+}
+
+/// `Series.rolling(window).std()` (ddof 1): pandas roll_var (Welford with a Kahan term, the same-value run rule),
+/// square root with negatives as 0.
+pub fn rolling_std(values: &[f64], window: usize) -> Vec<f64> {
+    rolling_std_min(values, window, window)
+}
+
+/// `Series.rolling(window, min_periods=min_periods).std()`.
+pub fn rolling_std_min(values: &[f64], window: usize, min_periods: usize) -> Vec<f64> {
+    assert!(window >= 2, "rolling window under 2 not ported");
+    let (mut nobs, mut mean_x, mut ssqdm_x, mut comp_add, mut comp_remove) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let mut same_run = 0i64;
+    let mut prev_value = values.first().copied().unwrap_or(0.0);
+    let mut out = vec![f64::NAN; values.len()];
+    for i in 0..values.len() {
+        if i >= window {
+            let val = values[i - window];
+            if !val.is_nan() {
+                nobs -= 1.0;
+                if nobs != 0.0 {
+                    let prev_mean = mean_x - comp_remove;
+                    let y = val - comp_remove;
+                    let t = y - mean_x;
+                    comp_remove = t + mean_x - y;
+                    mean_x -= t / nobs;
+                    ssqdm_x -= (val - prev_mean) * (val - mean_x);
+                } else {
+                    mean_x = 0.0;
+                    ssqdm_x = 0.0;
+                }
+            }
+        }
+        let val = values[i];
+        if !val.is_nan() {
+            same_run = if val == prev_value { same_run + 1 } else { 1 };
+            prev_value = val;
+            nobs += 1.0;
+            let prev_mean = mean_x - comp_add;
+            let y = val - comp_add;
+            let t = y - mean_x;
+            comp_add = t + mean_x - y;
+            mean_x = if nobs != 0.0 { mean_x + t / nobs } else { 0.0 };
+            ssqdm_x += (val - prev_mean) * (val - mean_x);
+        }
+        if nobs >= min_periods as f64 && nobs > 1.0 {
+            let var = if same_run as f64 >= nobs { 0.0 } else { ssqdm_x / (nobs - 1.0) };
+            out[i] = if var < 0.0 { 0.0 } else { var.sqrt() };
         }
     }
     out
@@ -158,6 +214,16 @@ fn nanmax3(a: f64, b: f64, c: f64) -> f64 {
 
 /// data_loader `_calculate_indicators` RSI: Wilder ewm(com=13) of gains and losses, zero losses as 1e-10.
 pub fn rsi_com13(close: &[f64]) -> Vec<f64> {
+    rsi(close, 13.0)
+}
+
+/// `ewm(alpha=a)`: pandas turns alpha into com = (1 - a) / a, then back into 1 / (1 + com) (not always a again).
+pub fn com_from_alpha(alpha: f64) -> f64 {
+    (1.0 - alpha) / alpha
+}
+
+/// The RSI the strategies write: ewm(com) of `delta.where(delta > 0, 0.0)` and of the losses, zero losses as 1e-10.
+pub fn rsi(close: &[f64], com: f64) -> Vec<f64> {
     let n = close.len();
     let mut gain = Vec::with_capacity(n);
     let mut loss = Vec::with_capacity(n);
@@ -166,8 +232,8 @@ pub fn rsi_com13(close: &[f64]) -> Vec<f64> {
         gain.push(if delta > 0.0 { delta } else { 0.0 }); // NaN > 0 is false: 0.0, as `where` gives
         loss.push(-(if delta < 0.0 { delta } else { 0.0 }));
     }
-    let gain = ewm_mean(&gain, 13.0);
-    let loss = ewm_mean(&loss, 13.0);
+    let gain = ewm_mean(&gain, com);
+    let loss = ewm_mean(&loss, com);
     gain.iter()
         .zip(&loss)
         .map(|(&g, &l)| {
@@ -175,6 +241,69 @@ pub fn rsi_com13(close: &[f64]) -> Vec<f64> {
             100.0 - (100.0 / (1.0 + g / l))
         })
         .collect()
+}
+
+/// `(1 - 2 / (span + 1)) ** lag` as the backend image's Python computes it (glibc pow): Windows' pow is up to
+/// 24 ULP away on these, so the values are taken from the image.
+fn ema_start_factor(span: u32, lag: usize) -> f64 {
+    f64::from_bits(match (span, lag) {
+        (20, 498) => 0x3b71133c1a4ad591,
+        (50, 498) => 0x3e2320ffa418ad99,
+        (200, 498) => 0x3f7c27ad8a431c7e,
+        (20, 298) => 0x3d3f617788f12ce8,
+        (50, 298) => 0x3edbdf6a41fbc8f6,
+        (200, 298) => 0x3faa015a5da755da,
+        (20, 308) => 0x3d2711c383c972df,
+        (50, 308) => 0x3ed2aec1b126adc2,
+        (200, 308) => 0x3fa787d12b9facc7,
+        (20, 258) => 0x3d9adc3c78f65a1a,
+        (50, 258) => 0x3f0142af80711af0,
+        (200, 258) => 0x3fb365d18007158f,
+        _ => panic!("no glibc pow value for span {span}, lag {lag}: add it from the backend image"),
+    })
+}
+
+/// validator `_ensure_indicator_columns` ema_{span}: the full-history EMA moved to the one started on live's last
+/// closed bars (`live_bars - 1` of them): full + (1 - a) ** lag * (close - full) taken lag bars back.
+pub fn windowed_ema(close: &[f64], span: u32, live_bars: usize) -> Vec<f64> {
+    let lag = live_bars - 2;
+    let full = ewm_mean(close, com_from_span(span as f64));
+    let factor = ema_start_factor(span, lag);
+    (0..close.len())
+        .map(|i| {
+            if i < lag {
+                return full[i]; // fillna(full)
+            }
+            let v = full[i] + factor * (close[i - lag] - full[i - lag]);
+            if v.is_nan() { full[i] } else { v }
+        })
+        .collect()
+}
+
+/// validator `_ensure_indicator_columns` adx: ADX(14) with Wilder ewm(alpha=1/14), as ema_pullback's `_adx`.
+pub fn adx14(high: &[f64], low: &[f64], close: &[f64]) -> Vec<f64> {
+    let com = com_from_alpha(1.0 / 14.0);
+    let n = high.len();
+    let (mut dm_p, mut dm_m) = (vec![0.0; n], vec![0.0; n]);
+    for i in 1..n {
+        let up = high[i] - high[i - 1]; // hi.diff()
+        let down = low[i - 1] - low[i]; // lo.shift() - lo
+        // clip(lower=0) then where(up > down, 0); the first row's NaN gives 0 too
+        dm_p[i] = if up > down { if up >= 0.0 { up } else { 0.0 } } else { 0.0 };
+        dm_m[i] = if down > up { if down >= 0.0 { down } else { 0.0 } } else { 0.0 };
+    }
+    let atr = ewm_mean(&true_range(high, low, close), com);
+    let (ep, em) = (ewm_mean(&dm_p, com), ewm_mean(&dm_m, com));
+    let nan_if_zero = |x: f64| if x == 0.0 { f64::NAN } else { x };
+    let dx: Vec<f64> = (0..n)
+        .map(|i| {
+            let a = nan_if_zero(atr[i]);
+            let (di_p, di_m) = (100.0 * ep[i] / a, 100.0 * em[i] / a);
+            let v = 100.0 * (di_p - di_m).abs() / nan_if_zero(di_p + di_m);
+            if v.is_nan() { 0.0 } else { v }
+        })
+        .collect();
+    ewm_mean(&dx, com)
 }
 
 /// numpy's pairwise sum of a contiguous float64 array (what `Series.mean()` divides by the count).

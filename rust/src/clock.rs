@@ -7,6 +7,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Timelike, Weekday};
 pub const MINUTE: i64 = 60;
 pub const M15: i64 = 15 * MINUTE;
 pub const H4: i64 = 4 * 3600;
+pub const D1: i64 = 86_400;
 
 pub fn naive(t: i64) -> NaiveDateTime {
     DateTime::from_timestamp(t, 0).expect("bar time in range").naive_utc()

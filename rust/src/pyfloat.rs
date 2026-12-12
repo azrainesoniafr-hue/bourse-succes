@@ -8,6 +8,16 @@ pub fn round(x: f64, n: usize) -> f64 {
     format!("{:.*}", n, x).parse().expect("formatted float parses")
 }
 
+/// Python's `min(a, b)`: a unless b < a (NaN and ties differ from f64::min).
+pub fn min(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+
+/// Python's `max(a, b)`: a unless b > a.
+pub fn max(a: f64, b: f64) -> f64 {
+    if b > a { b } else { a }
+}
+
 #[cfg(test)]
 mod tests {
     use super::round;

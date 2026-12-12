@@ -2,35 +2,66 @@
 //! (StrategyFactory._RUNTIME_SPECS, _RUNTIME_BAR_COUNTS, BaseStrategy).
 
 use crate::clock;
-use crate::data::{Bars, Frame};
+use crate::data::Frame;
 use chrono::NaiveDate;
 
+pub mod asian_range;
+pub mod bb_squeeze;
+pub mod choon_scalp;
+pub mod ema_pullback;
+pub mod ict_killzone_judas;
+pub mod juan_swing_fib;
+pub mod killzone_ob;
+pub mod liquidity_sweep;
+pub mod macro_news_sniper;
+pub mod momentum_cross_asset;
+pub mod moving_average;
+pub mod paul_cot;
+pub mod pepijn_pyramid;
 pub mod rsi;
+pub mod silver_bullet;
+pub mod stat_arb;
+pub mod tjr;
+pub mod trading_sasha;
+pub mod trend_breakout_d1;
+pub mod trend_rsi_pullback;
+pub mod triple_rsi;
+pub mod volume_profile;
+pub mod vwap_reversal;
 
 /// Other timeframes a strategy reads, with live's bar count (`_RUNTIME_BAR_COUNTS`) and bar length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tf {
+    M5,
+    H1,
     H4,
+    D1,
 }
 
 impl Tf {
     pub fn seconds(self) -> i64 {
         match self {
+            Tf::M5 => 5 * clock::MINUTE,
+            Tf::H1 => 3600,
             Tf::H4 => clock::H4,
+            Tf::D1 => clock::D1,
         }
     }
 
     /// Bars live fetches, the forming one included.
     pub fn runtime_bar_count(self) -> usize {
         match self {
+            Tf::M5 => 300,
+            Tf::H1 => 260,
             Tf::H4 => 500,
+            Tf::D1 => 310,
         }
     }
 }
 
-/// The closed bars of one other timeframe handed to the strategy: `bars[start..end]`.
+/// The closed bars of one other timeframe handed to the strategy: rows `start..end`, with the loader's columns.
 pub struct Window<'a> {
-    pub bars: &'a Bars,
+    pub frame: &'a Frame,
     pub start: usize,
     pub end: usize,
 }
@@ -43,13 +74,23 @@ impl<'a> Window<'a> {
         self.end == self.start
     }
     pub fn close(&self) -> &'a [f64] {
-        &self.bars.close[self.start..self.end]
+        &self.frame.bars.close[self.start..self.end]
     }
     pub fn high(&self) -> &'a [f64] {
-        &self.bars.high[self.start..self.end]
+        &self.frame.bars.high[self.start..self.end]
     }
     pub fn low(&self) -> &'a [f64] {
-        &self.bars.low[self.start..self.end]
+        &self.frame.bars.low[self.start..self.end]
+    }
+    pub fn open(&self) -> &'a [f64] {
+        &self.frame.bars.open[self.start..self.end]
+    }
+    pub fn atr(&self) -> &'a [f64] {
+        &self.frame.atr[self.start..self.end]
+    }
+    /// Last value of one of the frame's columns, as `df[col].iloc[-1]` on the window.
+    pub fn last(&self, col: &'a [f64]) -> f64 {
+        col[self.end - 1]
     }
 }
 
@@ -63,6 +104,8 @@ pub struct View<'a> {
     pub symbol: &'a str,
     /// `date.today()` inside a simulation: the bar's UTC day.
     pub today: NaiveDate,
+    /// The other symbols' windows of `Strategy::others()` (basket or SMT pair), same order.
+    pub others: Vec<(&'a str, Window<'a>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,9 +129,33 @@ impl Signal {
     }
 }
 
+/// A module's `_daily_signals` dict: an increment deletes every other day's key, so one (day, count) is the same state.
+#[derive(Default)]
+pub struct Daily(Option<(NaiveDate, u32)>);
+
+impl Daily {
+    pub fn count(&self, day: NaiveDate) -> u32 {
+        match self.0 {
+            Some((d, n)) if d == day => n,
+            _ => 0,
+        }
+    }
+    pub fn increment(&mut self, day: NaiveDate) {
+        self.0 = Some((day, self.count(day) + 1));
+    }
+    pub fn reset(&mut self) {
+        self.0 = None;
+    }
+}
+
 pub trait Strategy {
     /// Other timeframes, as `_RUNTIME_SPECS[name]["timeframes"]`.
     fn frames(&self) -> &'static [Tf];
+    /// Other symbols' bars, as the spec's "basket" (its symbols but this one) or "smt" pair: their timeframe and
+    /// names, in the order the kwargs dict holds them.
+    fn others(&self) -> Option<(Tf, Vec<String>)> {
+        None
+    }
     fn analyze(&mut self, view: &View) -> Signal;
     /// `StrategyFactory.reset_strategy_daily_state`.
     fn reset_daily_state(&mut self);
@@ -98,6 +165,32 @@ pub trait Strategy {
 pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
     match name {
         "RSI" | "RSI_STRATEGY" | "RSI_MEAN_REVERSION" => Some(Box::new(rsi::Rsi::new(symbol))),
+        "TREND_RSI_PULLBACK" | "RSI2_MEAN_REVERSION_EDGE" | "MACD" => {
+            Some(Box::new(trend_rsi_pullback::TrendRsiPullback::new(symbol)))
+        }
+        "MovingAverage" | "MOVING_AVERAGE" => Some(Box::new(moving_average::MovingAverage::new(symbol))),
+        "ASIAN_RANGE_BREAKOUT" | "ASIAN_RANGE" => Some(Box::new(asian_range::AsianRange::new(symbol))),
+        "EMA_PULLBACK_TREND" | "EMA_PULLBACK" => Some(Box::new(ema_pullback::EmaPullback::new(symbol))),
+        "VWAP_INSTITUTIONAL_REVERSAL" | "VWAP_REVERSAL" => Some(Box::new(vwap_reversal::VwapReversal::new(symbol))),
+        "KILLZONE_ORDER_BLOCK" | "KILLZONE_OB" => Some(Box::new(killzone_ob::KillzoneOb::new(symbol))),
+        "ICT_SILVER_BULLET" | "SILVER_BULLET" => Some(Box::new(silver_bullet::SilverBullet::new(symbol))),
+        "JUAN_SWING_FIB" => Some(Box::new(juan_swing_fib::JuanSwingFib::default())),
+        "PAUL_COT_FUNDAMENTAL" => Some(Box::new(paul_cot::PaulCot::default())),
+        "PEPIJN_PYRAMID" => Some(Box::new(pepijn_pyramid::PepijnPyramid::default())),
+        "CHOON_SCALP" => Some(Box::new(choon_scalp::ChoonScalp::new(symbol))),
+        "BB_SQUEEZE_SCALPING" | "BB_SQUEEZE" | "GAMMA_SCALPING" => Some(Box::new(bb_squeeze::BbSqueeze::new(symbol))),
+        "LIQUIDITY_SWEEP_REVERSAL" | "LIQUIDITY_SWEEP" => Some(Box::new(liquidity_sweep::LiquiditySweep::new(symbol))),
+        "ICT_KILLZONE_JUDAS" => Some(Box::new(ict_killzone_judas::IctKillzoneJudas::new(symbol))),
+        "MOMENTUM_CROSS_ASSET" => Some(Box::new(momentum_cross_asset::MomentumCrossAsset::new(symbol))),
+        "STATISTICAL_ARBITRAGE" | "STAT_ARB" => Some(Box::new(stat_arb::StatArb::new(symbol))),
+        "MACRO_NEWS_SNIPER" => Some(Box::new(macro_news_sniper::MacroNewsSniper)),
+        "TJR" | "TJR_STRATEGY" => Some(Box::new(tjr::Tjr::new(symbol))),
+        "TRADING_SASHA" | "Swing" | "PriceAction" => Some(Box::new(trading_sasha::TradingSasha::new(symbol))),
+        "TREND_BREAKOUT_D1" => Some(Box::new(trend_breakout_d1::TrendBreakoutD1::default())),
+        "TRIPLE_RSI_MEAN_REVERSION" | "TRIPLE_RSI" => Some(Box::new(triple_rsi::TripleRsi::default())),
+        "VolumeProfile_FTMO" | "VOLUME_PROFILE" | "VOLUME_PROFILE_FTMO" => {
+            Some(Box::new(volume_profile::VolumeProfile::new(symbol)))
+        }
         _ => None,
     }
 }

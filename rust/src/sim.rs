@@ -52,22 +52,30 @@ struct Position {
 pub struct Market<'a> {
     pub symbol: &'a str,
     pub m15: &'a Frame,
-    /// Bars of each `Strategy::frames()` timeframe, same order.
-    pub frames: Vec<&'a Bars>,
+    /// Bars and loader columns of each `Strategy::frames()` timeframe, same order.
+    pub frames: Vec<&'a Frame>,
+    /// `Strategy::others()`: each other symbol's frame on that timeframe, same order.
+    pub others: Vec<(&'a str, &'a Frame)>,
     pub m1: &'a Bars,
     pub costs: &'a CostData,
 }
+
+/// One answer of the strategy: (bar time, BUY / SELL / HOLD, confidence, stop, target), as py_ref.py records it.
+pub type Answer = (i64, &'static str, f64, Option<f64>, Option<f64>);
 
 pub struct Simulator<'a> {
     market: &'a Market<'a>,
     strategy: &'a mut dyn Strategy,
     positions: Vec<usize>,
+    /// Every answer, in the order asked, when `record` is set.
+    pub record: bool,
+    pub answers: Vec<Answer>,
 }
 
 impl<'a> Simulator<'a> {
     pub fn new(market: &'a Market<'a>, strategy: &'a mut dyn Strategy) -> Self {
-        let positions = vec![0; market.frames.len()];
-        Simulator { market, strategy, positions }
+        let positions = vec![0; market.frames.len() + market.others.len()];
+        Simulator { market, strategy, positions, record: false, answers: Vec::new() }
     }
 
     /// `ask(j)`: the strategy's signal at the close of bar j, or None where live does not ask.
@@ -75,26 +83,39 @@ impl<'a> Simulator<'a> {
         let m = self.market;
         let current_time = m.m15.bars.t[j];
         let closed_at = current_time + M15; // other frames are read up to the M15 bar's close
-        let mut windows = Vec::with_capacity(m.frames.len());
-        for (k, tf) in self.strategy.frames().iter().enumerate() {
-            let bars = m.frames[k];
+        let others_tf = self.strategy.others().map(|(tf, _)| tf);
+        let tfs = self.strategy.frames().iter().copied().chain(m.others.iter().map(|_| others_tf.unwrap()));
+        let frames = m.frames.iter().copied().chain(m.others.iter().map(|o| o.1));
+        let mut windows = Vec::with_capacity(m.frames.len() + m.others.len());
+        for (k, (tf, frame)) in tfs.zip(frames).enumerate() {
+            let bars = &frame.bars;
             let mut pos = self.positions[k];
             while pos < bars.len() && bars.t[pos] + tf.seconds() <= closed_at {
                 pos += 1;
             }
             self.positions[k] = pos;
             let start = pos.saturating_sub(tf.runtime_bar_count() - 1); // live's last closed bars
-            let window = Window { bars, start, end: pos };
+            let window = Window { frame, start, end: pos };
             // missing_runtime_inputs: absent or fewer closed bars than live reads
             if window.is_empty() || window.len() < tf.runtime_bar_count() - 1 {
                 return None;
             }
             windows.push(window);
         }
+        let others = m.others.iter().map(|o| o.0).zip(windows.split_off(m.frames.len())).collect();
         // live_lots reads kwargs["df_h4"], the H4 bars handed over, when the strategy has them
         let h4_range = self.strategy.frames().iter().position(|&tf| tf == Tf::H4).map(|k| (windows[k].start, windows[k].end));
-        let view = View { m15: m.m15, j, frames: windows, symbol: m.symbol, today: clock::utc_day(current_time) };
-        Some((self.strategy.analyze(&view), h4_range))
+        let view = View { m15: m.m15, j, frames: windows, symbol: m.symbol, today: clock::utc_day(current_time), others };
+        let signal = self.strategy.analyze(&view);
+        if self.record {
+            let side = match signal.side {
+                Some(Side::Buy) => "BUY",
+                Some(Side::Sell) => "SELL",
+                None => "HOLD",
+            };
+            self.answers.push((current_time, side, signal.confidence, signal.stop_loss, signal.take_profit));
+        }
+        Some((signal, h4_range))
     }
 
     fn calc_pnl(&self, p: &Position, exit_price: f64, pip_value: f64, exit_time: i64) -> (f64, f64) {
@@ -178,9 +199,13 @@ impl<'a> Simulator<'a> {
 
     /// `_simulate(start_idx, end_idx=None)` over the whole M15 frame.
     pub fn run(&mut self, start_idx: usize) -> Vec<Trade> {
+        self.run_range(start_idx, self.market.m15.bars.len())
+    }
+
+    /// `_simulate(start_idx, end_idx)`.
+    pub fn run_range(&mut self, start_idx: usize, end_idx: usize) -> Vec<Trade> {
         let m = self.market;
         let bars = &m.m15.bars;
-        let end_idx = bars.len();
         let spec = costs::execution(m.symbol);
         let (pip, pv) = (spec.pip_size, spec.pip_value_per_lot);
         // MT5 bars are Bid prices: a buy fills at the Ask and leaves at the Bid; a sell's exits go off on the Ask.
@@ -223,8 +248,8 @@ impl<'a> Simulator<'a> {
                             "take_profit" => p.tp,
                             // A stop is a market order: a gap through it fills at the open.
                             "stop_loss" => match p.side {
-                                Side::Buy => python_min(bars.open[i], p.sl),
-                                Side::Sell => python_max(bars.open[i] + spread, p.sl),
+                                Side::Buy => pyfloat::min(bars.open[i], p.sl),
+                                Side::Sell => pyfloat::max(bars.open[i] + spread, p.sl),
                             },
                             _ => unreachable!("only stops and targets so far"),
                         };
@@ -281,10 +306,10 @@ impl<'a> Simulator<'a> {
                 continue;
             }
             let risk_pct = if capital >= INITIAL_CAPITAL { M15_RISK_NORMAL_PCT } else { M15_RISK_DRAWDOWN_PCT };
-            let risk_amount = python_min(capital, INITIAL_CAPITAL) * (risk_pct / 100.0);
+            let risk_amount = pyfloat::min(capital, INITIAL_CAPITAL) * (risk_pct / 100.0);
             let h4 = h4_range.map(|(s, e)| {
                 let k = self.strategy.frames().iter().position(|&tf| tf == Tf::H4).unwrap();
-                let b = m.frames[k];
+                let b = &m.frames[k].bars;
                 (&b.high[s..e], &b.low[s..e], &b.close[s..e])
             });
             let lots = live_lots(m.symbol, entry, stop, risk_amount, pv / pip, h4);
@@ -319,14 +344,4 @@ impl<'a> Simulator<'a> {
         }
         trades
     }
-}
-
-/// Python's min(a, b): a unless b < a.
-fn python_min(a: f64, b: f64) -> f64 {
-    if b < a { b } else { a }
-}
-
-/// Python's max(a, b): a unless b > a.
-fn python_max(a: f64, b: f64) -> f64 {
-    if b > a { b } else { a }
 }
