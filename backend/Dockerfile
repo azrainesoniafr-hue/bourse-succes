@@ -11,6 +11,11 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Avast on the host inspects HTTPS and signs with its own root, which Windows trusts: trust it here too,
+# or every HTTPS call (Telegram, news feeds, calendar) fails. Verification stays on.
+COPY certs/*.crt /usr/local/share/ca-certificates/
+RUN update-ca-certificates
+
 # Copy requirements file
 COPY requirements.txt .
 
