@@ -20,6 +20,7 @@ pub mod paul_cot;
 pub mod pepijn_pyramid;
 pub mod rsi;
 pub mod silver_bullet;
+pub mod smc_ict;
 pub mod stat_arb;
 pub mod tjr;
 pub mod trading_sasha;
@@ -185,6 +186,11 @@ pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
         "STATISTICAL_ARBITRAGE" | "STAT_ARB" => Some(Box::new(stat_arb::StatArb::new(symbol))),
         "MACRO_NEWS_SNIPER" => Some(Box::new(macro_news_sniper::MacroNewsSniper)),
         "TJR" | "TJR_STRATEGY" => Some(Box::new(tjr::Tjr::new(symbol))),
+        "SMC_ICT_LIQUIDITY" | "SupplyDemand" | "SMC_ICT" | "SupportResistance" => {
+            Some(Box::new(smc_ict::SmcIct::new(symbol, 40.0)))
+        }
+        "SMC_ICT_BOOST" => Some(Box::new(smc_ict::SmcIct::new(symbol, 35.0))),
+        "SMC_ICT_BEST" | "BOLLINGER_REVERSION_EDGE" => Some(Box::new(smc_ict::SmcIct::new(symbol, 50.0))),
         "TRADING_SASHA" | "Swing" | "PriceAction" => Some(Box::new(trading_sasha::TradingSasha::new(symbol))),
         "TREND_BREAKOUT_D1" => Some(Box::new(trend_breakout_d1::TrendBreakoutD1::default())),
         "TRIPLE_RSI_MEAN_REVERSION" | "TRIPLE_RSI" => Some(Box::new(triple_rsi::TripleRsi::default())),
