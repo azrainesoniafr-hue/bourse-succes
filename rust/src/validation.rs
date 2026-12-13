@@ -810,8 +810,9 @@ pub fn challenge_attempts(trades: &[Trade], bars: &Bars, symbol: &str) -> serde_
 
 /// `shuffled_bars` on the bars from index `from`: each bar moved at random among the bars of the same clock time,
 /// then chained again (its gap, range and body relative to the previous close kept).
-/// shortcut: numpy's log and exp are Intel SVML's on this CPU, Rust's are the platform's: about 1 % of the values
-/// differ by one ULP, so the shuffled prices are not bit-identical to Python's; port SVML if a result ever differs.
+/// shortcut: numpy's log and exp are Intel SVML's on this CPU, Rust's are the platform's, and the gaps add up along
+/// the chained closes: 39 to 97 % of the prices bit-identical, up to 47 ULP apart (2026-12-13). Trades and p-values
+/// were identical on 26 pairs all the same (P&L rounded to 4 decimals); port SVML if a pair ever differs.
 pub fn shuffled_bars(b: &Bars, from: usize, seed: u32) -> Bars {
     let n = b.len() - from;
     let row = |i: usize| [b.open[from + i], b.high[from + i], b.low[from + i], b.close[from + i]];
@@ -855,35 +856,35 @@ pub fn shuffled_bars(b: &Bars, from: usize, seed: u32) -> Bars {
     out
 }
 
-/// `_shuffled_prices`: bootstrap p-value of the in-sample test on the symbol's M1 prices shuffled (seed 11) over the
-/// last three years before the forward period, simulated after one year of warm-up, with the number of trades.
-/// None when it cannot run.
+/// The symbol's M1 prices shuffled as `ShuffledLoader` does (seed 11), from three years (SHUFFLED_YEARS 2 + one of
+/// warm-up) before `real_last`, the last real M15 bar before the forward period, to the end of the data.
+pub fn shuffled_m1(m1: &Bars, real_last: i64) -> Option<Bars> {
+    let since = add_months(clock::naive(real_last), -36).and_utc().timestamp();
+    let from = m1.t.partition_point(|&x| x < since);
+    (from < m1.len()).then(|| shuffled_bars(m1, from, 11))
+}
+
+/// `_shuffled_prices` on the bars of `shuffled_m1`: bootstrap p-value of the in-sample test, simulated after one year
+/// of warm-up, with the trades. None when it cannot run.
 /// shortcut: a new strategy object; Python's QNN_REGIME keeps the model it trained on the real prices (module cache)
 /// and Rust's trains on the shuffled ones, so QNN's figure differs; mirror the cache if QNN is ever approved.
 pub fn shuffled_prices(
     name: &str,
     symbol: &str,
-    m1: &Bars,
-    real_last: i64,
+    fine: &Bars,
     forward_start: i64,
     others: Vec<(&str, &Frame)>,
     costs: &CostData,
-) -> Option<(f64, usize)> {
-    let since = add_months(clock::naive(real_last), -36).and_utc().timestamp();
-    let from = m1.t.partition_point(|&x| x < since);
-    if from >= m1.len() {
-        return None;
-    }
-    let fine = shuffled_bars(m1, from, 11);
-    let m15 = Frame::new(data::resample(&fine, clock::M15).before(forward_start), 300);
+) -> Option<(f64, Vec<Trade>)> {
+    let m15 = Frame::new(data::resample(fine, clock::M15).before(forward_start), 300);
     let n = m15.bars.len();
     if n < 50 + 20 {
         return None; // "Insufficient M15 data"
     }
     let mut strategy = crate::strategies::create(name, symbol)?;
     let frames: Vec<Frame> =
-        strategy.frames().iter().map(|tf| Frame::new(data::resample(&fine, tf.seconds()), tf.runtime_bar_count())).collect();
-    let market = Market { symbol, m15: &m15, frames: frames.iter().collect(), others, m1: &fine, costs };
+        strategy.frames().iter().map(|tf| Frame::new(data::resample(fine, tf.seconds()), tf.runtime_bar_count())).collect();
+    let market = Market { symbol, m15: &m15, frames: frames.iter().collect(), others, m1: fine, costs };
     let t = &m15.bars.t;
     let start = t.partition_point(|&x| x < add_months(clock::naive(t[0]), 12).and_utc().timestamp());
     if start + 50 >= n {
@@ -892,7 +893,7 @@ pub fn shuffled_prices(
     let trades = Simulator::new(&market, strategy.as_mut()).run_range(start, n);
     let years = pyfloat::max((t[n - 1] - t[start]).div_euclid(86_400) as f64 / 365.25, 1.0 / 12.0);
     let m = trade_metrics(&trades, Some(years));
-    Some((run_permutation_test(&m.trade_returns, N_PERMUTATIONS_DEFAULT, 42).p_value, trades.len()))
+    Some((run_permutation_test(&m.trade_returns, N_PERMUTATIONS_DEFAULT, 42).p_value, trades))
 }
 
 /// After `validate`: the shuffled-prices result and the final verdict of a pair nothing else rejected

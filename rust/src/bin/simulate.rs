@@ -6,7 +6,8 @@
 //! --from YYYY-MM-DD --to YYYY-MM-DD: that period instead (bars from midnight of --from to before midnight of --to).
 //! --validate N_TRIALS: the whole validation up to the trade controls (botcore::validation::validate) instead,
 //! written as STRATEGY_SYMBOL_validation.json; N_TRIALS is the night's N_VALIDATION_TRIALS.
-//! --shuffled: with --validate, run the shuffled-prices control on every pair, not only those nothing else rejects.
+//! --shuffled: with --validate, run the shuffled-prices control on every pair, not only those nothing else rejects,
+//! and write SYMBOL_shuffled.bin (time and OHLC of the shuffled M1, f64 rows) and STRATEGY_SYMBOL_shuffled.json.
 
 use botcore::costs::CostData;
 use botcore::data::{self, Frame};
@@ -69,9 +70,23 @@ fn main() {
         if let Some(n_trials) = validate {
             let mut out = botcore::validation::validate(&market, strategy.as_mut(), n_trials);
             if args.iter().any(|a| a == "--shuffled") || out["tests"]["approved_before_shuffled_prices"].as_bool() == Some(true) {
-                let p = botcore::validation::shuffled_prices(name, symbol, &m1, *m15.bars.t.last().unwrap(), forward_start,
-                                                             market.others.clone(), &costs);
-                println!("{symbol}: shuffled prices p={:?} trades={:?}", p.map(|x| x.0), p.map(|x| x.1));
+                let check = args.iter().any(|a| a == "--shuffled");
+                let fine = botcore::validation::shuffled_m1(&m1, *m15.bars.t.last().unwrap());
+                let p = fine.as_ref().and_then(|fine| {
+                    botcore::validation::shuffled_prices(name, symbol, fine, forward_start, market.others.clone(), &costs)
+                });
+                if check {
+                    if let Some(fine) = &fine {
+                        let rows = (0..fine.len()).flat_map(|i| [fine.t[i] as f64, fine.open[i], fine.high[i], fine.low[i], fine.close[i]]);
+                        let bytes: Vec<u8> = rows.flat_map(f64::to_le_bytes).collect();
+                        std::fs::write(out_dir.join(format!("{symbol}_shuffled.bin")), bytes).unwrap_or_else(|e| fail(&e.to_string()));
+                    }
+                    let trades = p.as_ref().map(|(_, tr)| tr.iter().map(|t| (t.entry_time.clone(), t.pnl)).collect::<Vec<_>>());
+                    let json = serde_json::json!({"p": p.as_ref().map(|x| x.0), "trades": trades});
+                    std::fs::write(out_dir.join(format!("{name}_{symbol}_shuffled.json")), json.to_string())
+                        .unwrap_or_else(|e| fail(&e.to_string()));
+                }
+                println!("{symbol}: shuffled prices p={:?} trades={:?}", p.as_ref().map(|x| x.0), p.as_ref().map(|x| x.1.len()));
                 botcore::validation::finish_with_shuffled(&mut out, p.map(|x| x.0));
             }
             out["load_s"] = serde_json::json!(load_s);

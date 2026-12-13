@@ -1,10 +1,13 @@
 """Python's shuffled-prices control (validator._shuffled_prices) on some pairs, whatever their verdict. Read-only.
 
-Run in an isolated copy of the backend image, as py_ref.py (writes /scratch/<out>/shuffled.json):
+Run in an isolated copy of the backend image, as py_ref.py (writes /scratch/<out>/shuffled.json and, per symbol,
+SYMBOL_shuffled.npy: time and OHLC of the shuffled M1):
   ... bot-emergeant-maine-dec-rentable-backend python /scratch/py_shuffled.py RSI_STRATEGY,ASIAN_RANGE EURUSD,XAUUSD
 Then: rust/target/release/simulate <STRATEGY> <symbols> backtest-data backend <out> --validate N --shuffled
+and shuffled_compare.py.
 """
 import json, os, sys, time
+import numpy as np
 import pandas as pd
 sys.path.insert(0, "/app")
 from strategy_validation import validator as V
@@ -17,14 +20,19 @@ os.makedirs(out, exist_ok=True)
 results = {}
 for symbol in symbols:
     CSVDataLoader.clear_cache()
-    for name in names:
+    for k, name in enumerate(names):
         t0 = time.monotonic()
         base = V.StrategyValidator()
         # the body of _shuffled_prices, keeping the trades
         real = base.loader.load(symbol, "M15")
         end = real.index[real.index < pd.Timestamp(V.FORWARD_START)][-1]
         since = end - pd.DateOffset(years=V.SHUFFLED_YEARS + 1)
-        shuffled = V.StrategyValidator(ShuffledLoader(base.loader, symbol, since, seed=11))
+        loader = ShuffledLoader(base.loader, symbol, since, seed=11)
+        if k == 0 and loader._fine is not None:
+            f = loader._fine
+            t = f.index.tz_localize(None).values.astype("datetime64[s]").astype("int64").astype(float)
+            np.save(f"{out}/{symbol}_shuffled.npy", np.column_stack([t, f[["open", "high", "low", "close"]].to_numpy()]))
+        shuffled = V.StrategyValidator(loader)
         prepared = shuffled._prepare(name, symbol)
         if isinstance(prepared, str):
             results[f"{name}_{symbol}"] = None
@@ -39,4 +47,4 @@ for symbol in symbols:
         results[f"{name}_{symbol}"] = {"p": p, "trades": len(trades), "pnl": [t["pnl"] for t in trades],
                                        "entry": [str(t["entry_time"]) for t in trades]}
         print(name, symbol, "p", p, "trades", len(trades), f"{time.monotonic() - t0:.0f}s", flush=True)
-json.dump(results, open(f"{out}/shuffled.json", "w"))
+        json.dump(results, open(f"{out}/shuffled.json", "w"))   # after each pair: a killed run keeps what it did

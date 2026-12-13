@@ -128,5 +128,12 @@ mod tests {
         let v: Vec<i64> = (0..4).map(|_| g.integers(0, 7)).collect();
         assert_eq!(v, vec![6, 3, 5, 3]);
         assert_eq!(Generator::new(7).integers(4, 345), 326);
+        // random(): a fresh 64-bit draw, never the half left by integers()
+        let mut g = Generator::new(11);
+        let v: Vec<u64> = (0..3).map(|_| g.random().to_bits()).collect();
+        assert_eq!(v, vec![0x3FC0_74FD_0811_2064, 0x3FDF_F42B_22B3_035E, 0x3FE3_3F79_7BD2_E18C]); // numpy's, as hex floats
+        let mut g = Generator::new(11);
+        g.integers(0, 10);
+        assert_eq!(g.random().to_bits(), 0x3FDF_F42B_22B3_035E);
     }
 }
