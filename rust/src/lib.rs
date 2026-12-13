@@ -10,4 +10,5 @@ pub mod indicators;
 pub mod pyfloat;
 pub mod sim;
 pub mod sizing;
+pub mod sklearn_rf;
 pub mod strategies;

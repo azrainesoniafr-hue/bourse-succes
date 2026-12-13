@@ -167,6 +167,40 @@ pub fn ewm_mean(values: &[f64], com: f64) -> Vec<f64> {
     out
 }
 
+/// `Series.ewm(com=com).mean()` with pandas' default adjust=True: the same loop with a new weight of 1 that the old
+/// weight keeps adding up, instead of alpha and a reset to 1.
+pub fn ewm_mean_adjusted(values: &[f64], com: f64) -> Vec<f64> {
+    let n = values.len();
+    let mut out = vec![f64::NAN; n];
+    if n == 0 {
+        return out;
+    }
+    let old_wt_factor = 1.0 - 1.0 / (1.0 + com);
+    let mut weighted = values[0];
+    let mut nobs = i64::from(!weighted.is_nan());
+    out[0] = if nobs >= 1 { weighted } else { f64::NAN };
+    let mut old_wt = 1.0f64;
+    for i in 1..n {
+        let cur = values[i];
+        let is_observation = !cur.is_nan();
+        nobs += i64::from(is_observation);
+        if !weighted.is_nan() {
+            old_wt *= old_wt_factor;
+            if is_observation {
+                if weighted != cur {
+                    weighted = old_wt * weighted + cur;
+                    weighted /= old_wt + 1.0;
+                }
+                old_wt += 1.0;
+            }
+        } else if is_observation {
+            weighted = cur;
+        }
+        out[i] = if nobs >= 1 { weighted } else { f64::NAN };
+    }
+    out
+}
+
 /// Last value of `ewm(span=span, adjust=False).mean()` on a window, without the vector.
 pub fn ewm_last(values: &[f64], com: f64) -> f64 {
     // Same recursion as ewm_mean; kept apart because strategies call it at every bar on a 499-bar window.

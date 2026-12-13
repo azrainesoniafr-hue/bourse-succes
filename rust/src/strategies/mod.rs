@@ -19,6 +19,7 @@ pub mod moving_average;
 pub mod orb_london_open;
 pub mod paul_cot;
 pub mod pepijn_pyramid;
+pub mod qnn_regime;
 pub mod rsi;
 pub mod silver_bullet;
 pub mod smc_ict;
@@ -158,6 +159,10 @@ pub trait Strategy {
     fn others(&self) -> Option<(Tf, Vec<String>)> {
         None
     }
+    /// The runtime context's "whole_prefix" (QNN_REGIME): every closed bar of the other timeframes, not live's window.
+    fn whole_prefix(&self) -> bool {
+        false
+    }
     fn analyze(&mut self, view: &View) -> Signal;
     /// `StrategyFactory.reset_strategy_daily_state`.
     fn reset_daily_state(&mut self);
@@ -187,6 +192,7 @@ pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
         "STATISTICAL_ARBITRAGE" | "STAT_ARB" => Some(Box::new(stat_arb::StatArb::new(symbol))),
         "MACRO_NEWS_SNIPER" => Some(Box::new(macro_news_sniper::MacroNewsSniper)),
         "TJR" | "TJR_STRATEGY" => Some(Box::new(tjr::Tjr::new(symbol))),
+        "QNN_REGIME" => Some(Box::new(qnn_regime::QnnRegime::new(symbol))),
         "ORB_LONDON_OPEN" | "ORB" => Some(Box::new(orb_london_open::OrbLondonOpen::new(symbol))),
         "SMC_ICT_LIQUIDITY" | "SupplyDemand" | "SMC_ICT" | "SupportResistance" => {
             Some(Box::new(smc_ict::SmcIct::new(symbol, 40.0)))

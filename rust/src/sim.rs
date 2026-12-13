@@ -86,6 +86,7 @@ impl<'a> Simulator<'a> {
         let others_tf = self.strategy.others().map(|(tf, _)| tf);
         let tfs = self.strategy.frames().iter().copied().chain(m.others.iter().map(|_| others_tf.unwrap()));
         let frames = m.frames.iter().copied().chain(m.others.iter().map(|o| o.1));
+        let whole_prefix = self.strategy.whole_prefix();
         let mut windows = Vec::with_capacity(m.frames.len() + m.others.len());
         for (k, (tf, frame)) in tfs.zip(frames).enumerate() {
             let bars = &frame.bars;
@@ -94,7 +95,8 @@ impl<'a> Simulator<'a> {
                 pos += 1;
             }
             self.positions[k] = pos;
-            let start = pos.saturating_sub(tf.runtime_bar_count() - 1); // live's last closed bars
+            // live's last closed bars, or all of them for a whole-prefix strategy
+            let start = if whole_prefix { 0 } else { pos.saturating_sub(tf.runtime_bar_count() - 1) };
             let window = Window { frame, start, end: pos };
             // missing_runtime_inputs: absent or fewer closed bars than live reads
             if window.is_empty() || window.len() < tf.runtime_bar_count() - 1 {
