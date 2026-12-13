@@ -812,7 +812,8 @@ pub fn challenge_attempts(trades: &[Trade], bars: &Bars, symbol: &str) -> serde_
 /// then chained again (its gap, range and body relative to the previous close kept).
 /// shortcut: numpy's log and exp are Intel SVML's on this CPU, Rust's are the platform's, and the gaps add up along
 /// the chained closes: 39 to 97 % of the prices bit-identical, up to 47 ULP apart (2026-12-13). Trades and p-values
-/// were identical on 26 pairs all the same (P&L rounded to 4 decimals); port SVML if a pair ever differs.
+/// were identical on 33 pairs all the same, every strategy that trades (P&L rounded to 4 decimals); port SVML if a pair
+/// ever differs.
 pub fn shuffled_bars(b: &Bars, from: usize, seed: u32) -> Bars {
     let n = b.len() - from;
     let row = |i: usize| [b.open[from + i], b.high[from + i], b.low[from + i], b.close[from + i]];
