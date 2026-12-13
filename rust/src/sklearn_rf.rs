@@ -50,6 +50,44 @@ impl Mt19937 {
         y ^ (y >> 18)
     }
 
+    /// Python's `random.Random(seed)` for a seed under 2**32: `init_by_array([seed])` (Modules/_randommodule.c).
+    pub fn python(seed: u32) -> Mt19937 {
+        let mut m = Mt19937::new(19_650_218);
+        let mt = &mut m.key;
+        let (mut i, key) = (1usize, [seed]);
+        for j in 0..624 {
+            let j = j % key.len();
+            mt[i] = (mt[i] ^ (mt[i - 1] ^ (mt[i - 1] >> 30)).wrapping_mul(1_664_525)).wrapping_add(key[j]).wrapping_add(j as u32);
+            i += 1;
+            if i >= 624 {
+                mt[0] = mt[623];
+                i = 1;
+            }
+        }
+        for _ in 0..623 {
+            mt[i] = (mt[i] ^ (mt[i - 1] ^ (mt[i - 1] >> 30)).wrapping_mul(1_566_083_941)).wrapping_sub(i as u32);
+            i += 1;
+            if i >= 624 {
+                mt[0] = mt[623];
+                i = 1;
+            }
+        }
+        mt[0] = 0x8000_0000;
+        m
+    }
+
+    /// Python's `_randbelow(n)` (3.11): `getrandbits(n.bit_length())` until under n. `randrange(n)` and `choice`.
+    pub fn randbelow(&mut self, n: u32) -> u32 {
+        assert!(n > 0, "randbelow(0)");
+        let k = 32 - n.leading_zeros();
+        loop {
+            let r = self.next_u32() >> (32 - k);
+            if r < n {
+                return r;
+            }
+        }
+    }
+
     /// `randint(0, high)`, one value, for high up to 2**32: 32-bit draws under the smallest mask, rejected above.
     pub fn randint(&mut self, high: u64) -> u64 {
         assert!(high >= 1 && high <= 1 << 32, "randint range not ported");
@@ -370,6 +408,18 @@ impl Forest {
 #[cfg(test)]
 mod tests {
     use super::Mt19937;
+
+    #[test]
+    fn python_random() {
+        // random.Random(42) in the backend image (Python 3.11.18)
+        let mut r = Mt19937::python(42);
+        assert_eq!([r.next_u32(), r.next_u32(), r.next_u32()], [2746317213, 478163327, 107420369]);
+        let mut r = Mt19937::python(42);
+        let v: Vec<u32> = (0..5).map(|_| r.randbelow(1082)).collect();
+        assert_eq!(v, vec![228, 51, 563, 501, 457]);
+        assert_eq!(r.randbelow(1), 0); // choice(['x'])
+        assert_eq!(r.randbelow(7), 5);
+    }
 
     #[test]
     fn numpy_random_state() {

@@ -4,6 +4,9 @@
 //! simulate <STRATEGY> <SYM1,SYM2,..> <backtest-data dir> <backend dir> <out dir> [--dump-cols] [--days N]
 //! --days N: the last N days of the in-sample history only, with every answer of the strategy (the quick check).
 //! --from YYYY-MM-DD --to YYYY-MM-DD: that period instead (bars from midnight of --from to before midnight of --to).
+//! --validate N_TRIALS: the whole validation up to the trade controls (botcore::validation::validate) instead,
+//! written as STRATEGY_SYMBOL_validation.json; N_TRIALS is the night's N_VALIDATION_TRIALS.
+//! --shuffled: with --validate, run the shuffled-prices control on every pair, not only those nothing else rejects.
 
 use botcore::costs::CostData;
 use botcore::data::{self, Frame};
@@ -31,6 +34,7 @@ fn main() {
     };
     let (from, to) = (date_arg("--from"), date_arg("--to"));
     let record = days > 0 || from.is_some();
+    let validate: Option<u64> = args.iter().position(|a| a == "--validate").map(|k| args[k + 1].parse().expect("--validate N_TRIALS"));
     let costs = CostData::load(backend_dir).unwrap_or_else(|e| fail(&e));
     // FORWARD_START: the forward period stays unseen by the validation.
     let forward_start = NaiveDate::from_ymd_opt(2026, 11, 7).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
@@ -62,6 +66,22 @@ fn main() {
 
         let t1 = Instant::now();
         let market = Market { symbol, m15: &m15, frames: frames.iter().collect(), others, m1: &m1, costs: &costs };
+        if let Some(n_trials) = validate {
+            let mut out = botcore::validation::validate(&market, strategy.as_mut(), n_trials);
+            if args.iter().any(|a| a == "--shuffled") || out["tests"]["approved_before_shuffled_prices"].as_bool() == Some(true) {
+                let p = botcore::validation::shuffled_prices(name, symbol, &m1, *m15.bars.t.last().unwrap(), forward_start,
+                                                             market.others.clone(), &costs);
+                println!("{symbol}: shuffled prices p={:?} trades={:?}", p.map(|x| x.0), p.map(|x| x.1));
+                botcore::validation::finish_with_shuffled(&mut out, p.map(|x| x.0));
+            }
+            out["load_s"] = serde_json::json!(load_s);
+            out["validate_s"] = serde_json::json!(t1.elapsed().as_secs_f64());
+            std::fs::write(out_dir.join(format!("{name}_{symbol}_validation.json")), out.to_string())
+                .unwrap_or_else(|e| fail(&e.to_string()));
+            println!("{symbol}: trades={} windows={} load={load_s:.2}s validate={:.2}s", out["tests"]["in_sample_trades"],
+                     out["walk_forward_windows"], t1.elapsed().as_secs_f64());
+            continue;
+        }
         // py_ref.py's cutoff: midnight after the last bar, minus N days.
         let (start_idx, end_idx) = if let (Some(f), Some(t)) = (from, to) {
             (m15.bars.t.partition_point(|&x| x < f), m15.bars.t.partition_point(|&x| x < t))
