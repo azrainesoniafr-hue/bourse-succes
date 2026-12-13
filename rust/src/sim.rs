@@ -46,6 +46,12 @@ struct Position {
     spread: f64,
     commission: f64,
     signal_bar: usize,
+    /// "sl" moves at break-even
+    initial_stop: f64,
+    /// Exits the signal asked for: break-even at this many R, and the time it closes at (`exit_server_time`).
+    breakeven_r: Option<f64>,
+    initial_risk: Option<f64>,
+    exit_at: Option<i64>,
 }
 
 /// Everything one symbol's simulation reads.
@@ -153,15 +159,14 @@ impl<'a> Simulator<'a> {
             symbol: self.market.symbol.to_string(),
             direction: if p.side == Side::Buy { "buy" } else { "sell" },
             stop_loss: p.sl,
-            initial_stop: p.sl, // no break-even move in the strategies ported so far
+            initial_stop: p.initial_stop,
             take_profit: p.tp,
             spread: p.spread,
         }
     }
 
-    /// `_check_exit`: stop, target, or None.
-    /// shortcut: the break-even and time exits a signal may ask for (LONDON_BREAKOUT_XAU only) are not ported yet.
-    fn check_exit(&self, p: &Position, i: usize) -> Option<&'static str> {
+    /// `_check_exit`: stop, target, the signal's time exit, or None; moves the stop to the entry at break-even.
+    fn check_exit(&self, p: &mut Position, i: usize) -> Option<&'static str> {
         let b = &self.market.m15.bars;
         let (hi, lo) = (b.high[i] + p.ask_shift, b.low[i] + p.ask_shift);
         let (sl_hit, tp_hit) = match p.side {
@@ -169,11 +174,29 @@ impl<'a> Simulator<'a> {
             Side::Sell => (hi >= p.sl, lo <= p.tp),
         };
         match (sl_hit, tp_hit) {
-            (true, true) => Some(self.first_hit_on_m1(p, b.t[i])),
-            (true, false) => Some("stop_loss"),
-            (false, true) => Some("take_profit"),
-            _ => None,
+            (true, true) => return Some(self.first_hit_on_m1(p, b.t[i])),
+            (true, false) => return Some("stop_loss"),
+            (false, true) => return Some("take_profit"),
+            _ => {}
         }
+        if let Some(r) = p.breakeven_r.filter(|&r| r != 0.0) {
+            // The bar is over when this runs: the new stop only counts from the next bar.
+            let entry = p.entry_price;
+            let reach = r * *p.initial_risk.get_or_insert((entry - p.sl).abs());
+            let reached = match p.side {
+                Side::Buy => hi >= entry + reach,
+                Side::Sell => lo <= entry - reach,
+            };
+            if reached {
+                p.sl = entry;
+            }
+        }
+        if let Some(at) = p.exit_at {
+            if b.t[i] + M15 >= at {
+                return Some("time_exit");
+            }
+        }
+        None
     }
 
     /// `_first_hit_on_m1`: the M1 bars say which came first; the stop when they cannot or in the same minute.
@@ -244,7 +267,7 @@ impl<'a> Simulator<'a> {
                 if p.side == Side::Sell {
                     p.ask_shift = spread; // watched on this bar's Ask
                 }
-                match self.check_exit(&p, i) {
+                match self.check_exit(&mut p, i) {
                     Some(reason) => {
                         let exit_price = match reason {
                             "take_profit" => p.tp,
@@ -253,7 +276,10 @@ impl<'a> Simulator<'a> {
                                 Side::Buy => pyfloat::min(bars.open[i], p.sl),
                                 Side::Sell => pyfloat::max(bars.open[i] + spread, p.sl),
                             },
-                            _ => unreachable!("only stops and targets so far"),
+                            _ => match p.side {
+                                Side::Buy => bars.close[i],
+                                Side::Sell => bars.close[i] + spread,
+                            },
                         };
                         let (pnl, ret) = self.calc_pnl(&p, exit_price, pv, current_time);
                         trades.push(self.trade(&p, current_time, exit_price, pnl, ret, reason));
@@ -276,6 +302,7 @@ impl<'a> Simulator<'a> {
                 continue; // needs a next bar to fill on
             }
             let Some((sig, h4_range)) = self.ask(i) else { continue };
+            let (breakeven_r, exit_at) = self.strategy.signal_exits();
             let Some(side) = sig.side else { continue };
             if sig.confidence < MIN_CONFIDENCE {
                 continue;
@@ -331,6 +358,10 @@ impl<'a> Simulator<'a> {
                 spread,
                 commission: costs::commission_per_lot(m.symbol, entry) * lots,
                 signal_bar: i,
+                initial_stop: stop,
+                breakeven_r,
+                initial_risk: None,
+                exit_at,
             });
             last_entry = Some((i, side));
         }

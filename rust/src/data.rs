@@ -147,6 +147,13 @@ impl Frame {
     }
 }
 
+impl Frame {
+    /// Bars without the loader's columns.
+    pub fn bare(bars: Bars) -> Frame {
+        Frame { bars, rsi: vec![], atr: vec![], sma20: vec![], sma50: vec![], ema20: vec![], ema50: vec![], ema200: vec![], adx: vec![] }
+    }
+}
+
 /// M1 highs and lows in [start, end): `CSVDataLoader.m1_extremes`.
 pub fn m1_extremes<'a>(m1: &'a Bars, start: i64, end: i64) -> Option<(&'a [f64], &'a [f64])> {
     let first = m1.t.partition_point(|&x| x < start);

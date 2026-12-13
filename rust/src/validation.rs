@@ -884,7 +884,7 @@ pub fn shuffled_prices(
     }
     let mut strategy = crate::strategies::create(name, symbol)?;
     let frames: Vec<Frame> =
-        strategy.frames().iter().map(|tf| Frame::new(data::resample(fine, tf.seconds()), tf.runtime_bar_count())).collect();
+        strategy.frames().iter().map(|tf| tf.frame(fine)).collect();
     let market = Market { symbol, m15: &m15, frames: frames.iter().collect(), others, m1: fine, costs };
     let t = &m15.bars.t;
     let start = t.partition_point(|&x| x < add_months(clock::naive(t[0]), 12).and_utc().timestamp());

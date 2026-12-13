@@ -49,14 +49,14 @@ fn main() {
         let m15 = Frame::new(data::resample(&m1, botcore::clock::M15).before(forward_start), 300); // _RUNTIME_BAR_COUNTS M15
         let mut strategy = strategies::create(name, symbol).unwrap_or_else(|| fail(&format!("{name} not ported")));
         let frames: Vec<Frame> =
-            strategy.frames().iter().map(|tf| Frame::new(data::resample(&m1, tf.seconds()), tf.runtime_bar_count())).collect();
+            strategy.frames().iter().map(|tf| tf.frame(&m1)).collect();
         let others = strategy.others();
         if let Some((tf, names)) = &others {
             for other in names {
                 let key = (other.clone(), tf.seconds());
                 if !other_frames.contains_key(&key) {
                     let bars = data::load_m1(data_dir, other).unwrap_or_else(|e| fail(&e));
-                    other_frames.insert(key, Frame::new(data::resample(&bars, tf.seconds()), tf.runtime_bar_count()));
+                    other_frames.insert(key, tf.frame(&bars));
                 }
             }
         }

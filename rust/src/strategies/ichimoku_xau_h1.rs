@@ -1,0 +1,92 @@
+//! ICHIMOKU_XAU_H1 (Tenkan/Kijun cross on the right side of the cloud, gold, H1):
+//! backend/strategies/implementations/ichimoku_xau_h1_strategy.py, line for line. Its exit rule is paper's only.
+
+use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
+use crate::clock;
+
+const TENKAN: usize = 9;
+const KIJUN: usize = 26;
+const SENKOU_B: usize = 52;
+const SHIFT: usize = 26;
+const MIN_BARS: usize = SENKOU_B + SHIFT;
+const RR: f64 = 20.0;
+const MAX_DAILY: u32 = 3;
+
+fn max(s: &[f64]) -> f64 {
+    s.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+}
+
+fn min(s: &[f64]) -> f64 {
+    s.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+/// `_middle`: middle of the range of `bars` H1 bars, the last of them `back` bars before the latest one.
+fn middle(h1: &Window, bars: usize, back: usize) -> f64 {
+    let end = h1.len() - back;
+    (max(&h1.high()[end - bars..end]) + min(&h1.low()[end - bars..end])) / 2.0
+}
+
+/// `tenkan_above_kijun` (the strategy only calls it with enough bars).
+fn tenkan_above_kijun(h1: &Window, back: usize) -> bool {
+    middle(h1, TENKAN, back) > middle(h1, KIJUN, back)
+}
+
+/// Its cap is keyed on the closing time's date and the symbol, never cleaned; asks only move forward.
+#[derive(Default)]
+pub struct IchimokuXauH1 {
+    daily: Daily,
+}
+
+impl Strategy for IchimokuXauH1 {
+    fn frames(&self) -> &'static [Tf] {
+        &[Tf::H1]
+    }
+
+    fn reset_daily_state(&mut self) {
+        self.daily.reset();
+    }
+
+    fn analyze(&mut self, v: &View) -> Signal {
+        if !v.symbol.to_uppercase().contains("XAU") {
+            return Signal::hold(0.0);
+        }
+        let h1 = &v.frames[0];
+        if h1.len() < MIN_BARS {
+            return Signal::hold(0.0);
+        }
+        let closed_at = v.m15.bars.t[v.j] + 15 * clock::MINUTE;
+        if h1.frame.bars.t[h1.end - 1] + 3600 != closed_at {
+            return Signal::hold(0.0); // waits for the close of an H1 bar
+        }
+        let day = clock::naive(closed_at).date();
+        if self.daily.count(day) >= MAX_DAILY {
+            return Signal::hold(0.0);
+        }
+        let above = tenkan_above_kijun(h1, 0);
+        if above == tenkan_above_kijun(h1, 1) {
+            return Signal::hold(0.0);
+        }
+        let span_a = (middle(h1, TENKAN, SHIFT) + middle(h1, KIJUN, SHIFT)) / 2.0;
+        let span_b = middle(h1, SENKOU_B, SHIFT);
+        let close = h1.close();
+        let (last, earlier) = (close[close.len() - 1], close[close.len() - 1 - SHIFT]);
+        let buying = above && last > crate::pyfloat::max(span_a, span_b) && last > earlier;
+        if !buying && !(!above && last < crate::pyfloat::min(span_a, span_b) && last < earlier) {
+            return Signal::hold(0.0);
+        }
+        let entry = v.m15.bars.close[v.j];
+        let n = h1.len();
+        let stop = if buying { min(&h1.low()[n - KIJUN..]) } else { max(&h1.high()[n - KIJUN..]) };
+        let risk = if buying { entry - stop } else { stop - entry };
+        if !(risk > 0.0) {
+            return Signal::hold(0.0);
+        }
+        self.daily.increment(day);
+        Signal {
+            side: Some(if buying { Side::Buy } else { Side::Sell }),
+            confidence: 60.0,
+            stop_loss: Some(stop),
+            take_profit: Some(if buying { entry + RR * risk } else { entry - RR * risk }),
+        }
+    }
+}

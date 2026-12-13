@@ -9,10 +9,12 @@ pub mod asian_range;
 pub mod bb_squeeze;
 pub mod choon_scalp;
 pub mod ema_pullback;
+pub mod ichimoku_xau_h1;
 pub mod ict_killzone_judas;
 pub mod juan_swing_fib;
 pub mod killzone_ob;
 pub mod liquidity_sweep;
+pub mod london_breakout_xau;
 pub mod macro_news_sniper;
 pub mod momentum_cross_asset;
 pub mod moving_average;
@@ -20,6 +22,7 @@ pub mod orb_london_open;
 pub mod paul_cot;
 pub mod pepijn_pyramid;
 pub mod qnn_regime;
+pub mod research;
 pub mod rsi;
 pub mod silver_bullet;
 pub mod smc_ict;
@@ -35,6 +38,7 @@ pub mod vwap_reversal;
 /// Other timeframes a strategy reads, with live's bar count (`_RUNTIME_BAR_COUNTS`) and bar length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tf {
+    M1,
     M5,
     H1,
     H4,
@@ -44,6 +48,7 @@ pub enum Tf {
 impl Tf {
     pub fn seconds(self) -> i64 {
         match self {
+            Tf::M1 => clock::MINUTE,
             Tf::M5 => 5 * clock::MINUTE,
             Tf::H1 => 3600,
             Tf::H4 => clock::H4,
@@ -54,10 +59,21 @@ impl Tf {
     /// Bars live fetches, the forming one included.
     pub fn runtime_bar_count(self) -> usize {
         match self {
+            Tf::M1 => 2000, // the research rules' M1_BARS
             Tf::M5 => 300,
             Tf::H1 => 260,
             Tf::H4 => 500,
             Tf::D1 => 310,
+        }
+    }
+
+    /// The frame of this timeframe built from M1 bars. M1 itself carries no indicator columns: only the research
+    /// rules read it, and only its prices.
+    pub fn frame(self, m1: &crate::data::Bars) -> Frame {
+        if self == Tf::M1 {
+            Frame::bare(m1.clone())
+        } else {
+            Frame::new(crate::data::resample(m1, self.seconds()), self.runtime_bar_count())
         }
     }
 }
@@ -164,6 +180,10 @@ pub trait Strategy {
         false
     }
     fn analyze(&mut self, view: &View) -> Signal;
+    /// Exits the last signal asked for in its metadata: `breakeven_r` and `exit_server_time` (server clock).
+    fn signal_exits(&self) -> (Option<f64>, Option<i64>) {
+        (None, None)
+    }
     /// `StrategyFactory.reset_strategy_daily_state`.
     fn reset_daily_state(&mut self);
 }
@@ -191,6 +211,8 @@ pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
         "MOMENTUM_CROSS_ASSET" => Some(Box::new(momentum_cross_asset::MomentumCrossAsset::new(symbol))),
         "STATISTICAL_ARBITRAGE" | "STAT_ARB" => Some(Box::new(stat_arb::StatArb::new(symbol))),
         "MACRO_NEWS_SNIPER" => Some(Box::new(macro_news_sniper::MacroNewsSniper)),
+        "ICHIMOKU_XAU_H1" => Some(Box::new(ichimoku_xau_h1::IchimokuXauH1::default())),
+        "LONDON_BREAKOUT_XAU" => Some(Box::new(london_breakout_xau::LondonBreakoutXau::default())),
         "TJR" | "TJR_STRATEGY" => Some(Box::new(tjr::Tjr::new(symbol))),
         "QNN_REGIME" => Some(Box::new(qnn_regime::QnnRegime::new(symbol))),
         "ORB_LONDON_OPEN" | "ORB" => Some(Box::new(orb_london_open::OrbLondonOpen::new(symbol))),
@@ -205,6 +227,6 @@ pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
         "VolumeProfile_FTMO" | "VOLUME_PROFILE" | "VOLUME_PROFILE_FTMO" => {
             Some(Box::new(volume_profile::VolumeProfile::new(symbol)))
         }
-        _ => None,
+        _ => research::create(name).map(|r| Box::new(r) as Box<dyn Strategy>),
     }
 }
