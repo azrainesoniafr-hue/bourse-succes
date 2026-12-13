@@ -16,6 +16,7 @@ pub mod liquidity_sweep;
 pub mod macro_news_sniper;
 pub mod momentum_cross_asset;
 pub mod moving_average;
+pub mod orb_london_open;
 pub mod paul_cot;
 pub mod pepijn_pyramid;
 pub mod rsi;
@@ -186,6 +187,7 @@ pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
         "STATISTICAL_ARBITRAGE" | "STAT_ARB" => Some(Box::new(stat_arb::StatArb::new(symbol))),
         "MACRO_NEWS_SNIPER" => Some(Box::new(macro_news_sniper::MacroNewsSniper)),
         "TJR" | "TJR_STRATEGY" => Some(Box::new(tjr::Tjr::new(symbol))),
+        "ORB_LONDON_OPEN" | "ORB" => Some(Box::new(orb_london_open::OrbLondonOpen::new(symbol))),
         "SMC_ICT_LIQUIDITY" | "SupplyDemand" | "SMC_ICT" | "SupportResistance" => {
             Some(Box::new(smc_ict::SmcIct::new(symbol, 40.0)))
         }
