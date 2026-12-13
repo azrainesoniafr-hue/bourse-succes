@@ -10,6 +10,7 @@ pub mod indicators;
 pub mod normal;
 pub mod nprandom;
 pub mod optimizer;
+pub mod paper;
 pub mod pyfloat;
 pub mod reports;
 pub mod sim;

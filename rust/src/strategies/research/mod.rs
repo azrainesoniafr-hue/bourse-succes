@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 const RR_PLACEHOLDER: f64 = 20.0;
 const M15_BARS: usize = 24_000;
+const M1_BARS: usize = 2_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bars {
@@ -108,6 +109,29 @@ pub fn run_rule(
         }
         (_, None) => return None,
     })
+}
+
+/// `exit_due`, paper's exit on the rule's own signal: is a position opened at `entry_bar` (server seconds; None: any
+/// bar) closed at the open of the next bar or of the one just closed? `rows15`, `m1`: the bars paper fetched, of
+/// which the last 24 000 M15 and 2 000 M1 are read.
+pub fn exit_due(
+    name: &str,
+    symbol: &str,
+    buy: bool,
+    entry_bar: Option<i64>,
+    m15: &crate::data::Bars,
+    rows15: std::ops::Range<usize>,
+    m1: Option<(&crate::data::Bars, std::ops::Range<usize>)>,
+) -> bool {
+    let &(_, _, bars, _) = RULES.iter().find(|r| r.0 == name).expect("a research rule");
+    if rows15.len() < 2 || (bars != Bars::M15 && !m1.as_ref().is_some_and(|(_, r)| r.len() >= 2)) {
+        return false;
+    }
+    let tail = |r: std::ops::Range<usize>, k: usize| r.end.saturating_sub(k).max(r.start)..r.end;
+    let (sig, m, n) = run_rule(name, symbol, m15, tail(rows15, M15_BARS), m1.map(|(b, r)| (b, tail(r, M1_BARS))))
+        .expect("M1 bars given");
+    let flags = if buy { &sig.exit_long } else { &sig.exit_short };
+    [n.wrapping_sub(1), n].into_iter().any(|j| j < flags.len() && flags[j] && entry_bar.map_or(true, |e| m.t[j] > e))
 }
 
 pub struct ResearchRule {

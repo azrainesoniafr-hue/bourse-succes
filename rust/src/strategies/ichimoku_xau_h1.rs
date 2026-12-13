@@ -31,6 +31,16 @@ fn tenkan_above_kijun(h1: &Window, back: usize) -> bool {
     middle(h1, TENKAN, back) > middle(h1, KIJUN, back)
 }
 
+/// `exit_due(df_h1, action)`, paper's exit: Tenkan back across Kijun on the last closed H1 bar, against the position.
+pub fn exit_due(high: &[f64], low: &[f64], buy: bool) -> bool {
+    let n = high.len();
+    if n < KIJUN {
+        return false;
+    }
+    let mid = |bars: usize| (max(&high[n - bars..]) + min(&low[n - bars..])) / 2.0;
+    (mid(TENKAN) > mid(KIJUN)) != buy
+}
+
 /// Its cap is keyed on the closing time's date and the symbol, never cleaned; asks only move forward.
 #[derive(Default)]
 pub struct IchimokuXauH1 {
