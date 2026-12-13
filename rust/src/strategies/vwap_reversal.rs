@@ -123,7 +123,7 @@ impl Strategy for VwapReversal {
         };
 
         // `_h4_bias` on the validator's ema_50 column (windows are 499 bars >= 55).
-        let ema50 = h4.last(&h4.frame.ema50);
+        let ema50 = h4.ema_last(&h4.frame.ema50, 50);
         let price = *h4.close().last().unwrap();
         let bias = if price > ema50 * 1.0005 {
             1

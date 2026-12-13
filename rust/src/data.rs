@@ -148,6 +148,23 @@ impl Frame {
 }
 
 impl Frame {
+    /// The backtest page's frames: `BacktestEngine._calculate_indicators` on the loaded bars only (rsi, atr, the
+    /// SMAs), and no EMA or ADX column, so the strategies compute those on the window they get, as live does.
+    pub fn backtest(bars: Bars) -> Frame {
+        let (h, l, c) = (&bars.high, &bars.low, &bars.close);
+        Frame {
+            rsi: indicators::rsi_com13(c),
+            atr: indicators::rolling_mean(&indicators::true_range(h, l, c), 14),
+            sma20: indicators::rolling_mean(c, 20),
+            sma50: indicators::rolling_mean(c, 50),
+            ema20: vec![],
+            ema50: vec![],
+            ema200: vec![],
+            adx: vec![],
+            bars,
+        }
+    }
+
     /// Bars without the loader's columns.
     pub fn bare(bars: Bars) -> Frame {
         Frame { bars, rsi: vec![], atr: vec![], sma20: vec![], sma50: vec![], ema20: vec![], ema50: vec![], ema200: vec![], adx: vec![] }

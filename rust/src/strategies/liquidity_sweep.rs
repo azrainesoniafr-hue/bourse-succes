@@ -210,7 +210,7 @@ impl Strategy for LiquiditySweep {
 
         // H4 context: the frame's ema_200 column (live's window), 205+ bars here.
         assert!(h4.len() >= 205, "missing_runtime_inputs keeps the H4 window at 499 bars");
-        let (close4, ema4) = (h4.close(), &h4.frame.ema200[h4.start..h4.end]);
+        let (close4, ema4) = (h4.close(), h4.ema(&h4.frame.ema200, 200));
         assert!(!ema4.last().unwrap().is_nan(), "the windowed ema_200 is defined on live's window");
         let n4 = close4.len();
         let slope = (n4 - 10..n4).filter(|&i| close4[i] > ema4[i]).count() as f64 / 10.0;

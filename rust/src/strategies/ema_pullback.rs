@@ -115,12 +115,12 @@ impl Strategy for EmaPullback {
             return Signal::hold(0.0);
         }
 
-        // `_h4_ema_trend` on the validator's ema_20/50/200 and adx columns (the window is always 499 bars >= 210).
+        // `_h4_ema_trend` on the ema_20/50/200 and adx columns, or on the window without them (the window is 499 bars >= 210).
         let (h4, m5) = (&v.frames[0], &v.frames[1]);
         let f = h4.frame;
-        let (ema20, ema50, ema200) = (h4.last(&f.ema20), h4.last(&f.ema50), h4.last(&f.ema200));
+        let (ema20, ema50, ema200) = (h4.ema_last(&f.ema20, 20), h4.ema_last(&f.ema50, 50), h4.ema_last(&f.ema200, 200));
         let price = *h4.close().last().unwrap();
-        let adx = h4.last(&f.adx);
+        let adx = h4.adx_last();
         assert!(!adx.is_nan(), "the adx column is set from the first bar");
         let side = if price > ema20 && ema20 > ema50 && ema50 > ema200 {
             Side::Buy

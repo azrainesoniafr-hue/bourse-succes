@@ -131,6 +131,29 @@ impl<'a> Window<'a> {
     pub fn last(&self, col: &'a [f64]) -> f64 {
         col[self.end - 1]
     }
+    /// An EMA column over the window, or without it (the backtest page's frames) `close.ewm(span, adjust=False)`
+    /// computed on the window itself, as the strategies fall back to.
+    pub fn ema(&self, col: &'a [f64], span: u32) -> std::borrow::Cow<'a, [f64]> {
+        if col.is_empty() {
+            std::borrow::Cow::Owned(crate::indicators::ewm_mean(self.close(), crate::indicators::com_from_span(f64::from(span))))
+        } else {
+            std::borrow::Cow::Borrowed(&col[self.start..self.end])
+        }
+    }
+    pub fn ema_last(&self, col: &'a [f64], span: u32) -> f64 {
+        *self.ema(col, span).last().expect("a window is never empty")
+    }
+    /// ema_pullback `_adx`: the adx column's last value, else ADX(14) on the window (0.0 under 33 bars or NaN).
+    pub fn adx_last(&self) -> f64 {
+        if !self.frame.adx.is_empty() {
+            return self.last(&self.frame.adx);
+        }
+        if self.len() < 14 * 2 + 5 {
+            return 0.0;
+        }
+        let v = *crate::indicators::adx14(self.high(), self.low(), self.close()).last().unwrap();
+        if v.is_nan() { 0.0 } else { v }
+    }
 }
 
 /// What `strategy.analyze(df=df_m15.iloc[:j + 1], symbol, index=j, **kwargs)` receives.

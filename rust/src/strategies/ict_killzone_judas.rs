@@ -126,14 +126,18 @@ impl Strategy for IctKillzoneJudas {
         let Some((pip, sl_buffer, min_sl_pips)) = self.cfg else { return Signal::hold(0.0) };
         let (h4, m5) = (&v.frames[0], &v.frames[1]);
         let j = v.j;
-        assert!(j + 1 >= 80 && h4.len() >= 60 && m5.len() >= 80, "warm-up and missing_runtime_inputs keep these");
+        // "insufficient M15 data": the validator's history always has 80, the backtest page's first bars do not
+        if j + 1 < 80 {
+            return Signal::hold(0.0);
+        }
+        assert!(h4.len() >= 60 && m5.len() >= 80, "missing_runtime_inputs keeps these");
         let bars = &v.m15.bars;
         let ny_now = bars.t[j] - NY_FROM_SERVER;
         let Some(zone) = killzone(ny_now.rem_euclid(DAY) / 3600) else { return Signal::hold(0.0) };
 
         // H4 bias on the frame's ema_50 column (live's window).
         let h4_close = *h4.close().last().unwrap();
-        let h4_ema = h4.last(&h4.frame.ema50);
+        let h4_ema = h4.ema_last(&h4.frame.ema50, 50);
         assert!(!h4_ema.is_nan(), "the windowed ema_50 is defined on live's window");
         let side = if h4_close > h4_ema {
             Side::Buy

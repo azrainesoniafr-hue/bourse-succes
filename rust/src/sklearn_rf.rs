@@ -50,6 +50,13 @@ impl Mt19937 {
         y ^ (y >> 18)
     }
 
+    /// Python's `random()`: 53 bits from two draws (`genrand_res53`). `uniform(0, b)` is `b * random()`.
+    pub fn random(&mut self) -> f64 {
+        let a = self.next_u32() >> 5;
+        let b = self.next_u32() >> 6;
+        (f64::from(a) * 67_108_864.0 + f64::from(b)) * (1.0 / 9_007_199_254_740_992.0)
+    }
+
     /// Python's `random.Random(seed)` for a seed under 2**32: `init_by_array([seed])` (Modules/_randommodule.c).
     pub fn python(seed: u32) -> Mt19937 {
         let mut m = Mt19937::new(19_650_218);

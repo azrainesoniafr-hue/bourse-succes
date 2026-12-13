@@ -3,6 +3,7 @@
 //! Each module mirrors one Python file and says which. The rule is the same trades as Python, bit for bit:
 //! research/rust_port/compare.py checks it on every symbol before anything uses this code.
 
+pub mod backtest;
 pub mod clock;
 pub mod costs;
 pub mod data;

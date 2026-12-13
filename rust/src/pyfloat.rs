@@ -18,6 +18,13 @@ pub fn max(a: f64, b: f64) -> f64 {
     if b > a { b } else { a }
 }
 
+/// numpy's `round(np.float64(x), n)` (`np.round`): x times 10**n, rint (ties to even), divided back. Not Python's
+/// correctly rounded `round`: they differ when x * 10**n is not exact.
+pub fn np_round(x: f64, n: i32) -> f64 {
+    let f = 10f64.powi(n);
+    (x * f).round_ties_even() / f
+}
+
 #[cfg(test)]
 mod tests {
     use super::round;

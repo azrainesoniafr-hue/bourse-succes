@@ -67,8 +67,14 @@ impl Strategy for MomentumCrossAsset {
             6 => 1,
             _ => 0,
         };
-        // M15 bars are not daily: the hour applies. last_rebalance_date is None in a simulation.
-        if now.day() != first_weekday || now.hour() != REBALANCE_HOUR {
+        if now.day() != first_weekday {
+            return Signal::hold(5.0);
+        }
+        // A daily bar carries hour 0 (the backtest page's D1): two gaps of a day or more waive the hour.
+        // last_rebalance_date is None in a simulation.
+        let bt = &v.m15.bars.t;
+        let daily_bars = v.j >= 2 && (bt[v.j] - bt[v.j - 1]).min(bt[v.j - 1] - bt[v.j - 2]) >= clock::D1;
+        if now.hour() != REBALANCE_HOUR && !daily_bars {
             return Signal::hold(5.0);
         }
 
