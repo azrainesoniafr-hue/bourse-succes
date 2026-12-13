@@ -11,6 +11,7 @@ pub mod normal;
 pub mod nprandom;
 pub mod optimizer;
 pub mod pyfloat;
+pub mod reports;
 pub mod sim;
 pub mod sizing;
 pub mod sklearn_rf;

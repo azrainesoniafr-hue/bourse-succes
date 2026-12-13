@@ -25,12 +25,12 @@ const RANDOM_DRAWS: usize = 200;
 const FTMO_PATHS: usize = 2_000;
 const WEEK: i64 = 7 * 86_400;
 // Approval thresholds (validator.py)
-const THRESHOLD_IS_SHARPE: f64 = 0.5;
-const THRESHOLD_IS_PVALUE: f64 = 0.05;
+pub(crate) const THRESHOLD_IS_SHARPE: f64 = 0.5;
+pub(crate) const THRESHOLD_IS_PVALUE: f64 = 0.05;
 const THRESHOLD_WF_PVALUE: f64 = 0.05;
-const THRESHOLD_DEFLATED_SHARPE: f64 = 0.95;
+pub(crate) const THRESHOLD_DEFLATED_SHARPE: f64 = 0.95;
 const THRESHOLD_WF_PASS_RATE: f64 = 0.50;
-const THRESHOLD_YEARS_POSITIVE: f64 = 0.6;
+pub(crate) const THRESHOLD_YEARS_POSITIVE: f64 = 0.6;
 const THRESHOLD_RANDOM_P: f64 = 0.05;
 const THRESHOLD_EXITS_POSITIVE: f64 = 0.75;
 const THRESHOLD_FTMO_BREACH: f64 = 0.05;
@@ -84,7 +84,7 @@ pub fn np_std(a: &[f64], ddof: usize) -> f64 {
 }
 
 /// Share of `true` (np.mean of a bool array).
-fn share(flags: impl Iterator<Item = bool>) -> f64 {
+pub(crate) fn share(flags: impl Iterator<Item = bool>) -> f64 {
     let (mut yes, mut n) = (0usize, 0usize);
     for f in flags {
         yes += f as usize;
@@ -314,19 +314,29 @@ pub fn pack_trades(trades: &[Trade]) -> serde_json::Value {
 }
 
 /// `_finite`: rounded to 4, None for NaN or infinity.
-fn finite(x: f64) -> Option<f64> {
+pub(crate) fn finite(x: f64) -> Option<f64> {
     x.is_finite().then(|| round(x, 4))
 }
 
 /// The part of `_trade_controls` read from the trades alone: return per trade and `year_controls`.
 pub fn trade_controls_base(trades: &[Trade]) -> serde_json::Value {
     let returns: Vec<f64> = trades.iter().map(|t| t.return_pct).collect();
+    let rows: Vec<(i32, f64, f64)> = trades.iter().map(|t| (parse_time(&t.entry_time).year(), t.return_pct, t.pnl)).collect();
+    let mut out = year_controls(&rows);
+    out["return_per_trade"] = serde_json::json!([returns.len(),
+                                                 if returns.is_empty() { None } else { finite(np_mean(&returns)) },
+                                                 if returns.len() > 1 { finite(np_std(&returns, 1)) } else { None }]);
+    out
+}
+
+/// `year_controls` on (entry year, return %, P&L) rows: mean trade a year, the share of years (10 trades or more)
+/// above zero, P&L without the 5 best trades.
+pub fn year_controls(rows: &[(i32, f64, f64)]) -> serde_json::Value {
     let mut by_year: Vec<(i32, Vec<f64>)> = Vec::new(); // dict order: first entry of each year
-    for t in trades {
-        let y = parse_time(&t.entry_time).year();
+    for &(y, ret, _) in rows {
         match by_year.iter_mut().find(|(k, _)| *k == y) {
-            Some((_, v)) => v.push(t.return_pct),
-            None => by_year.push((y, vec![t.return_pct])),
+            Some((_, v)) => v.push(ret),
+            None => by_year.push((y, vec![ret])),
         }
     }
     let year_means: Vec<f64> = by_year.iter().filter(|(_, v)| v.len() >= 10).map(|(_, v)| np_mean(v)).collect();
@@ -336,13 +346,10 @@ pub fn trade_controls_base(trades: &[Trade]) -> serde_json::Value {
         .iter()
         .map(|(y, v)| (y.to_string(), serde_json::json!([v.len(), round(np_mean(v), 6)])))
         .collect();
-    let mut pnl: Vec<f64> = trades.iter().map(|t| t.pnl).collect();
+    let mut pnl: Vec<f64> = rows.iter().map(|r| r.2).collect();
     pnl.sort_by(|a, b| a.partial_cmp(b).expect("finite P&L"));
     let without_best5 = if pnl.len() > 5 { round(pnl[..pnl.len() - 5].iter().fold(0.0, |s, &p| s + p), 2) } else { 0.0 };
     serde_json::json!({
-        "return_per_trade": [returns.len(),
-                             if returns.is_empty() { None } else { finite(np_mean(&returns)) },
-                             if returns.len() > 1 { finite(np_std(&returns, 1)) } else { None }],
         "years": years,
         "years_positive_share": if year_means.is_empty() { 0.0 } else { round(share(year_means.iter().map(|&m| m > 0.0)), 4) },
         "without_best5_pnl": without_best5,

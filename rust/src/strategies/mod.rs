@@ -35,6 +35,26 @@ pub mod triple_rsi;
 pub mod volume_profile;
 pub mod vwap_reversal;
 
+/// `StrategyFactory._ALIASES`: the UI/API name of a strategy and the name it is registered under.
+pub const ALIASES: &[(&str, &str)] = &[
+    ("RSI_STRATEGY", "RSI"), ("RSI_MEAN_REVERSION", "RSI"), ("MOVING_AVERAGE", "MovingAverage"),
+    ("VOLUME_PROFILE", "VolumeProfile_FTMO"), ("VOLUME_PROFILE_FTMO", "VolumeProfile_FTMO"),
+    ("GAMMA_SCALPING", "BB_SQUEEZE_SCALPING"), ("SILVER_BULLET", "ICT_SILVER_BULLET"), ("TJR_STRATEGY", "TJR"),
+    ("ASIAN_RANGE", "ASIAN_RANGE_BREAKOUT"), ("EMA_PULLBACK", "EMA_PULLBACK_TREND"),
+    ("EMA_TREND_PULLBACK_EDGE", "EMA_PULLBACK_TREND"), ("RSI2_MEAN_REVERSION_EDGE", "TREND_RSI_PULLBACK"),
+    ("BOLLINGER_REVERSION_EDGE", "SMC_ICT_BEST"), ("LIQUIDITY_SWEEP", "LIQUIDITY_SWEEP_REVERSAL"),
+    ("VWAP_REVERSAL", "VWAP_INSTITUTIONAL_REVERSAL"), ("KILLZONE_OB", "KILLZONE_ORDER_BLOCK"),
+    ("SMC_ICT_BOOST", "SMC_ICT_BOOST"), ("BB_SQUEEZE", "BB_SQUEEZE_SCALPING"), ("STAT_ARB", "STATISTICAL_ARBITRAGE"),
+    ("TRIPLE_RSI", "TRIPLE_RSI_MEAN_REVERSION"), ("ORB", "ORB_LONDON_OPEN"), ("Swing", "TRADING_SASHA"),
+    ("MACD", "TREND_RSI_PULLBACK"), ("SupportResistance", "SMC_ICT"), ("PriceAction", "TRADING_SASHA"),
+    ("SupplyDemand", "SMC_ICT_LIQUIDITY"),
+];
+
+/// `StrategyFactory.resolve_name`.
+pub fn resolve_name(name: &str) -> &str {
+    ALIASES.iter().find(|(alias, _)| *alias == name).map_or(name, |(_, target)| target)
+}
+
 /// Other timeframes a strategy reads, with live's bar count (`_RUNTIME_BAR_COUNTS`) and bar length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tf {
