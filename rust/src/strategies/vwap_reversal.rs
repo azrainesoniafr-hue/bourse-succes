@@ -103,7 +103,7 @@ impl Strategy for VwapReversal {
         if !(8..21).contains(&clock::hour(v.m15.bars.t[j])) {
             return Signal::hold(0.0);
         }
-        if self.daily.count(v.today) >= MAX_DAILY {
+        if self.daily.count_in(v, "vwap_reversal") >= MAX_DAILY {
             return Signal::hold(0.0);
         }
 
@@ -188,8 +188,9 @@ impl Strategy for VwapReversal {
             return Signal::hold(confidence);
         }
 
-        self.daily.increment(v.today);
+        self.daily.increment_in(v, "vwap_reversal");
         Signal {
+            entry: Some(v.m15.bars.close[v.j]),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 5)),

@@ -377,6 +377,6 @@ impl Strategy for Tjr {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);
-        Signal { side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
+        Signal { entry: Some(bars.close[j]), side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
     }
 }

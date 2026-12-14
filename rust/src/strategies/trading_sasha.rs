@@ -354,14 +354,14 @@ impl Strategy for TradingSasha {
             Session::LondonNewYork => (10..23).contains(&hour),
         };
         if !in_session {
-            return Signal::hold(0.0);
+            return Signal::hold_at(0.0, price);
         }
         // `indicators["atr"]`, the M15 atr column, defined after the warm-up.
         let atr = v.m15.atr[j];
         assert!(atr > 0.0, "the warm-up keeps the M15 atr defined and positive");
         // The H4 window holds closed bars only: `_safe_filter_by_time` keeps them all.
         assert!(h4.len() >= 20, "missing_runtime_inputs keeps the H4 window at 499 bars");
-        let Some(side) = h4_bias(h4, price) else { return Signal::hold(0.0) };
+        let Some(side) = h4_bias(h4, price) else { return Signal::hold_at(0.0, price) };
 
         let s = j.saturating_sub(50);
         let r = s..j + 1;
@@ -375,10 +375,10 @@ impl Strategy for TradingSasha {
             atr,
             &cfg,
         ) else {
-            return Signal::hold(0.0);
+            return Signal::hold_at(0.0, price);
         };
         if !m5_confirm(side, m5) {
-            return Signal::hold(0.0);
+            return Signal::hold_at(0.0, price);
         }
 
         // `_calc_sl`
@@ -413,7 +413,7 @@ impl Strategy for TradingSasha {
         let sl_dist = (price - sl).abs();
         let sl_pips = if cfg.pip > 0.0 { sl_dist / cfg.pip } else { 0.0 };
         if sl_pips < cfg.min_sl_pips {
-            return Signal::hold(0.0);
+            return Signal::hold_at(0.0, price);
         }
         // `_calc_tp`
         let (min_tp_dist, max_tp_dist) = ((price - sl).abs() * cfg.min_rr, (price - sl).abs() * cfg.max_rr);
@@ -431,7 +431,7 @@ impl Strategy for TradingSasha {
         };
         let rr = if sl_dist > 0.0 { (tp - price).abs() / sl_dist } else { 0.0 };
         if rr < cfg.min_rr {
-            return Signal::hold(0.0);
+            return Signal::hold_at(0.0, price);
         }
         let confidence = (40 + confluence * 12).min(90) as f64;
 
@@ -441,6 +441,7 @@ impl Strategy for TradingSasha {
         }
         self.daily.increment(day);
         Signal {
+            entry: Some(price),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 6)),

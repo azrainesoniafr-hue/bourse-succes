@@ -76,6 +76,7 @@ impl Strategy for LondonBreakoutXau {
         let exit = bar.date().and_time(NaiveTime::from_hms_opt(21, 15, 0).unwrap());
         self.exit_at = Some(exit.and_utc().timestamp());
         Signal {
+            entry: Some(close),
             side: Some(if buying { Side::Buy } else { Side::Sell }),
             confidence: 60.0,
             stop_loss: Some(if buying { close - risk } else { close + risk }),

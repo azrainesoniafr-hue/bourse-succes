@@ -124,6 +124,6 @@ impl Strategy for BbSqueeze {
             return Signal::hold(confidence);
         }
         self.daily.increment(day);
-        Signal { side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
+        Signal { entry: Some(c), side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
     }
 }

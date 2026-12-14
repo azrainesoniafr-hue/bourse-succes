@@ -146,6 +146,6 @@ impl Strategy for ChoonScalp {
             return Signal::hold(confidence);
         }
         self.daily.increment(day);
-        Signal { side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
+        Signal { entry: Some(v.m15.bars.close[v.j]), side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
     }
 }

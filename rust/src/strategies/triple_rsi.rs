@@ -52,6 +52,7 @@ impl Strategy for TripleRsi {
         assert!(d1.len() >= 210, "missing_runtime_inputs keeps windows full");
         let key = (d1.start, d1.end);
         let [sma200, rsi2, rsi4, rsi14, atr, entry] = match self.cache {
+            _ if v.live.is_some() => last_values(d1), // live's window keeps (0, 309) while its bars move
             Some((k, vals)) if k == key => vals,
             _ => {
                 let vals = last_values(d1);
@@ -77,6 +78,7 @@ impl Strategy for TripleRsi {
         }
         self.daily.increment(day);
         Signal {
+            entry: Some(entry),
             side: Some(Side::Buy),
             confidence: pyfloat::round(confidence, 1),
             stop_loss: Some(sl),

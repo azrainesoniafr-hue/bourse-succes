@@ -189,6 +189,7 @@ impl Strategy for EmaPullback {
 
         self.daily.increment(v.today);
         Signal {
+            entry: Some(entry),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 5)),

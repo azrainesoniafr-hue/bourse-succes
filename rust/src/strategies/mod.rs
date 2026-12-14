@@ -168,6 +168,28 @@ pub struct View<'a> {
     pub today: NaiveDate,
     /// The other symbols' windows of `Strategy::others()` (basket or SMT pair), same order.
     pub others: Vec<(&'a str, Window<'a>)>,
+    /// What live adds (crate::live); None in a simulation. With it the frames are live's own windows, rebuilt at
+    /// every bar: nothing computed on them may be kept for the next call.
+    pub live: Option<&'a Live<'a>>,
+}
+
+/// A high-impact release as live hands it to the strategies (`_normalize_news_events_for_strategies`).
+pub struct News {
+    pub title: String,
+    pub country: String,
+    /// UTC epoch microseconds.
+    pub at_us: i64,
+}
+
+/// `_build_strategy_runtime_kwargs`' extras: `wall_clock_utc`, `news_events`, `last_rebalance_date`.
+pub struct Live<'a> {
+    /// UTC epoch seconds.
+    pub now: i64,
+    pub news: &'a [News],
+    /// MOMENTUM_CROSS_ASSET's month, "YYYY-MM".
+    pub last_rebalance: Option<&'a str>,
+    /// The `_daily_signals` dicts keyed by the day alone, by module: one process runs every symbol in live.
+    pub shared: &'a std::cell::RefCell<std::collections::HashMap<&'static str, Daily>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,13 +203,19 @@ pub struct Signal {
     /// None: HOLD.
     pub side: Option<Side>,
     pub confidence: f64,
+    /// `entry_price`: the price the strategy quotes; the live lot is sized on it. Some HOLDs carry one too.
+    pub entry: Option<f64>,
     pub stop_loss: Option<f64>,
     pub take_profit: Option<f64>,
 }
 
 impl Signal {
     pub fn hold(confidence: f64) -> Signal {
-        Signal { side: None, confidence, stop_loss: None, take_profit: None }
+        Signal { side: None, confidence, entry: None, stop_loss: None, take_profit: None }
+    }
+    /// A HOLD that quotes a price (SMC's and TRADING_SASHA's).
+    pub fn hold_at(confidence: f64, price: f64) -> Signal {
+        Signal { entry: Some(price), ..Signal::hold(confidence) }
     }
 }
 
@@ -207,6 +235,20 @@ impl Daily {
     }
     pub fn reset(&mut self) {
         self.0 = None;
+    }
+    /// A count keyed by the day alone: the instance's own in a simulation (one symbol a run), the module's in live,
+    /// where every symbol adds to it.
+    pub fn count_in(&self, v: &View, module: &'static str) -> u32 {
+        match v.live {
+            Some(l) => l.shared.borrow().get(module).map_or(0, |d| d.count(v.today)),
+            None => self.count(v.today),
+        }
+    }
+    pub fn increment_in(&mut self, v: &View, module: &'static str) {
+        match v.live {
+            Some(l) => l.shared.borrow_mut().entry(module).or_default().increment(v.today),
+            None => self.increment(v.today),
+        }
     }
 }
 
@@ -253,7 +295,7 @@ pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
         "ICT_KILLZONE_JUDAS" => Some(Box::new(ict_killzone_judas::IctKillzoneJudas::new(symbol))),
         "MOMENTUM_CROSS_ASSET" => Some(Box::new(momentum_cross_asset::MomentumCrossAsset::new(symbol))),
         "STATISTICAL_ARBITRAGE" | "STAT_ARB" => Some(Box::new(stat_arb::StatArb::new(symbol))),
-        "MACRO_NEWS_SNIPER" => Some(Box::new(macro_news_sniper::MacroNewsSniper)),
+        "MACRO_NEWS_SNIPER" => Some(Box::new(macro_news_sniper::MacroNewsSniper::new(symbol))),
         "ICHIMOKU_XAU_H1" => Some(Box::new(ichimoku_xau_h1::IchimokuXauH1::default())),
         "LONDON_BREAKOUT_XAU" => Some(Box::new(london_breakout_xau::LondonBreakoutXau::default())),
         "TJR" | "TJR_STRATEGY" => Some(Box::new(tjr::Tjr::new(symbol))),

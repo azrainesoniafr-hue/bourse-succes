@@ -113,7 +113,7 @@ impl<'a> Simulator<'a> {
         let others = m.others.iter().map(|o| o.0).zip(windows.split_off(m.frames.len())).collect();
         // live_lots reads kwargs["df_h4"], the H4 bars handed over, when the strategy has them
         let h4_range = self.strategy.frames().iter().position(|&tf| tf == Tf::H4).map(|k| (windows[k].start, windows[k].end));
-        let view = View { m15: m.m15, j, frames: windows, symbol: m.symbol, today: clock::utc_day(current_time), others };
+        let view = View { m15: m.m15, j, frames: windows, symbol: m.symbol, today: clock::utc_day(current_time), others, live: None };
         let signal = self.strategy.analyze(&view);
         if self.record {
             let side = match signal.side {

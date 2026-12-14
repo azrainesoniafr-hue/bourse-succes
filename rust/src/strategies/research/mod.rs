@@ -218,6 +218,7 @@ impl Strategy for ResearchRule {
         let exit_at = sig.exit_at[j];
         self.exit_at = (0 <= exit_at && (exit_at as usize) < m.n).then(|| m.t[exit_at as usize]);
         Signal {
+            entry: Some(price),
             side: Some(if d > 0 { Side::Buy } else { Side::Sell }),
             confidence: 60.0, // no score: the rule is either met or not
             stop_loss: Some(stop),

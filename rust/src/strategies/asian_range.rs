@@ -119,7 +119,7 @@ impl Strategy for AsianRange {
         if !(8 * 60 + 45..=12 * 60).contains(&minute_of_day) {
             return Signal::hold(0.0);
         }
-        if self.daily.count(v.today) >= MAX_DAILY_SIGNALS {
+        if self.daily.count_in(v, "asian_range") >= MAX_DAILY_SIGNALS {
             return Signal::hold(0.0);
         }
 
@@ -199,8 +199,9 @@ impl Strategy for AsianRange {
             return Signal::hold(confidence);
         }
 
-        self.daily.increment(v.today);
+        self.daily.increment_in(v, "asian_range");
         Signal {
+            entry: Some(entry),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 5)),

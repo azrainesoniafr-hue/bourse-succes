@@ -141,6 +141,7 @@ impl Strategy for OrbLondonOpen {
         }
         self.traded = Some(v.today);
         Signal {
+            entry: Some(close),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 5)),

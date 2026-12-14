@@ -141,6 +141,7 @@ impl Strategy for TrendRsiPullback {
 
         self.daily.increment(day);
         Signal {
+            entry: Some(pyfloat::round(v.m15.bars.close[v.j], 6)),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 6)),

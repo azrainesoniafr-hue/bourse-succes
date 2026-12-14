@@ -321,6 +321,7 @@ impl<'a> Engine<'a> {
             symbol: &self.cfg.symbol,
             today: clock::utc_day(current_time),
             others,
+            live: None,
         };
         let signal = strategy.analyze(&view);
         let side = match signal.side {

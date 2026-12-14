@@ -290,6 +290,7 @@ impl Strategy for IctKillzoneJudas {
         }
         self.daily.increment(day);
         Signal {
+            entry: Some(pyfloat::round(entry, 6)),
             side: Some(side),
             confidence: pyfloat::round(conf, 1),
             stop_loss: Some(pyfloat::round(sl, 6)),

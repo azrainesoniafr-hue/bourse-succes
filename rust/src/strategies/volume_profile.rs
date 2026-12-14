@@ -205,6 +205,7 @@ impl Strategy for VolumeProfile {
 
         self.daily.increment(v.today);
         Signal {
+            entry: Some(v.m15.bars.close[v.j]),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 6)),

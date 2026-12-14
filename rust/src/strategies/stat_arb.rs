@@ -132,7 +132,7 @@ impl Strategy for StatArb {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);
-        Signal { side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
+        Signal { entry: Some(v.m15.bars.close[v.j]), side: Some(side), confidence, stop_loss: Some(sl), take_profit: Some(tp) }
     }
 }
 

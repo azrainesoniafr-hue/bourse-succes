@@ -83,6 +83,6 @@ impl Strategy for TrendBreakoutD1 {
             Side::Sell => (entry + risk, entry - risk * RR),
         };
         self.daily.increment(day);
-        Signal { side: Some(side), confidence: 60.0, stop_loss: Some(stop), take_profit: Some(target) }
+        Signal { entry: Some(entry), side: Some(side), confidence: 60.0, stop_loss: Some(stop), take_profit: Some(target) }
     }
 }

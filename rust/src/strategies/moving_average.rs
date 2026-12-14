@@ -30,8 +30,8 @@ impl MovingAverage {
     }
 }
 
-fn signal(side: Side, confidence: f64, sl: f64, tp: f64) -> Signal {
-    Signal { side: Some(side), confidence, stop_loss: Some(pyfloat::round(sl, 6)), take_profit: Some(pyfloat::round(tp, 6)) }
+fn signal(side: Side, confidence: f64, entry: f64, sl: f64, tp: f64) -> Signal {
+    Signal { entry: Some(entry), side: Some(side), confidence, stop_loss: Some(pyfloat::round(sl, 6)), take_profit: Some(pyfloat::round(tp, 6)) }
 }
 
 impl Strategy for MovingAverage {
@@ -76,7 +76,7 @@ impl Strategy for MovingAverage {
             let sl = entry - pyfloat::max(sl_dist, cross_atr * 1.0);
             let tp = entry + (entry - sl).abs() * 3.0;
             self.daily.increment(v.today);
-            return signal(Side::Buy, confidence, sl, tp);
+            return signal(Side::Buy, confidence, entry, sl, tp);
         }
         if fast_prev >= slow_prev && ma_fast < ma_slow && gap >= min_gap {
             let confidence = if entry < ma_fast && entry < ma_slow { 82.0 } else { 75.0 };
@@ -84,7 +84,7 @@ impl Strategy for MovingAverage {
             let sl = entry + pyfloat::max(sl_dist, cross_atr * 1.0);
             let tp = entry - (sl - entry).abs() * 3.0;
             self.daily.increment(v.today);
-            return signal(Side::Sell, confidence, sl, tp);
+            return signal(Side::Sell, confidence, entry, sl, tp);
         }
 
         // Mode A, the pullback to SMA20 in the SMA20/SMA50 trend.
@@ -125,6 +125,6 @@ impl Strategy for MovingAverage {
             }
         };
         self.daily.increment(v.today);
-        signal(side, confidence, sl, tp)
+        signal(side, confidence, entry, sl, tp)
     }
 }

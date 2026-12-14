@@ -192,7 +192,7 @@ impl Strategy for LiquiditySweep {
         let bars = &v.m15.bars;
         assert!(j + 1 >= 30, "the warm-up keeps 30 M15 bars");
         let hour = bars.t[j].rem_euclid(86_400) / 3600;
-        if !(9..22).contains(&hour) || self.daily.count(v.today) >= MAX_DAILY {
+        if !(9..22).contains(&hour) || self.daily.count_in(v, "liquidity_sweep") >= MAX_DAILY {
             return Signal::hold(0.0);
         }
         let atr = v.m15.atr[j]; // `_atr` reads the M15 atr column
@@ -286,8 +286,9 @@ impl Strategy for LiquiditySweep {
         if confidence < MIN_CONFIDENCE {
             return Signal::hold(confidence);
         }
-        self.daily.increment(v.today);
+        self.daily.increment_in(v, "liquidity_sweep");
         Signal {
+            entry: Some(entry),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 5)),

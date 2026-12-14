@@ -3,6 +3,8 @@
 //! (`calculate_indicators`, `analyze_signal`, `check_m5_confirmation`), line for line, as the validator runs them:
 //! SMC columns computed once on the whole frames (`_ensure_smc_columns`), the M15 structure of the last 5 bars
 //! recomputed from the swings known at t-5 (`_smc_prefix_tail_fix`), BaseStrategy's daily cap.
+//! Live (`View::live`) takes get_signal's other branch: `calculate_indicators` on live's windows at every bar, the
+//! M15 swings found on the window itself, no tail fix.
 
 use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
@@ -189,6 +191,7 @@ impl SmcIct {
         cfg: &Cfg,
         v: &View,
         swings: &Swings,
+        frozen: bool,
         h4: (usize, usize),
         m5: (usize, usize),
     ) -> (Option<Side>, i32, i32) {
@@ -260,7 +263,7 @@ impl SmcIct {
         if ob_bear.is_some_and(|ob| price >= ob * 0.997) {
             sell += 5;
         }
-        let [bos_bull, bos_bear, choch_bull, choch_bear] = structure(swings, c, j, self.tail_fix);
+        let [bos_bull, bos_bear, choch_bull, choch_bear] = structure(swings, c, j, frozen);
         if bos_bull {
             buy += 5;
         }
@@ -378,40 +381,45 @@ impl Strategy for SmcIct {
 
     fn analyze(&mut self, v: &View) -> Signal {
         let (b, j) = (&v.m15.bars, v.j);
-        let t = b.t[j];
-        // `_ensure_smc_columns` once per frame (the validator's precompute on the whole M15 history).
-        let key = b.high.as_ptr();
-        if self.swings.as_ref().is_none_or(|(k, s)| *k != key || s.len != b.len()) {
-            self.swings = Some((key, Swings::new(&b.high, &b.low)));
-        }
-        let swings = &self.swings.as_ref().unwrap().1;
+        let (t, price) = (b.t[j], b.close[j]);
+        let local;
+        let (swings, frozen) = if v.live.is_some() {
+            local = Swings::new(&b.high[..=j], &b.low[..=j]);
+            (&local, false)
+        } else {
+            // `_ensure_smc_columns` once per frame (the validator's precompute on the whole M15 history).
+            let key = b.high.as_ptr();
+            if self.swings.as_ref().is_none_or(|(k, s)| *k != key || s.len != b.len()) {
+                self.swings = Some((key, Swings::new(&b.high, &b.low)));
+            }
+            (&self.swings.as_ref().unwrap().1, self.tail_fix)
+        };
 
         let h4 = before(&v.frames[0], t);
         if h4.1 - h4.0 < 20 {
-            return Signal::hold(0.0);
+            return Signal::hold_at(0.0, price);
         }
         let m5 = before(&v.frames[1], t);
-        let Some(cfg) = config(&self.symbol_key) else { return Signal::hold(0.0) };
+        let Some(cfg) = config(&self.symbol_key) else { return Signal::hold_at(0.0, price) };
         if clock::naive(t).weekday().num_days_from_monday() == 6 {
-            return Signal::hold(0.0);
+            return Signal::hold_at(0.0, price);
         }
-        let (side, score_buy, score_sell) = self.analyze_signal(&cfg, v, swings, h4, m5);
+        let (side, score_buy, score_sell) = self.analyze_signal(&cfg, v, swings, frozen, h4, m5);
         // get_signal's direction filters repeat analyze_signal's; the gold filter of XAGUSD needs htf_analysis,
         // never given; then the M5 confirmation.
         if let Some(side) = side {
             if m5.1 - m5.0 > 5 && !m5_confirmation(side, &v.frames[1], m5) {
-                return Signal::hold(0.0);
+                return Signal::hold_at(0.0, price);
             }
         }
         let confidence = (score_buy.max(score_sell) * 5).min(100) as f64;
-        let Some(side) = side else { return Signal::hold(confidence) };
+        let Some(side) = side else { return Signal::hold_at(confidence, price) };
         if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 
         // get_signal gives no stop: calculate_sl_tp with the bar's ATR, else 1 % and the symbol's reward to risk.
         let atr = if v.m15.atr[j].is_nan() { 0.0 } else { v.m15.atr[j] };
-        let price = b.close[j];
         let levels = if atr > 0.0 { self.sl_tp(&cfg, v, side, atr) } else { None };
         let (stop, target) = levels.unwrap_or_else(|| {
             let tp_pct = 0.01 * cfg.rr_ratio;
@@ -426,7 +434,7 @@ impl Strategy for SmcIct {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);
-        Signal { side: Some(side), confidence, stop_loss: Some(stop), take_profit: Some(target) }
+        Signal { entry: Some(price), side: Some(side), confidence, stop_loss: Some(stop), take_profit: Some(target) }
     }
 }
 

@@ -93,6 +93,7 @@ impl Strategy for IchimokuXauH1 {
         }
         self.daily.increment(day);
         Signal {
+            entry: Some(entry),
             side: Some(if buying { Side::Buy } else { Side::Sell }),
             confidence: 60.0,
             stop_loss: Some(stop),

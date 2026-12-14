@@ -1,7 +1,7 @@
 //! SILVER_BULLET (M5 liquidity sweep, structure shift and fair value gap in three one-hour windows):
 //! backend/strategies/implementations/silver_bullet_strategy.py, line for line.
 
-use super::{killzone_ob::next_h4_dol, Side, Signal, Strategy, Tf, View, Window};
+use super::{killzone_ob::next_h4_dol, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::indicators::{com_from_span, ewm_last};
 use crate::pyfloat;
 use chrono::NaiveDate;
@@ -137,11 +137,13 @@ impl WindowCaps {
 pub struct SilverBullet {
     symbol: String,
     caps: WindowCaps,
+    /// `_total_today()`: the sum of the window counts, every symbol's in live.
+    total: Daily,
 }
 
 impl SilverBullet {
     pub fn new(symbol: &str) -> SilverBullet {
-        SilverBullet { symbol: symbol.to_string(), caps: WindowCaps::default() }
+        SilverBullet { symbol: symbol.to_string(), caps: WindowCaps::default(), total: Daily::default() }
     }
 }
 
@@ -152,6 +154,7 @@ impl Strategy for SilverBullet {
 
     fn reset_daily_state(&mut self) {
         self.caps = WindowCaps::default();
+        self.total.reset();
     }
 
     fn analyze(&mut self, v: &View) -> Signal {
@@ -169,7 +172,7 @@ impl Strategy for SilverBullet {
             _ => return Signal::hold(0.0),
         };
         let counts = self.caps.counts(v.today);
-        if counts.iter().sum::<u32>() >= MAX_DAILY_TOTAL || counts[window] > 0 {
+        if self.total.count_in(v, "silver_bullet") >= MAX_DAILY_TOTAL || counts[window] > 0 {
             return Signal::hold(0.0);
         }
 
@@ -233,7 +236,9 @@ impl Strategy for SilverBullet {
         let mut counts = counts;
         counts[window] += 1;
         self.caps.0 = Some((v.today, counts));
+        self.total.increment_in(v, "silver_bullet");
         Signal {
+            entry: Some(*m5.close().last().unwrap()),
             side: Some(side),
             confidence,
             stop_loss: Some(pyfloat::round(sl, 5)),

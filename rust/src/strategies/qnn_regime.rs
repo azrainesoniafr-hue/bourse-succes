@@ -7,6 +7,9 @@
 //!   (`_MODEL_TTL` is 24 h of wall clock; the batch cache never misses after it);
 //! - Python sums the 300 trees in thread order (n_jobs=-1), this sums them in estimator order: the probabilities
 //!   can differ in the last bit, a decision only if one sits on 0.52 or 0.48 to that bit.
+//!
+//! Live (`View::live`): no precomputed column, every feature computed on live's windows at each bar, and the forest
+//! (`_MODEL_CACHE[symbol]`) trained on the H4 window then kept 24 h of wall clock (`_MODEL_TTL`).
 
 use super::{Side, Signal, Strategy, Tf, View, Window};
 use crate::data::Bars;
@@ -181,6 +184,15 @@ struct Cols {
     m5_atr: Vec<f64>,
 }
 
+/// Live's `_MODEL_CACHE` entry: the forest (None when the labels held one class), its accuracy, when it was fitted.
+struct LiveModel {
+    forest: Option<Forest>,
+    acc: f64,
+    trained_at: i64,
+}
+
+const MODEL_TTL: i64 = 86_400;
+
 /// The trained forest's answers on every H4 row of the frame, and its test accuracy.
 struct Regime {
     direction: Vec<i8>,
@@ -226,33 +238,50 @@ pub fn h4_features(b: &Bars) -> Vec<[f64; 6]> {
     h4_cols(b).feat
 }
 
+/// `_predict_regime_uncached`'s direction on H4 row i, once the forest gave P(up).
+fn direction_at(h4: &H4Cols, i: usize, forest: &Forest) -> i8 {
+    if h4.feat[i].iter().any(|v| v.is_nan()) {
+        return 0;
+    }
+    let p_up = forest.proba(&row(&h4.feat[i]))[1];
+    let d: i8 = if p_up >= RF_PROBA_MIN {
+        1
+    } else if p_up <= 1.0 - RF_PROBA_MIN {
+        -1
+    } else {
+        0
+    };
+    let trend = if h4.ema21[i] > h4.ema55[i] { 1 } else { -1 };
+    let (now, avg) = (h4.atr[i], h4.atr20[i]);
+    if trend != d || (avg > 0.0 && now / avg < ATR_EXP_MIN) {
+        0
+    } else {
+        d
+    }
+}
+
 /// `_train_or_load` then `_batch_fill_pred_cache` over the whole frame.
 fn train(h4: &H4Cols, close: &[f64], len: usize) -> Option<Regime> {
     let (forest, acc) = fit(&h4.feat, close, len)?;
     let Some(forest) = forest else { return Some(Regime { direction: vec![0; h4.feat.len()], acc }) };
-    let direction = (0..h4.feat.len())
-        .map(|i| {
-            if h4.feat[i].iter().any(|v| v.is_nan()) {
-                return 0;
-            }
-            let p_up = forest.proba(&row(&h4.feat[i]))[1];
-            let d: i8 = if p_up >= RF_PROBA_MIN {
-                1
-            } else if p_up <= 1.0 - RF_PROBA_MIN {
-                -1
-            } else {
-                0
-            };
-            let trend = if h4.ema21[i] > h4.ema55[i] { 1 } else { -1 };
-            let (now, avg) = (h4.atr[i], h4.atr20[i]);
-            if trend != d || (avg > 0.0 && now / avg < ATR_EXP_MIN) {
-                0
-            } else {
-                d
-            }
-        })
-        .collect();
+    let direction = (0..h4.feat.len()).map(|i| direction_at(h4, i, &forest)).collect();
     Some(Regime { direction, acc })
+}
+
+impl Cols {
+    /// The columns live computes on its windows at every bar (the validator's, once on the whole frames).
+    fn of(m15: &Bars, h4: &Bars, m5: &Bars) -> Cols {
+        let (q, s) = qwi(m15);
+        Cols {
+            h4: h4_cols(h4),
+            m15_qwi: q,
+            m15_sig: s,
+            m15_ema21: ema(&m15.close, 21.0),
+            m15_atr: atr14(m15),
+            m15_rsi: rsi14(&m15.close),
+            m5_atr: atr14(m5),
+        }
+    }
 }
 
 pub struct QnnRegime {
@@ -263,11 +292,12 @@ pub struct QnnRegime {
     regime: Option<Regime>,
     /// H4 length of the last failed training: Python caches (0, 0.0) for it.
     failed_at: Option<usize>,
+    live_model: Option<LiveModel>,
 }
 
 impl QnnRegime {
     pub fn new(symbol: &str) -> QnnRegime {
-        QnnRegime { symbol: symbol.to_string(), daily: HashMap::new(), cols: None, regime: None, failed_at: None }
+        QnnRegime { symbol: symbol.to_string(), daily: HashMap::new(), cols: None, regime: None, failed_at: None, live_model: None }
     }
 
     /// `_predict_regime` on the H4 prefix of `len` rows: (direction, accuracy).
@@ -280,6 +310,20 @@ impl QnnRegime {
             }
         }
         self.regime.as_ref().map_or((0, 0.0), |r| (r.direction[len - 1], r.acc))
+    }
+
+    /// Live's `_predict_regime` on the H4 window: the cached forest while under 24 h old, else one fitted on the
+    /// window (a failed fit is not cached: the next bar tries again).
+    fn predict_live(&mut self, h4: &H4Cols, close: &[f64], now: i64) -> (i8, f64) {
+        if !self.live_model.as_ref().is_some_and(|m| now - m.trained_at < MODEL_TTL) {
+            let Some((forest, acc)) = fit(&h4.feat, close, close.len()) else { return (0, 0.0) };
+            self.live_model = Some(LiveModel { forest, acc, trained_at: now });
+        }
+        let m = self.live_model.as_ref().unwrap();
+        match &m.forest {
+            Some(forest) => (direction_at(h4, close.len() - 1, forest), m.acc),
+            None => (0, m.acc),
+        }
     }
 }
 
@@ -306,23 +350,23 @@ impl Strategy for QnnRegime {
         if h4.len() < 150 {
             return hold;
         }
-        if self.cols.is_none() {
-            let (q, s) = qwi(&v.m15.bars);
-            self.cols = Some(Cols {
-                h4: h4_cols(&h4.frame.bars),
-                m15_qwi: q,
-                m15_sig: s,
-                m15_ema21: ema(&v.m15.bars.close, 21.0),
-                m15_atr: atr14(&v.m15.bars),
-                m15_rsi: rsi14(&v.m15.bars.close),
-                m5_atr: atr14(&m5.frame.bars),
-            });
-        }
-        let (direction, acc) = self.predict(h4, h4.end);
+        let live_cols;
+        let (direction, acc, c) = if let Some(live) = v.live {
+            // live's windows are whole frames: start 0, the last bar at len - 1
+            assert!(h4.start == 0 && h4.end == h4.frame.bars.len() && m5.start == 0 && v.j + 1 == v.m15.bars.len());
+            live_cols = Cols::of(&v.m15.bars, &h4.frame.bars, &m5.frame.bars);
+            let (d, a) = self.predict_live(&live_cols.h4, &h4.frame.bars.close, live.now);
+            (d, a, &live_cols)
+        } else {
+            if self.cols.is_none() {
+                self.cols = Some(Cols::of(&v.m15.bars, &h4.frame.bars, &m5.frame.bars));
+            }
+            let (d, a) = self.predict(h4, h4.end);
+            (d, a, self.cols.as_ref().expect("columns built"))
+        };
         if direction == 0 {
             return hold;
         }
-        let c = self.cols.as_ref().expect("columns built");
         let b = &v.m15.bars;
 
         // _qwi_crossover
@@ -381,6 +425,7 @@ impl Strategy for QnnRegime {
         };
         self.daily.insert(v.today, count + 1);
         Signal {
+            entry: Some(pyfloat::round(close, 5)),
             side: Some(side),
             confidence: pyfloat::round(pyfloat::min(92.0, acc * 100.0 * 0.75 + 20.0), 1),
             stop_loss: Some(pyfloat::round(sl, 5)),
