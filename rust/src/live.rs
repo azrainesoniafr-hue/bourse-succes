@@ -98,12 +98,12 @@ impl Tape {
         }
     }
 
-    fn take(&mut self) -> R<Value> {
+    pub fn take(&mut self) -> R<Value> {
         self.next()?.ok_or_else(|| "the tape ends here, Rust goes on".to_string())
     }
 
     /// One edge call: the tape must hold this call next; its answer.
-    fn call(&mut self, f: &str, args: Value) -> R<Value> {
+    pub fn call(&mut self, f: &str, args: Value) -> R<Value> {
         let e = self.take()?;
         if e["k"] != "call" || e["fn"] != f || !same(&e["args"], &args) {
             return Err(format!("Rust calls {f}{args}, the tape has {e}"));
@@ -112,12 +112,33 @@ impl Tape {
     }
 
     /// One output of the engine: the tape must hold the same next.
-    fn expect(&mut self, want: Value) -> R<()> {
+    pub fn expect(&mut self, want: Value) -> R<()> {
         let e = self.take()?;
         if !same(&e, &want) {
             return Err(format!("Rust gives {want}\n   the tape has {e}"));
         }
         Ok(())
+    }
+
+    /// Edge calls Python made in an order Rust cannot know (a set's, which follows the string hash seed): the
+    /// tape's next `calls.len()` events, each marked "unordered", matched to the calls by their arguments.
+    pub fn call_set(&mut self, f: &str, calls: &[Value]) -> R<Vec<Value>> {
+        let mut events = (0..calls.len()).map(|_| self.take()).collect::<R<Vec<Value>>>()?;
+        calls
+            .iter()
+            .map(|args| {
+                let i = events
+                    .iter()
+                    .position(|e| e["k"] == "call" && e["fn"] == f && e["unordered"] == true && same(&e["args"], args))
+                    .ok_or_else(|| format!("Rust calls {f}{args}, not among the tape's next {} calls", calls.len()))?;
+                Ok(events.swap_remove(i)["res"].clone())
+            })
+            .collect()
+    }
+
+    /// The next event, None at the tape's end.
+    pub fn next_event(&mut self) -> R<Option<Value>> {
+        self.next()
     }
 
     pub fn at_end(&mut self) -> R<bool> {

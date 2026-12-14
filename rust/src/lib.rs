@@ -6,6 +6,7 @@
 pub mod backtest;
 pub mod clock;
 pub mod costs;
+pub mod daily_check;
 pub mod data;
 pub mod indicators;
 pub mod live;
