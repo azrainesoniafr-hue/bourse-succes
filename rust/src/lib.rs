@@ -14,6 +14,7 @@ pub mod normal;
 pub mod nprandom;
 pub mod optimizer;
 pub mod paper;
+pub mod paper_loop;
 pub mod pyfloat;
 pub mod reports;
 pub mod sim;

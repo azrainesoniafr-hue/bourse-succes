@@ -44,7 +44,7 @@ pub fn same(a: &Value, b: &Value) -> bool {
 }
 
 /// py_live's `num`: NaN and infinities as strings.
-fn num(x: f64) -> Value {
+pub(crate) fn num(x: f64) -> Value {
     if x.is_nan() {
         json!("nan")
     } else if x.is_infinite() {
@@ -54,7 +54,7 @@ fn num(x: f64) -> Value {
     }
 }
 
-fn opt(x: Option<f64>) -> Value {
+pub(crate) fn opt(x: Option<f64>) -> Value {
     x.map_or(Value::Null, num)
 }
 
@@ -63,6 +63,8 @@ pub struct Tape {
     parts: Vec<String>,
     next_part: usize,
     events: std::vec::IntoIter<Value>,
+    /// An event read ahead by `peek`, not yet taken.
+    ahead: Option<Value>,
     /// Events read so far.
     pub read: u64,
     pub header: Value,
@@ -78,12 +80,16 @@ impl Tape {
             parts,
             next_part: 0,
             events: Vec::new().into_iter(),
+            ahead: None,
             read: 0,
             header: head["header"].clone(),
         })
     }
 
     fn next(&mut self) -> R<Option<Value>> {
+        if let Some(e) = self.ahead.take() {
+            return Ok(Some(e));
+        }
         loop {
             if let Some(e) = self.events.next() {
                 self.read += 1;
@@ -139,6 +145,14 @@ impl Tape {
     /// The next event, None at the tape's end.
     pub fn next_event(&mut self) -> R<Option<Value>> {
         self.next()
+    }
+
+    /// The next event without taking it.
+    pub fn peek(&mut self) -> R<Option<&Value>> {
+        if self.ahead.is_none() {
+            self.ahead = self.next()?;
+        }
+        Ok(self.ahead.as_ref())
     }
 
     pub fn at_end(&mut self) -> R<bool> {
@@ -200,15 +214,19 @@ fn tf_name(tf: Tf) -> &'static str {
 }
 
 /// A symbol's M1 bars, and per bar length its buckets with the M1 row each starts at.
-struct Series {
+pub(crate) struct Series {
     m1: Bars,
     buckets: HashMap<i64, (Vec<i64>, Vec<usize>)>,
 }
 
 impl Series {
-    /// `copy_rates_from_pos(symbol, tf, 0, n)` as py_live serves it: the last n buckets of the M1 bars opened
-    /// before `now` (server clock), the forming one last, built from the rows so far.
-    fn rates(&mut self, secs: i64, n: usize, now: i64) -> Bars {
+    pub(crate) fn new(m1: Bars) -> Series {
+        Series { m1, buckets: HashMap::new() }
+    }
+
+    /// `copy_rates_from_pos(symbol, tf, start, n)` as py_live serves it: n buckets of the M1 bars opened before `now`
+    /// (server clock), ending `start` buckets back from the forming one (0), built from the rows so far.
+    pub(crate) fn rates(&mut self, secs: i64, start: usize, n: usize, now: i64) -> Bars {
         let m1 = &self.m1;
         let (starts_t, starts) = self.buckets.entry(secs).or_insert_with(|| {
             let mut t = Vec::new();
@@ -228,7 +246,11 @@ impl Series {
             return out;
         }
         let last = starts_t.partition_point(|&b| b <= m1.t[k - 1]) - 1;
-        for b in (last + 1).saturating_sub(n)..=last {
+        if start > last || n == 0 {
+            return out;
+        }
+        let newest = last - start;
+        for b in (newest + 1).saturating_sub(n)..=newest {
             let (lo, hi) = (starts[b], if b == last { k } else { starts[b + 1] });
             out.t.push(starts_t[b]);
             out.open.push(m1.open[lo]);
@@ -242,7 +264,7 @@ impl Series {
 }
 
 /// py_live's `fnv`: FNV-1a 64 over time, open, high, low, close, tick_volume of each bar, little-endian.
-fn fnv(b: &Bars) -> String {
+pub(crate) fn fnv(b: &Bars) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     let mut eat = |bytes: [u8; 8]| {
         for x in bytes {
@@ -259,7 +281,7 @@ fn fnv(b: &Bars) -> String {
     format!("{h:016x}")
 }
 
-fn slice(b: &Bars, n: usize) -> Bars {
+pub(crate) fn slice(b: &Bars, n: usize) -> Bars {
     Bars {
         t: b.t[..n].to_vec(),
         open: b.open[..n].to_vec(),
@@ -737,9 +759,9 @@ impl<'c> Engine<'c> {
         }
         if !self.series.contains_key(symbol) {
             let m1 = data::load_m1(&self.data_dir, symbol)?;
-            self.series.insert(symbol.to_string(), Series { m1, buckets: HashMap::new() });
+            self.series.insert(symbol.to_string(), Series::new(m1));
         }
-        let bars = self.series.get_mut(symbol).unwrap().rates(secs, n, server(self.now));
+        let bars = self.series.get_mut(symbol).unwrap().rates(secs, 0, n, server(self.now));
         let res = self.tape.call("copy_rates_from_pos", json!([symbol, code, 0, n]))?;
         if res["n"].as_u64() != Some(bars.len() as u64) || res["fnv"].as_str() != Some(fnv(&bars).as_str()) {
             return Err(format!("{symbol} tf {code} at {}: Rust has {} bars {}, Python {res}", self.now(), bars.len(), fnv(&bars)));
@@ -1526,7 +1548,7 @@ pub fn scan(data_dir: &Path, name: &str, symbol: &str, from: i64, to: i64) -> R<
             series.insert(sym.to_string(), Series { m1: data::load_m1(data_dir, sym)?, buckets: HashMap::new() });
         }
         let (_, secs, n) = mt5_tf(tf);
-        let bars = series.get_mut(sym).unwrap().rates(secs, n, server(now));
+        let bars = series.get_mut(sym).unwrap().rates(secs, 0, n, server(now));
         Ok((bars.len() >= 2).then(|| Frame::backtest(slice(&bars, bars.len() - 1))))
     };
     let shared = std::cell::RefCell::default();

@@ -269,6 +269,10 @@ pub trait Strategy {
     fn signal_exits(&self) -> (Option<f64>, Option<i64>) {
         (None, None)
     }
+    /// The research rules' metadata `entry_bar` of the last signal (server clock): paper's rule exit reads it.
+    fn entry_bar(&self) -> Option<i64> {
+        None
+    }
     /// `StrategyFactory.reset_strategy_daily_state`.
     fn reset_daily_state(&mut self);
 }

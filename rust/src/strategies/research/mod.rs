@@ -13,8 +13,8 @@ use market::{ny_minute, weekday, Market, Sig, DAY};
 use std::collections::{HashMap, HashSet};
 
 const RR_PLACEHOLDER: f64 = 20.0;
-const M15_BARS: usize = 24_000;
-const M1_BARS: usize = 2_000;
+pub const M15_BARS: usize = 24_000;
+pub const M1_BARS: usize = 2_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bars {
@@ -143,6 +143,23 @@ pub struct ResearchRule {
     /// `_daily_signals`: signals per day of the entry bar (the research engine's max_per_day)
     signals: HashMap<i64, i64>,
     exit_at: Option<i64>,
+    /// metadata `entry_bar` of the last signal (server seconds)
+    entry_bar: Option<i64>,
+}
+
+/// `name in RULES`.
+pub fn is_rule(name: &str) -> bool {
+    RULES.iter().any(|r| r.0 == name)
+}
+
+/// `name in M1_RULES`: decides on M1 bars.
+pub fn is_m1(name: &str) -> bool {
+    RULES.iter().any(|r| r.0 == name && r.2 != Bars::M15)
+}
+
+/// `name in LONG_M15`: reads about 200 days of M15 bars.
+pub fn is_long_m15(name: &str) -> bool {
+    RULES.iter().any(|r| r.0 == name && r.2 != Bars::M1)
 }
 
 pub fn create(name: &str) -> Option<ResearchRule> {
@@ -153,6 +170,7 @@ pub fn create(name: &str) -> Option<ResearchRule> {
         traded: HashSet::new(),
         signals: HashMap::new(),
         exit_at: None,
+        entry_bar: None,
     })
 }
 
@@ -168,6 +186,10 @@ impl Strategy for ResearchRule {
 
     fn signal_exits(&self) -> (Option<f64>, Option<i64>) {
         (None, self.exit_at)
+    }
+
+    fn entry_bar(&self) -> Option<i64> {
+        self.entry_bar
     }
 
     fn analyze(&mut self, v: &View) -> Signal {
@@ -217,6 +239,7 @@ impl Strategy for ResearchRule {
         *self.signals.entry(day).or_insert(0) += 1;
         let exit_at = sig.exit_at[j];
         self.exit_at = (0 <= exit_at && (exit_at as usize) < m.n).then(|| m.t[exit_at as usize]);
+        self.entry_bar = Some(m.t[j]);
         Signal {
             entry: Some(price),
             side: Some(if d > 0 { Side::Buy } else { Side::Sell }),
