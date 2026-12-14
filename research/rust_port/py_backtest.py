@@ -24,6 +24,34 @@ STRATEGIES = [
     "ICHIMOKU_XAU_H1", "LONDON_BREAKOUT_XAU",
 ]
 SYMBOLS = ["EURUSD", "USDJPY", "XAUUSD", "US100.cash", "BTCUSD"]
+# Their live path in this engine (no precomputed column): `cases-live` writes their cases apart, the run is long.
+LIVE_PATH = ["SMC_ICT_LIQUIDITY", "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_BEST", "QNN_REGIME"]
+
+
+def make_live_path_cases():
+    cases = []
+    for name in LIVE_PATH:
+        for symbol in SYMBOLS:
+            cfg = {"strategy_name": name, "symbol": symbol, "timeframe": "M15", "start_date": "2026-10-01",
+                   "end_date": "2026-11-01"}
+            cases.append({"id": f"{name}|{symbol}|M15|2026-10-01|2026-11-01|", "config": cfg})
+    for name, symbol, tf, start, end, extra in (
+            ("SMC_ICT_BEST", "GBPUSD", "M15", "2026-06-01", "2026-07-01", {}),
+            ("SMC_ICT", "XAUUSD", "M15", "2026-08-01", "2026-09-01", {"seed": 7, "execution_delay_bars": 0}),
+            ("QNN_REGIME", "GBPJPY", "M15", "2026-04-01", "2026-06-01", {}),
+            ("QNN_REGIME", "AUDUSD", "M15", "2026-04-15", "2026-05-15", {"risk_per_trade": 1.0}),
+            ("QNN_REGIME", "EURUSD", "H1", "2026-05-01", "2026-09-01", {}),
+            # QNN signals are rare (19 of 180 symbol-months of 2026 have one, found with the Rust engine): months
+            # where its model's direction reaches an order (Python takes about 3 min a month, minutes per bar grow
+            # with the prefix)
+            *(("QNN_REGIME", sym, "M15", f"2026-{m:02d}-01", f"2026-{m + 1:02d}-01", {})
+              for sym, m in (("AUDUSD", 4), ("XAUUSD", 9), ("USDCHF", 6), ("US100.cash", 3), ("NZDUSD", 1),
+                             ("GBPJPY", 9), ("EURUSD", 6), ("AUDJPY", 1)))):
+        tag = ",".join(f"{k}={v}" for k, v in extra.items())
+        cases.append({"id": f"{name}|{symbol}|{tf}|{start}|{end}|{tag}",
+                      "config": {"strategy_name": name, "symbol": symbol, "timeframe": tf, "start_date": start,
+                                 "end_date": end, **extra}})
+    return cases
 
 
 def make_cases():
@@ -92,8 +120,12 @@ def run(cases_path, out_path):
     cases = json.loads(Path(cases_path).read_text())
     provider = CSVDataProvider()
     out = {}
+    from strategies.implementations import qnn_regime_strategy
     for case in cases:
         answers.clear()
+        # QNN's model lives in a module dict 24 h of wall clock, shared by every backtest (and live) of the process:
+        # each case starts as a fresh process would
+        qnn_regime_strategy._MODEL_CACHE.clear()
         cfg = BacktestConfig(**case["config"])
         engine = BacktestEngine(provider)
         kept = {}
@@ -179,6 +211,9 @@ if __name__ == "__main__":
     if cmd == "cases":
         Path(sys.argv[2]).write_text(json.dumps(make_cases(), indent=0))
         print(len(make_cases()), "cases")
+    elif cmd == "cases-live":
+        Path(sys.argv[2]).write_text(json.dumps(make_live_path_cases(), indent=0))
+        print(len(make_live_path_cases()), "cases")
     elif cmd == "run":
         run(sys.argv[2], sys.argv[3])
     elif cmd == "compare":

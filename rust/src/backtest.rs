@@ -4,6 +4,7 @@
 //! It differs from the validator's loop (sim.rs) on purpose, as in Python: flat spread, random slippage on entry and
 //! exit from `random.Random(seed)`, fill at the open `execution_delay_bars` later, stop first when both levels are in
 //! one bar, indicators computed on the requested dates only, no EMA/ADX/SMC/QNN columns, no break-even or time exit.
+//! Without those columns SMC ×4 and QNN take their live path, on copies of what they get (see `LIVE_PATH`).
 
 use crate::clock;
 use crate::costs::{self, CostData, MAX_COST_SHARE_OF_STOP};
@@ -11,11 +12,12 @@ use crate::data::{self, Bars, Frame};
 use crate::pyfloat;
 use crate::sizing::live_lots;
 use crate::sklearn_rf::Mt19937;
-use crate::strategies::{self, Side, Strategy, Tf, View, Window};
+use crate::strategies::{self, Live, Side, Strategy, Tf, View, Window};
 use crate::validation::{np_mean, np_std};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -24,9 +26,12 @@ const M15_RISK_DRAWDOWN_PCT: f64 = 0.5;
 const MIN_PERIOD: usize = 50; // `_calculate_min_period`: the indicators dict holds scalars, so always 50
 const MIN_CONFIDENCE: f64 = 40.0;
 
-/// They take the live path in Python's backtest (no precomputed columns: SMC recomputes its indicators on the
-/// prefix, QNN builds its features and trains on what it gets), which the Rust strategies do not have yet.
-const LIVE_PATH_ONLY: &[&str] = &["SMC_ICT_LIQUIDITY", "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_BEST", "QNN_REGIME"];
+/// They take the live path in Python's backtest: no precomputed column, so SMC (`get_signal`'s other branch,
+/// `calculate_indicators` on copies) and QNN compute everything on the M15 prefix and the H4/M5 slices they get, at
+/// every bar. QNN's model is kept 24 h of wall clock (`_MODEL_TTL`): trained at the first fit, it serves the run.
+/// Python keeps that model in a module dict by symbol, shared with live and earlier backtests of the same process
+/// for 24 h; a run here starts without one, as in a fresh process.
+const LIVE_PATH: &[&str] = &["SMC_ICT_LIQUIDITY", "SMC_ICT", "SMC_ICT_BOOST", "SMC_ICT_BEST", "QNN_REGIME"];
 
 fn yes() -> bool {
     true
@@ -260,6 +265,20 @@ struct Engine<'a> {
     positions: Vec<usize>,
     rng: Mt19937,
     answers: Vec<Answer>,
+    /// The strategy is one of `LIVE_PATH`.
+    live_path: bool,
+}
+
+/// Rows `start..end` of the bars, as a new frame with its own columns (`calculate_indicators` on a copy).
+fn copy_frame(b: &Bars, start: usize, end: usize) -> Frame {
+    Frame::backtest(Bars {
+        t: b.t[start..end].to_vec(),
+        open: b.open[start..end].to_vec(),
+        high: b.high[start..end].to_vec(),
+        low: b.low[start..end].to_vec(),
+        close: b.close[start..end].to_vec(),
+        volume: b.volume[start..end].to_vec(),
+    })
 }
 
 impl<'a> Engine<'a> {
@@ -323,7 +342,24 @@ impl<'a> Engine<'a> {
             others,
             live: None,
         };
-        let signal = strategy.analyze(&view);
+        let signal = if self.live_path {
+            // the prefix and the slices as Python hands them over: new frames, indicators computed on them
+            let m15 = copy_frame(&self.primary.bars, 0, j + 1);
+            let copies: Vec<Frame> = view.frames.iter().map(|w| copy_frame(&w.frame.bars, w.start, w.end)).collect();
+            let shared = RefCell::new(HashMap::new());
+            let live = Live { now: 0, news: &[], last_rebalance: None, shared: &shared }; // a clock that never reaches 24 h
+            strategy.analyze(&View {
+                m15: &m15,
+                j,
+                frames: copies.iter().map(|f| Window { frame: f, start: 0, end: f.bars.len() }).collect(),
+                symbol: view.symbol,
+                today: view.today,
+                others: Vec::new(),
+                live: Some(&live),
+            })
+        } else {
+            strategy.analyze(&view)
+        };
         let side = match signal.side {
             Some(Side::Buy) => "BUY",
             Some(Side::Sell) => "SELL",
@@ -619,9 +655,6 @@ fn parse_day(s: &str) -> Result<NaiveDate, String> {
 /// `BacktestEngine.run_backtest`: Err with Python's message where it raises.
 pub fn run(cfg: &Config, m1: &mut M1Cache, costs: &CostData) -> Result<Output, String> {
     let name = strategies::resolve_name(&cfg.strategy_name);
-    if LIVE_PATH_ONLY.contains(&name) {
-        return Err(format!("{name}: its backtest path (the live one) is not in Rust yet"));
-    }
     if cfg.parameters.as_ref().is_some_and(|p| !p.is_empty()) {
         return Err("strategy parameters are not ported".into());
     }
@@ -679,6 +712,7 @@ pub fn run(cfg: &Config, m1: &mut M1Cache, costs: &CostData) -> Result<Output, S
         others,
         rng: Mt19937::python(cfg.seed),
         answers: Vec::new(),
+        live_path: LIVE_PATH.contains(&name),
     };
     let trades = engine.simulate(strategy.as_mut());
 
