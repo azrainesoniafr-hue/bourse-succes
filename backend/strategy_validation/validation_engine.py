@@ -334,6 +334,7 @@ class ValidationEngine:
                     if mode == "rust":
                         try:
                             result = await rust_shadow.botcore_validate(strategy_name, symbol, n_trials)
+                            result["engine"] = "rust"
                         except RuntimeError as exc:
                             logger.warning(f"[Engine] {strategy_name}×{symbol}: {exc}; validated by Python")
                     if result is None:
@@ -410,6 +411,23 @@ class ValidationEngine:
                         await rust_shadow.shadow_pass(db, all_combos, n_trials, started_at, _tick)
                     except Exception as exc:
                         logger.error(f"[Engine] Rust shadow failed: {exc!r}")
+                elif mode == "rust" and all_combos:
+                    picked = rust_shadow.sample(all_combos)
+                    checker = _ValidationProcess()
+                    self._runners.append(checker)   # stopped with the others below, a shutdown included
+                    checked = [0]
+
+                    def _tick() -> None:
+                        checked[0] += 1
+                        ValidationEngine._progress["current"] = f"Python check {checked[0]}/{len(picked)}"
+
+                    async def _python(name: str, symbol: str) -> Dict[str, Any]:
+                        slow = StrategyFactory.base_name(name) in SLOW_STRATEGIES
+                        return await checker.run(name, symbol, SLOW_TEST_TIMEOUT if slow else PER_TEST_TIMEOUT)
+                    try:   # information only: the stored results stay Rust's
+                        await rust_shadow.python_check(db, picked, started_at, _python, _tick)
+                    except Exception as exc:
+                        logger.error(f"[Engine] Python check failed: {exc!r}")
 
         finally:
             ValidationEngine._progress["running"] = False

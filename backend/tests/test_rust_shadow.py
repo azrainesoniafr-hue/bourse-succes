@@ -118,8 +118,8 @@ def test_differences_follow_the_compare_rules():
 def test_engine_mode(shadow, tmp_path, monkeypatch):
     rust_shadow, _ = shadow
     db = _Db()
-    assert asyncio.run(rust_shadow.engine_mode(db)) == "shadow"   # phase 1's default
-    for mode, expected in (("rust", "rust"), ("python", "python"), ("fast", "python")):
+    assert asyncio.run(rust_shadow.engine_mode(db)) == "rust"   # the owner's choice of 2026-12-15
+    for mode, expected in (("shadow", "shadow"), ("python", "python"), ("fast", "python")):
         db.user_settings.docs = [{"key": rust_shadow.ENGINE_KEY, "value": {"mode": mode}}]
         assert asyncio.run(rust_shadow.engine_mode(db)) == expected
     db.user_settings.docs = []
@@ -181,6 +181,7 @@ def _engine(monkeypatch, ran):
     monkeypatch.setattr(vr, "ValidationRepository", Repo)
     monkeypatch.setattr(validator, "validation_trials", lambda: 37779)
     monkeypatch.setattr(ve.ValidationEngine, "_new_runners", lambda self, n: [Runner(), Runner()])
+    monkeypatch.setattr(ve, "_ValidationProcess", Runner)   # the Python check's lane
     monkeypatch.setattr(ve.ValidationEngine, "_progress", dict(ve.ValidationEngine._progress, running=False))
     return ve
 
@@ -190,6 +191,7 @@ def test_run_all_in_shadow_mode_checks_every_pair_after_python(shadow, monkeypat
     ran = []
     ve = _engine(monkeypatch, ran)
     db = _Db()
+    db.user_settings.docs = [{"key": rust_shadow.ENGINE_KEY, "value": {"mode": "shadow"}}]
     asyncio.run(ve.ValidationEngine().run_all(db, ["A", "BAD"], ["EURUSD", "GBPUSD"]))
     assert sorted(ran) == [("A", "EURUSD"), ("A", "GBPUSD"), ("BAD", "EURUSD"), ("BAD", "GBPUSD")]
     statuses = sorted((d["strategy_name"], d["symbol"], d["shadow"]["status"]) for d in db[rust_shadow.COLLECTION].docs)
@@ -205,7 +207,45 @@ def test_run_all_in_rust_mode_falls_back_to_python(shadow, monkeypatch):
     db = _Db()
     db.user_settings.docs = [{"key": rust_shadow.ENGINE_KEY, "value": {"mode": "rust"}}]
     asyncio.run(ve.ValidationEngine().run_all(db, ["A", "BAD"], ["EURUSD"]))
-    assert ran == [("BAD", "EURUSD")]   # botcore did A; BAD fell back to the Python lane
+    # botcore did A, BAD fell back to the Python lane; then the night's Python check of A (BAD is Python's already)
+    assert ran == [("BAD", "EURUSD"), ("A", "EURUSD")]
     saved = {d["strategy_name"]: d for d in db.strategy_validations.docs}
-    assert saved["A"]["data_rows_used"] == 37779 and saved["A"]["validated_at"] == "x"   # botcore's result, stored
-    assert db[rust_shadow.COLLECTION].docs == [] and sent == []   # no shadow pass in this mode
+    assert saved["A"]["validated_at"] == "x" and saved["A"]["engine"] == "rust"   # botcore's result, stored
+    assert "engine" not in saved["BAD"]
+    checks = {d["strategy_name"]: d["check"]["status"] for d in db[rust_shadow.CHECK_COLLECTION].docs}
+    assert checks == {"A": "identical", "BAD": "rust_missing"}
+    assert db[rust_shadow.COLLECTION].docs == [] and len(sent) == 1 and "1/1 pairs identical" in sent[0]
+
+
+def test_sample_moves_each_night_and_covers_every_pair():
+    from strategy_validation.rust_shadow import SAMPLE_PAIRS, sample
+
+    pairs = [(f"S{i}", "EURUSD") for i in range(396)]
+    seen = set()
+    for day in range(40):
+        got = sample(pairs, day)
+        assert len(got) == SAMPLE_PAIRS == len(set(got))
+        seen.update(got)
+    assert len(seen) == 396 and sample(pairs[:3], 7) == sorted(pairs[:3])
+
+
+def test_python_check_compares_without_the_gate(shadow):
+    rust_shadow, sent = shadow
+    db = _Db()
+    since = "2026-12-15T02:00:00+00:00"
+    stored = _python_doc("A", "EURUSD", "2026-12-15T02:10:00+00:00", engine="rust")
+    stored["tests"].update(approved=False, backtest_approved=True)   # the forward gate turned it down
+    db.strategy_validations.docs = [stored, _python_doc("B", "EURUSD", "2026-12-15T02:11:00+00:00")]
+
+    async def python(name, symbol):
+        if name == "C":
+            raise RuntimeError("validation process stopped")
+        return {"strategy_name": name, "symbol": symbol, "validated_at": "now", "data_rows_used": 37779,
+                "error": None, "tests": {"approved": True, "in_sample_trades": 7, "leaderboard_rank": None}}
+
+    db.strategy_validations.docs.append(_python_doc("C", "EURUSD", "2026-12-15T02:12:00+00:00", engine="rust"))
+    summary = asyncio.run(rust_shadow.python_check(db, [("A", "EURUSD"), ("B", "EURUSD"), ("C", "EURUSD")],
+                                                   since, python))
+    assert {k: summary[k] for k in ("identical", "different", "python_error", "rust_missing")} == \
+        {"identical": 1, "different": 0, "python_error": 1, "rust_missing": 1}
+    assert "1/1 pairs identical" in sent[0]

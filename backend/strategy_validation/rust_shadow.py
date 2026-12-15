@@ -3,11 +3,14 @@
 rust/ ports the whole validate(), proven identical on every stored result (research/rust_port/linux_proof.sh); its
 Linux build is backend/bin/botcore (git-ignored, /app/bin/botcore in the container). The engine mode, read at the start
 of each run from run_state ENGINE_KEY ({"mode": ...}), so nothing needs a restart to change it:
-  "shadow" (default): the Python validation stays the one the bot uses. Once a run has ended by itself, botcore
+  "shadow": the Python validation stays the one the bot uses. Once a run has ended by itself, botcore
       validates the same pairs again, through the same forward gate, into strategy_validations_rust, each result held
       against the stored Python one value by value; the summary goes to the log, run_state SHADOW_KEY and Telegram.
-  "rust" (phase 2, only on the owner's go): botcore validates the pairs instead of Python; a pair it cannot do falls
-      back to Python.
+  "rust", the default (owner, 2026-12-15: "tu peux déjà tout brancher et la nuit il y aura une vérif"): botcore validates the
+      pairs instead of Python (results marked engine "rust"); a pair it cannot do falls back to Python. Once the run
+      has ended, Python validates SAMPLE_PAIRS of them again (a different slice each night, all pairs in about 40
+      nights), held against the stored Rust results; summary in CHECK_KEY, strategy_validations_python_check and
+      Telegram.
   "python": no Rust at all. An unknown mode or a missing binary also means "python".
 """
 import asyncio
@@ -28,8 +31,11 @@ BOTCORE = BACKEND_DIR / "bin" / "botcore"
 ENGINE_KEY = "validation_engine"
 SHADOW_KEY = "validation_shadow_last"
 COLLECTION = "strategy_validations_rust"
+CHECK_KEY = "validation_python_check_last"
+CHECK_COLLECTION = "strategy_validations_python_check"
+SAMPLE_PAIRS = 10   # Python: about 2 min a pair on average, 10 min for the slowest
 MODES = ("python", "shadow", "rust")
-DEFAULT_MODE = "shadow"
+DEFAULT_MODE = "rust"
 PARALLEL = 4        # 2026-12-15, Linux build: at most 344 MB and 20 s a pair, the 396 pairs in 4 min 42 s on 4 cores
 PAIR_TIMEOUT = 300  # seconds
 SKIP = {"validated_at", "leaderboard_rank"}   # the clock, and the rank the leaderboard sets after the run
@@ -192,3 +198,78 @@ def telegram_text(s: Dict[str, Any]) -> str:
         lines.append("Not compared: " + ", ".join(other))
     lines += [f"• {html.escape(x[:300])}" for x in s["listed"][:8]]
     return "\n".join(lines)
+
+
+def sample(pairs: List[Tuple[str, str]], day: Optional[int] = None) -> List[Tuple[str, str]]:
+    """The night's slice of the pairs for the Python check: SAMPLE_PAIRS in a row, moving on each day."""
+    pairs = sorted(pairs)
+    if len(pairs) <= SAMPLE_PAIRS:
+        return pairs
+    day = datetime.now(timezone.utc).toordinal() if day is None else day
+    start = day * SAMPLE_PAIRS % len(pairs)
+    return [pairs[(start + k) % len(pairs)] for k in range(SAMPLE_PAIRS)]
+
+
+def ungated(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """A stored result as validate() returned it: without forward_gate's keys and the engine mark."""
+    out = {k: v for k, v in doc.items() if k not in ("_id", "forward", "engine")}
+    tests = dict(out.get("tests") or {})
+    if "backtest_approved" in tests:
+        tests["approved"] = tests.pop("backtest_approved")
+    out["tests"] = tests
+    return out
+
+
+async def python_check(db, pairs: List[Tuple[str, str]], since: str, validate, on_done=None) -> Dict[str, Any]:
+    """Rust mode's check: Python's validate (the coroutine `validate(name, symbol)`, the engine's lanes) on `pairs`,
+    against the Rust results stored since `since`. Writes strategy_validations_python_check and CHECK_KEY, sends the
+    summary to Telegram; touches nothing else."""
+    started = time.monotonic()
+    counts = {"identical": 0, "different": 0, "python_error": 0, "rust_missing": 0}
+    listed: List[str] = []
+    for name, symbol in pairs:
+        key = {"strategy_name": name, "symbol": symbol}
+        stored = await db["strategy_validations"].find_one(key, {"_id": 0})
+        check: Dict[str, Any] = {"rust_validated_at": (stored or {}).get("validated_at")}
+        if stored is None or stored.get("engine") != "rust" or str(stored.get("validated_at", "")) < since:
+            check["status"], python = "rust_missing", None   # Python did it tonight (fallback) or nothing was saved
+        else:
+            try:
+                python = await validate(name, symbol)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                check["status"], python = "python_error", {"error": f"{type(exc).__name__}: {exc}"[:300]}
+                listed.append(f"{name}×{symbol}: Python {python['error']}")
+            else:
+                diffs, left_out = differences(ungated(stored), python)
+                check.update(status="different" if diffs else "identical", n_differences=len(diffs),
+                             differences=diffs[:MAX_LISTED], left_out=left_out)
+                if diffs:
+                    listed.append(f"{name}×{symbol}: {len(diffs)} values, first {diffs[0][:200]}")
+        counts[check["status"]] += 1
+        doc = {**(python or {}), **key, "check": check}
+        try:
+            await db[CHECK_COLLECTION].update_one(key, {"$set": doc}, upsert=True)
+        except Exception as exc:
+            logger.error(f"[Engine] Python check {name}×{symbol} not saved: {exc!r}")
+        if on_done is not None:
+            on_done()
+    summary = {**counts, "pairs": len(pairs), "seconds": round(time.monotonic() - started, 1),
+               "run_started_at": since, "ended_at": datetime.now(timezone.utc).isoformat(), "listed": listed[:MAX_LISTED]}
+    logger.info(f"[Engine] Python check of the Rust validation: {summary}")
+    await run_state.save(db, CHECK_KEY, summary)
+    compared = counts["identical"] + counts["different"]
+    text = (("✅" if counts["different"] == 0 and counts["python_error"] == 0 else "⚠️")
+            + f" <b>Rust validation, Python check</b>: {counts['identical']}/{compared} pairs identical, "
+            + f"{counts['different']} different, in {summary['seconds'] / 60:.1f} min")
+    other = [f"{counts[k]} {k.replace('_', ' ')}" for k in ("python_error", "rust_missing") if counts[k]]
+    if other:
+        text += "\nNot compared: " + ", ".join(other)
+    text += "".join(f"\n• {html.escape(x[:300])}" for x in listed[:8])
+    try:
+        from trading.daily_check import _telegram
+        summary["notified"] = await _telegram(text)
+    except Exception as exc:
+        logger.warning(f"[Engine] Python check summary not sent: {exc!r}")
+    return summary
