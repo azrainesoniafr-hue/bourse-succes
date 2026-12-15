@@ -174,6 +174,9 @@ pub struct SmcIct {
     /// The lab's tuning sets these (min_confidence too): the daily cap and the fallback stop's share of price.
     max_signals_per_day: u32,
     fallback_sl_pct: f64,
+    /// numpy_levels of the last signal: calculate_sl_tp's stop is a pandas mean, its target a pandas level or a
+    /// sum with one; the 1 % fallback and `entry + 3 ATR` left as is are floats (the validator's ATR is a float).
+    levels_np: (bool, bool),
 }
 
 impl SmcIct {
@@ -187,6 +190,7 @@ impl SmcIct {
             daily: Daily::default(),
             max_signals_per_day: MAX_SIGNALS_PER_DAY,
             fallback_sl_pct: 0.01,
+            levels_np: (false, false),
         }
     }
 
@@ -327,8 +331,9 @@ impl SmcIct {
         (side, buy, sell)
     }
 
-    /// `smc_ict_liquidity.calculate_sl_tp` with the bar's close as entry: (stop, target) or None when refused.
-    fn sl_tp(&self, cfg: &Cfg, v: &View, side: Side, atr: f64) -> Option<(f64, f64)> {
+    /// `smc_ict_liquidity.calculate_sl_tp` with the bar's close as entry: (stop, target, target is a np.float64)
+    /// or None when refused.
+    fn sl_tp(&self, cfg: &Cfg, v: &View, side: Side, atr: f64) -> Option<(f64, f64, bool)> {
         let (b, j) = (&v.m15.bars, v.j);
         if j < 50 {
             return None;
@@ -349,7 +354,7 @@ impl SmcIct {
                 // The closest level above: liquidity of the 5 highest highs, swing high (no OB or FVG column here).
                 let candidates = [extreme_mean(&b.high[extended], 5, true), max_of(&b.high[swing])];
                 let tp = candidates.into_iter().filter(|&x| x > entry).fold(f64::NAN, |m, x| if m.is_nan() || x < m { x } else { m });
-                (stop, sl_distance, if tp.is_nan() { entry + atr * 3.0 } else { tp })
+                (stop, sl_distance, tp)
             }
             Side::Sell => {
                 let stop = extreme_mean(&b.high[recent], 3, true) + atr * cfg.sl_buffer;
@@ -359,25 +364,36 @@ impl SmcIct {
                 }
                 let candidates = [extreme_mean(&b.low[extended], 5, false), min_of(&b.low[swing])];
                 let tp = candidates.into_iter().filter(|&x| x < entry).fold(f64::NAN, |m, x| if m.is_nan() || x > m { x } else { m });
-                (stop, sl_distance, if tp.is_nan() { entry - atr * 3.0 } else { tp })
+                (stop, sl_distance, tp)
             }
         };
         let sign = if side == Side::Buy { 1.0 } else { -1.0 };
+        // no level: entry + 3 ATR, a float
+        let mut tp_np = !tp.is_nan();
+        if tp.is_nan() {
+            tp = entry + sign * atr * 3.0;
+        }
         let mut rr = (tp - entry).abs() / sl_distance;
         if rr < min_rr {
             tp = entry + sign * sl_distance * target_rr;
             rr = target_rr;
+            tp_np = true;
         }
         if rr > MAX_RR {
             tp = entry + sign * sl_distance * MAX_RR;
+            tp_np = true;
         }
-        Some((stop, tp))
+        Some((stop, tp, tp_np))
     }
 }
 
 impl Strategy for SmcIct {
     fn frames(&self) -> &'static [Tf] {
         &[Tf::H4, Tf::M5]
+    }
+
+    fn numpy_levels(&self) -> (bool, bool) {
+        self.levels_np
     }
 
     fn reset_daily_state(&mut self) {
@@ -436,20 +452,25 @@ impl Strategy for SmcIct {
         // get_signal gives no stop: calculate_sl_tp with the bar's ATR, else 1 % and the symbol's reward to risk.
         let atr = if v.m15.atr[j].is_nan() { 0.0 } else { v.m15.atr[j] };
         let levels = if atr > 0.0 { self.sl_tp(&cfg, v, side, atr) } else { None };
-        let (stop, target) = levels.unwrap_or_else(|| {
-            let sl_pct = self.fallback_sl_pct;
-            let tp_pct = sl_pct * cfg.rr_ratio;
-            match side {
-                Side::Buy => (price * (1.0 - sl_pct), price * (1.0 + tp_pct)),
-                Side::Sell => (price * (1.0 + sl_pct), price * (1.0 - tp_pct)),
+        let (stop, target, levels_np) = match levels {
+            Some((stop, target, tp_np)) => (stop, target, (true, tp_np)),
+            None => {
+                let sl_pct = self.fallback_sl_pct;
+                let tp_pct = sl_pct * cfg.rr_ratio;
+                let (stop, target) = match side {
+                    Side::Buy => (price * (1.0 - sl_pct), price * (1.0 + tp_pct)),
+                    Side::Sell => (price * (1.0 + sl_pct), price * (1.0 - tp_pct)),
+                };
+                (stop, target, (false, false))
             }
-        });
+        };
 
         let day = clock::server_day(t);
         if self.daily.count(day) >= self.max_signals_per_day {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);
+        self.levels_np = levels_np;
         Signal { entry: Some(price), side: Some(side), confidence, stop_loss: Some(stop), take_profit: Some(target) }
     }
 }

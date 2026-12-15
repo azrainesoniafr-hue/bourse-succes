@@ -270,6 +270,11 @@ pub trait Strategy {
     fn signal_exits(&self) -> (Option<f64>, Option<i64>) {
         (None, None)
     }
+    /// Whether the last signal's stop_loss and take_profit are np.float64 in Python (true) or floats: the validator
+    /// rounds a P&L at a numpy level with numpy's round (research/rust_port/py_types.py says which strategies do).
+    fn numpy_levels(&self) -> (bool, bool) {
+        (false, false)
+    }
     /// The research rules' metadata `entry_bar` of the last signal (server clock): paper's rule exit reads it.
     fn entry_bar(&self) -> Option<i64> {
         None

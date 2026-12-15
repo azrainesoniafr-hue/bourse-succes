@@ -315,6 +315,11 @@ impl Strategy for Tjr {
         smt_pair(&self.symbol).map(|p| (Tf::H4, vec![p.to_string()]))
     }
 
+    /// The entry is an FVG's or order block's middle, a np.float64: the stop and target built on it are too.
+    fn numpy_levels(&self) -> (bool, bool) {
+        (true, true)
+    }
+
     fn reset_daily_state(&mut self) {
         self.daily.reset();
     }

@@ -52,6 +52,9 @@ struct Position {
     breakeven_r: Option<f64>,
     initial_risk: Option<f64>,
     exit_at: Option<i64>,
+    /// The strategy's stop and target are numpy numbers (Strategy::numpy_levels): a P&L at them rounds numpy's way.
+    sl_np: bool,
+    tp_np: bool,
 }
 
 /// Everything one symbol's simulation reads.
@@ -126,7 +129,8 @@ impl<'a> Simulator<'a> {
         Some((signal, h4_range))
     }
 
-    fn calc_pnl(&self, p: &Position, exit_price: f64, pip_value: f64, exit_time: i64) -> (f64, f64) {
+    /// `np`: the exit price is a np.float64, so is the P&L, and round() is numpy's (x * 10**n, rint, divided back).
+    fn calc_pnl(&self, p: &Position, exit_price: f64, np: bool, pip_value: f64, exit_time: i64) -> (f64, f64) {
         let pip = p.pip.max(1e-12);
         let pips = match p.side {
             Side::Buy => (exit_price - p.exit_cost - p.entry_price) / pip,
@@ -143,7 +147,11 @@ impl<'a> Simulator<'a> {
             p.entry_price,
         );
         let ret = pnl / INITIAL_CAPITAL * 100.0;
-        (pyfloat::round(pnl, 4), pyfloat::round(ret, 6))
+        if np {
+            (pyfloat::np_round(pnl, 4), pyfloat::np_round(ret, 6))
+        } else {
+            (pyfloat::round(pnl, 4), pyfloat::round(ret, 6))
+        }
     }
 
     fn trade(&self, p: &Position, exit_time: i64, exit_price: f64, pnl: f64, ret: f64, reason: &'static str) -> Trade {
@@ -189,6 +197,7 @@ impl<'a> Simulator<'a> {
             };
             if reached {
                 p.sl = entry;
+                p.sl_np = false; // the entry price is a float
             }
         }
         if let Some(at) = p.exit_at {
@@ -269,19 +278,22 @@ impl<'a> Simulator<'a> {
                 }
                 match self.check_exit(&mut p, i) {
                     Some(reason) => {
-                        let exit_price = match reason {
-                            "take_profit" => p.tp,
-                            // A stop is a market order: a gap through it fills at the open.
+                        let (exit_price, np) = match reason {
+                            "take_profit" => (p.tp, p.tp_np),
+                            // A stop is a market order: a gap through it fills at the open (a float: min and max
+                            // keep their first argument on a tie).
                             "stop_loss" => match p.side {
-                                Side::Buy => pyfloat::min(bars.open[i], p.sl),
-                                Side::Sell => pyfloat::max(bars.open[i] + spread, p.sl),
+                                Side::Buy => (pyfloat::min(bars.open[i], p.sl), p.sl_np && p.sl < bars.open[i]),
+                                Side::Sell => {
+                                    (pyfloat::max(bars.open[i] + spread, p.sl), p.sl_np && p.sl > bars.open[i] + spread)
+                                }
                             },
                             _ => match p.side {
-                                Side::Buy => bars.close[i],
-                                Side::Sell => bars.close[i] + spread,
+                                Side::Buy => (bars.close[i], false),
+                                Side::Sell => (bars.close[i] + spread, false),
                             },
                         };
-                        let (pnl, ret) = self.calc_pnl(&p, exit_price, pv, current_time);
+                        let (pnl, ret) = self.calc_pnl(&p, exit_price, np, pv, current_time);
                         trades.push(self.trade(&p, current_time, exit_price, pnl, ret, reason));
                         capital += pnl;
                         // Live asks at every closed bar in a position too; only the exit day's caps can still
@@ -303,6 +315,7 @@ impl<'a> Simulator<'a> {
             }
             let Some((sig, h4_range)) = self.ask(i) else { continue };
             let (breakeven_r, exit_at) = self.strategy.signal_exits();
+            let (sl_np, tp_np) = self.strategy.numpy_levels();
             let Some(side) = sig.side else { continue };
             if sig.confidence < MIN_CONFIDENCE {
                 continue;
@@ -362,6 +375,8 @@ impl<'a> Simulator<'a> {
                 breakeven_r,
                 initial_risk: None,
                 exit_at,
+                sl_np,
+                tp_np,
             });
             last_entry = Some((i, side));
         }
@@ -371,7 +386,7 @@ impl<'a> Simulator<'a> {
                 // `_close_at(end_idx - 1, "end_of_period")`
                 let i = end_idx - 1;
                 let exit_price = bars.close[i] + p.ask_shift;
-                let (pnl, ret) = self.calc_pnl(&p, exit_price, pv, bars.t[i]);
+                let (pnl, ret) = self.calc_pnl(&p, exit_price, false, pv, bars.t[i]);
                 trades.push(self.trade(&p, bars.t[i], exit_price, pnl, ret, "end_of_period"));
             }
         }
