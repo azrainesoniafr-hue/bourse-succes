@@ -5,6 +5,17 @@
 //!     control when nothing else rejects the pair (Python skips it, and the optimiser, when its time limit is near:
 //!     Rust always has the time). N_TRIALS is the night's N_VALIDATION_TRIALS. stderr ends with the seconds taken
 //!     and the peak memory.
+//!
+//! botcore rows <backtest-data dir> <backend dir> <HOLDOUT_START, RFC 3339>
+//!     The lab's simulations, one request a line on stdin until it closes: {"out", "symbol", "setting": [[param,
+//!     value], ...] and "name" (a bot strategy, strategy_lab/tune.py) or "sheet" (a lab sheet, param_search.py)}.
+//!     Writes the setting's trades before HOLDOUT_START to "out" as tune.trades / param_search.simulate_one save
+//!     them (tmp file, then renamed) and answers one line: {"ok": true, "trades", "seconds"} or {"ok": false,
+//!     "error"}; the bot simulates in Python then. Bars of one symbol held at a time.
+//!
+//! botcore backtest <BacktestConfig JSON> <backtest-data dir> <backend dir>
+//!     The Backtest page's BacktestEngine.run_backtest: BacktestResult.to_dict() without id, job_id and created_at
+//!     on stdout; a config with strategy parameters is refused (exit 1), Python runs it then.
 
 use botcore::costs::CostData;
 use botcore::data::{self, Frame};
@@ -18,7 +29,11 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("validate") if args.len() == 7 => validate(&args[2], &args[3], &args[4], Path::new(&args[5]), Path::new(&args[6])),
-        _ => fail("usage: botcore validate <STRATEGY> <SYMBOL> <N_TRIALS> <backtest-data dir> <backend dir>"),
+        Some("rows") if args.len() == 5 => rows_server(Path::new(&args[2]), Path::new(&args[3]), &args[4]),
+        Some("backtest") if args.len() == 5 => backtest(&args[2], Path::new(&args[3]), Path::new(&args[4])),
+        _ => fail("usage: botcore validate <STRATEGY> <SYMBOL> <N_TRIALS> <backtest-data dir> <backend dir>\n       \
+                   botcore rows <backtest-data dir> <backend dir> <HOLDOUT_START>\n       \
+                   botcore backtest <BacktestConfig JSON> <backtest-data dir> <backend dir>"),
     }
 }
 
@@ -53,6 +68,71 @@ fn validate(name: &str, symbol: &str, n_trials: &str, data_dir: &Path, backend_d
     out["error"] = serde_json::Value::Null;
     println!("{out}");
     eprintln!("botcore validate {name} {symbol}: {:.2}s, peak memory {} MB", started.elapsed().as_secs_f64(), peak_mb());
+}
+
+fn backtest(config: &str, data_dir: &Path, backend_dir: &Path) {
+    let started = Instant::now();
+    let costs = CostData::load(backend_dir).unwrap_or_else(|e| fail(&e));
+    let cfg: botcore::backtest::Config = serde_json::from_str(config).unwrap_or_else(|e| fail(&format!("config: {e}")));
+    let mut m1 = botcore::backtest::M1Cache::new(data_dir);
+    let out = botcore::backtest::run(&cfg, &mut m1, &costs).unwrap_or_else(|e| fail(&e));
+    println!("{}", out.result);
+    eprintln!("botcore backtest {} {}: {:.2}s, peak memory {} MB", cfg.strategy_name, cfg.symbol,
+              started.elapsed().as_secs_f64(), peak_mb());
+}
+
+fn rows_server(data_dir: &Path, backend_dir: &Path, holdout: &str) {
+    use std::io::{BufRead, Write};
+    let costs = CostData::load(backend_dir).unwrap_or_else(|e| fail(&e));
+    let holdout = chrono::DateTime::parse_from_rfc3339(holdout).unwrap_or_else(|e| fail(&format!("{holdout}: {e}"))).timestamp();
+    let mut held: Option<(String, botcore::tune::Bars)> = None;
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { return };
+        let started = Instant::now();
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one_rows(&line, data_dir, holdout, &costs, &mut held)))
+            .unwrap_or_else(|_| {
+                held = None; // a panic may leave the bars half loaded
+                Err("botcore panicked".into())
+            });
+        let answer = match answer {
+            Ok(n) => serde_json::json!({"ok": true, "trades": n, "seconds": started.elapsed().as_secs_f64()}),
+            Err(e) => serde_json::json!({"ok": false, "error": e}),
+        };
+        if writeln!(out, "{answer}").and_then(|_| out.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+fn one_rows(line: &str, data_dir: &Path, holdout: i64, costs: &CostData, held: &mut Option<(String, botcore::tune::Bars)>)
+    -> Result<usize, String> {
+    use serde_json::Value;
+    let req: Value = serde_json::from_str(line).map_err(|e| format!("request: {e}"))?;
+    let text = |k: &str| req[k].as_str().ok_or_else(|| format!("request without {k}"));
+    let (path, symbol) = (std::path::PathBuf::from(text("out")?), text("symbol")?);
+    let setting: Vec<(String, f64)> = req["setting"].as_array().ok_or("request without setting")?.iter()
+        .map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_f64()?)))
+        .collect::<Option<_>>().ok_or("setting: [[param, number], ...]")?;
+    if held.as_ref().is_none_or(|(s, _)| s != symbol) {
+        *held = Some((symbol.to_string(), botcore::tune::Bars::new(data_dir.to_path_buf(), holdout)));
+    }
+    let bars = &mut held.as_mut().unwrap().1;
+    let trades = if req["sheet"].is_object() {
+        let lab = strategies::lab::Lab::new(&req["sheet"], &setting)?;
+        bars.run(Box::new(lab), symbol, costs)?
+    } else {
+        bars.trades(text("name")?, symbol, &setting, costs)?
+    };
+    let rows = botcore::tune::rows(symbol, &trades);
+    // serde_json writes a NaN or an infinity as null: Python's own file would hold NaN, so Python simulates it
+    if rows.iter().any(|r| r.as_array().is_some_and(|r| r.iter().any(Value::is_null))) {
+        return Err("a trade with a value that is not a finite number".into());
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_string(&rows).unwrap()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(rows.len())
 }
 
 /// datetime.now(timezone.utc).isoformat(): microseconds, left out when they are 0 (chrono has no clock feature here).

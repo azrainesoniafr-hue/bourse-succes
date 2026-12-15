@@ -2,6 +2,7 @@
 Backtest API routes.
 """
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
+from dataclasses import asdict
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 import asyncio
@@ -86,6 +87,23 @@ async def _store_result(
         logger.warning(f"Could not save to DB: {e}")
 
 
+async def _rust_backtest(job_id: str, config: BacktestConfig,
+                         db: Optional[AsyncIOMotorDatabase]) -> Optional[Dict[str, Any]]:
+    """The result by botcore (owner, 2026-12-15: everything in Rust, checked at night), or None: Python runs it
+    (user_settings "backtest_engine" {"mode": "python"}, synthetic data allowed, or botcore refusing or failing)."""
+    from config.settings import get_settings
+    from strategy_validation import rust_shadow
+    if db is None or get_settings().allow_mock_backtesting_data:
+        return None
+    if await rust_shadow.engine_mode(db, rust_shadow.BACKTEST_KEY) != "rust":
+        return None
+    try:
+        return await rust_shadow.botcore_backtest(asdict(config), job_id)
+    except RuntimeError as exc:
+        logger.warning(f"Backtest {job_id} by Python: {exc}")
+        return None
+
+
 async def run_backtest_background(
     job_id: str,
     config: BacktestConfig,
@@ -100,9 +118,11 @@ async def run_backtest_background(
             started_at=datetime.now(timezone.utc).isoformat(),
         )
 
-        engine = BacktestEngine(make_backtest_data_provider())
-        result = await engine.run_backtest(config, job_id)
-        result_dict = result.to_dict()
+        result_dict = await _rust_backtest(job_id, config, db)
+        if result_dict is None:
+            engine = BacktestEngine(make_backtest_data_provider())
+            result = await engine.run_backtest(config, job_id)
+            result_dict = result.to_dict()
 
         await _store_result(job_id, result_dict, db)
         await _update_job_status(
@@ -110,7 +130,7 @@ async def run_backtest_background(
             db,
             status="completed",
             completed_at=datetime.now(timezone.utc).isoformat(),
-            result_id=result.id,
+            result_id=result_dict["id"],
         )
 
         logger.info(f"✅ Backtest {job_id} completed successfully")
@@ -284,10 +304,11 @@ async def run_backtest_sync(
     
     try:
         # Execute backtest synchronously
-        engine = BacktestEngine(make_backtest_data_provider())
-        result = await engine.run_backtest(bt_config, job_id)
-        
-        result_dict = result.to_dict()
+        result_dict = await _rust_backtest(job_id, bt_config, db)
+        if result_dict is None:
+            engine = BacktestEngine(make_backtest_data_provider())
+            result = await engine.run_backtest(bt_config, job_id)
+            result_dict = result.to_dict()
         await _store_result(job_id, result_dict, db)
 
         return BacktestResultResponse(**result_dict)

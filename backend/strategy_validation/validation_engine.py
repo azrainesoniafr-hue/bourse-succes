@@ -428,6 +428,11 @@ class ValidationEngine:
                         await rust_shadow.python_check(db, picked, started_at, _python, _tick)
                     except Exception as exc:
                         logger.error(f"[Engine] Python check failed: {exc!r}")
+                    try:   # the Backtest page's Rust results of the day
+                        ValidationEngine._progress["current"] = "Python check of the Rust backtests"
+                        await rust_shadow.backtest_check(db)
+                    except Exception as exc:
+                        logger.error(f"[Engine] backtest check failed: {exc!r}")
 
         finally:
             ValidationEngine._progress["running"] = False
@@ -448,12 +453,22 @@ class ValidationEngine:
         symbol: str,
         db,
     ) -> Dict[str, Any]:
-        """Run validation for a single strategy × symbol pair, in a process of its own (a full run may be going)."""
-        runner = _ValidationProcess()
-        try:
-            result = await runner.run(strategy_name, symbol, SLOW_TEST_TIMEOUT)
-        finally:
-            runner.stop()
+        """Run validation for a single strategy × symbol pair, in a process of its own (a full run may be going); by
+        botcore in the "rust" engine mode, Python when it cannot."""
+        result = None
+        if db is not None and await rust_shadow.engine_mode(db) == "rust":
+            try:
+                from strategy_validation.validator import validation_trials
+                result = await rust_shadow.botcore_validate(strategy_name, symbol, validation_trials())
+                result["engine"] = "rust"
+            except RuntimeError as exc:
+                logger.warning(f"[Engine] {strategy_name} × {symbol} by Python: {exc}")
+        if result is None:
+            runner = _ValidationProcess()
+            try:
+                result = await runner.run(strategy_name, symbol, SLOW_TEST_TIMEOUT)
+            finally:
+                runner.stop()
         if db is not None:
             try:
                 from database.repositories.validation_repository import ValidationRepository

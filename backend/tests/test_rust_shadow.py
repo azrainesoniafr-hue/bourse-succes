@@ -18,8 +18,11 @@ class _Cursor:
     def __init__(self, docs):
         self.docs = docs
 
+    def sort(self, key, direction=1):
+        return _Cursor(sorted(self.docs, key=lambda d: d.get(key, ""), reverse=direction < 0))
+
     async def to_list(self, length=None):
-        return list(self.docs)
+        return list(self.docs)[:length]
 
 
 class _Collection:
@@ -217,6 +220,17 @@ def test_run_all_in_rust_mode_falls_back_to_python(shadow, monkeypatch):
     assert db[rust_shadow.COLLECTION].docs == [] and len(sent) == 1 and "1/1 pairs identical" in sent[0]
 
 
+def test_a_single_pair_from_the_page_by_botcore_then_python(shadow, monkeypatch):
+    ran = []
+    ve = _engine(monkeypatch, ran)
+    db = _Db()
+    out = asyncio.run(ve.ValidationEngine().run_single("A", "EURUSD", db))
+    assert out["engine"] == "rust" and out["data_rows_used"] == 37779 and ran == []
+    out = asyncio.run(ve.ValidationEngine().run_single("BAD", "EURUSD", db))
+    assert "engine" not in out and ran == [("BAD", "EURUSD")]
+    assert {d["strategy_name"] for d in db.strategy_validations.docs} == {"A", "BAD"}
+
+
 def test_sample_moves_each_night_and_covers_every_pair():
     from strategy_validation.rust_shadow import SAMPLE_PAIRS, sample
 
@@ -249,3 +263,60 @@ def test_python_check_compares_without_the_gate(shadow):
     assert {k: summary[k] for k in ("identical", "different", "python_error", "rust_missing")} == \
         {"identical": 1, "different": 0, "python_error": 1, "rust_missing": 1}
     assert "1/1 pairs identical" in sent[0]
+
+
+FAKE_BACKTEST = """#!/bin/sh
+# botcore backtest CONFIG DATA BACKEND
+case "$2" in *'"strategy_name": "BAD"'*) echo "strategy parameters are not ported" >&2; exit 1;; esac
+echo '{"strategy_name": "RSI", "symbol": "EURUSD", "total_trades": 3, "trades": [], "error": null}'
+"""
+
+
+def _script(path, text):
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def test_the_backtest_page_runs_on_botcore_and_falls_back_to_python(shadow, tmp_path, monkeypatch):
+    from dataclasses import asdict
+    from api.routes import backtest_routes
+    from backtesting.engine import BacktestConfig
+    from strategy_validation import rust_shadow
+
+    monkeypatch.setattr(rust_shadow, "BOTCORE", _script(tmp_path / "botcore_bt", FAKE_BACKTEST))
+    db = _Db()
+    cfg = BacktestConfig(strategy_name="RSI", symbol="EURUSD", timeframe="M15", start_date="2026-01-01",
+                         end_date="2026-02-01")
+    out = asyncio.run(backtest_routes._rust_backtest("job-1", cfg, db))
+    assert out["job_id"] == "job-1" and out["engine"] == "rust" and out["config"] == asdict(cfg)
+    assert out["total_trades"] == 3 and len(out["id"]) == 36 and out["created_at"] > "2026"
+    bad = BacktestConfig(strategy_name="BAD", symbol="EURUSD", timeframe="M15", start_date="2026-01-01",
+                         end_date="2026-02-01")
+    assert asyncio.run(backtest_routes._rust_backtest("job-2", bad, db)) is None   # Python runs it
+    assert asyncio.run(backtest_routes._rust_backtest("job-3", cfg, None)) is None
+    db.user_settings.docs = [{"key": rust_shadow.BACKTEST_KEY, "value": {"mode": "python"}}]
+    assert asyncio.run(backtest_routes._rust_backtest("job-4", cfg, db)) is None
+
+
+def test_the_nightly_backtest_check_runs_python_on_the_latest_rust_results(shadow, tmp_path, monkeypatch):
+    import sys
+    from strategy_validation import rust_shadow
+    rust_shadow_sent = shadow[1]
+    python = _script(tmp_path / "python", """#!/bin/sh
+echo '{"id": "other", "job_id": null, "created_at": "now", "strategy_name": "RSI", "total_trades": 3, "trades": []}'
+""")
+    monkeypatch.setattr(sys, "executable", str(python))
+    db = _Db()
+    base = {"engine": "rust", "config": {"strategy_name": "RSI"}, "strategy_name": "RSI", "trades": [],
+            "id": "a", "job_id": "j"}
+    db.backtest_results.docs = [
+        {**base, "created_at": "2026-12-15T10:00:00", "total_trades": 3},
+        {**base, "created_at": "2026-12-15T11:00:00", "total_trades": 4},
+        {**base, "created_at": "2026-12-13T11:00:00", "total_trades": 9},   # before the last check
+        {**base, "engine": None, "created_at": "2026-12-15T12:00:00", "total_trades": 9},   # Python's own
+    ]
+    summary = asyncio.run(rust_shadow.backtest_check(db, "2026-12-14T00:00:00"))
+    assert (summary["results"], summary["identical"], summary["different"]) == (2, 1, 1)
+    assert "1/2 identical" in rust_shadow_sent[-1] and db.user_settings.docs[0]["value"]["different"] == 1
+    assert asyncio.run(rust_shadow.backtest_check(db, "2027-01-01T00:00:00")) is None

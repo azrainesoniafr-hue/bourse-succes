@@ -19,12 +19,13 @@ from typing import Any, Dict, List, Optional
 
 from database import run_state
 from strategies.strategy_factory import StrategyFactory
+from strategy_validation import rust_shadow
 from strategy_validation.best_per_symbol import live_available_strategies
 from strategy_validation.validation_engine import (
     LAST_RUN_KEY, PER_TEST_TIMEOUT, ValidationEngine, _ValidationProcess, lane_count,
 )
 
-from . import param_search, registry
+from . import param_search, registry, rust_rows
 
 logger = logging.getLogger("strategy_lab.job")
 
@@ -60,6 +61,7 @@ def _lab_worker(tasks, results, progress) -> None:
             return
         try:
             name, payload = job[0], json.loads(job[1])
+            rust_rows.enabled = payload.get("engine") == "rust"
             if payload["kind"] == "simulate":
                 param_search.simulate_one(validator, registry.load(name), payload["setting"], payload["symbol"])
                 results.put(("ok", {}))
@@ -126,7 +128,7 @@ async def family_p_values(db, disabled_csv: str) -> List[float]:
     return [float(v["tests"]["walk_forward_p_value"]) for (s, _), v in latest.items() if s in available]
 
 
-async def _search(record: Dict[str, Any], family: List[float], until: datetime) -> None:
+async def _search(record: Dict[str, Any], family: List[float], until: datetime, engine: str = "python") -> None:
     name, sheet = record["name"], record["versions"][-1]["sheet"]
     todo = [(s, m) for s in param_search.settings(sheet) for m in sheet["markets"]
             if not param_search.cache_path(record, s, m).exists()]
@@ -139,8 +141,8 @@ async def _search(record: Dict[str, Any], family: List[float], until: datetime) 
             setting, symbol = todo.pop(0)
             _progress["current"] = f"{name}: {param_search.key(setting)} on {symbol}"
             try:
-                await proc.run(name, json.dumps({"kind": "simulate", "setting": setting, "symbol": symbol}),
-                               PER_TEST_TIMEOUT)
+                await proc.run(name, json.dumps({"kind": "simulate", "setting": setting, "symbol": symbol,
+                                                 "engine": engine}), PER_TEST_TIMEOUT)
             except Exception as exc:
                 failed.append(f"{param_search.key(setting)} on {symbol}: {type(exc).__name__} {exc}")
             _progress["done"] += 1
@@ -158,7 +160,8 @@ async def _search(record: Dict[str, Any], family: List[float], until: datetime) 
         if left < JUDGE_MIN_TIME or not _may_go_on(until):
             return
         _progress["current"] = f"{name}: judging"
-        await _lanes[0].run(name, json.dumps({"kind": "judge", "family": family}), min(JUDGE_TIMEOUT, left))
+        await _lanes[0].run(name, json.dumps({"kind": "judge", "family": family, "engine": engine}),
+                            min(JUDGE_TIMEOUT, left))
         record = registry.load(name)
         _progress["finished"].append({"name": name, "status": record["status"],
                                       "reason": record["history"][-1]["reason"]})
@@ -185,13 +188,17 @@ async def run_all(db, names: Optional[List[str]] = None, until: Optional[datetim
                                        "started_at": _progress["started_at"]})
     try:
         family = await family_p_values(db, disabled_csv) if db is not None else []
+        engine = await rust_shadow.engine_mode(db, rust_rows.ENGINE_KEY) if db is not None else "python"
+        logger.info(f"[Lab] simulations by {engine}")
         for record in registry.all_records():
             if record["status"] == "candidate" and (not names or record["name"] in names) and _may_go_on(until):
-                await _search(record, family, until)
+                await _search(record, family, until, engine)
         if _progress["running"]:   # ended by itself (a stop or a shutdown leaves it False)
             await run_state.clear(db, RUN_KEY)
     finally:
         _progress.update(running=False, current="")
+        if db is not None:
+            await rust_rows.report(db, _progress["started_at"])
 
 
 def tune_lanes(n_symbols: int, cores: Optional[int] = None, available: Optional[int] = None) -> int:
@@ -228,6 +235,8 @@ async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_a
             _progress["current"] = "waiting for the validation to end"
             await asyncio.sleep(60)
         family = await family_p_values(db, disabled_csv) if db is not None else []
+        engine = await rust_shadow.engine_mode(db, rust_rows.ENGINE_KEY) if db is not None else "python"
+        logger.info(f"[Lab] tuning simulations by {engine}")
         _progress["files_at_start"] = sum(len(v) for v in _saved_simulations(force=True).values())
         await _pace_inputs(db)
         _progress["work_started_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -259,8 +268,8 @@ async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_a
                     _progress["lanes"][k] = {"unit": f"{name} on {symbol}", "name": name, "symbol": symbol,
                                              "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}
                     try:
-                        out = await proc.run(name, json.dumps({"kind": "tune", "symbol": symbol, "family": family}),
-                                             TUNE_TIMEOUT)
+                        out = await proc.run(name, json.dumps({"kind": "tune", "symbol": symbol, "family": family,
+                                                               "engine": engine}), TUNE_TIMEOUT)
                     except Exception as exc:
                         if validating() or not _progress["running"]:
                             continue   # stopped for the validation (or by the owner): resumes from saved simulations
@@ -284,6 +293,8 @@ async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_a
             p.stop()
         _lanes.clear()
         _progress.update(running=False, current="", lanes={})
+        if db is not None:
+            await rust_rows.report(db, now)
 
 
 def stop() -> None:

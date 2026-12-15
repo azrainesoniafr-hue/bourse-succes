@@ -38,7 +38,7 @@ from strategy_validation.validator import (
     _DEFAULT_SPEC, _SYMBOL_SPECS, INITIAL_CAPITAL, THRESHOLD_DEFLATED_SHARPE, StrategyValidator, validation_trials,
 )
 
-from . import ingest, registry
+from . import ingest, registry, rust_rows
 
 logger = logging.getLogger("strategy_lab.param_search")
 
@@ -153,12 +153,9 @@ def simulate_one(validator: StrategyValidator, record: Dict[str, Any], setting: 
     path = cache_path(record, setting, symbol)
     if path.exists():
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    name = ingest.register(record["versions"][-1]["sheet"], setting)
-    got = [_row(t, symbol) for t in _trades(validator, name, symbol)]
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(got), encoding="utf-8")
-    tmp.replace(path)   # a simulation killed at its time limit leaves no half file
+    sheet = record["versions"][-1]["sheet"]
+    rust_rows.save(path, symbol, setting, lambda: [_row(t, symbol) for t in _trades(
+        validator, ingest.register(sheet, setting), symbol)], sheet=sheet)
 
 
 def collect(record: Dict[str, Any], markets: Optional[Sequence[str]] = None) -> pd.DataFrame:

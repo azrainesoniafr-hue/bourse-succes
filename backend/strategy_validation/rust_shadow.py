@@ -18,6 +18,7 @@ import html
 import json
 import logging
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -33,6 +34,11 @@ SHADOW_KEY = "validation_shadow_last"
 COLLECTION = "strategy_validations_rust"
 CHECK_KEY = "validation_python_check_last"
 CHECK_COLLECTION = "strategy_validations_python_check"
+BACKTEST_KEY = "backtest_engine"    # the Backtest page's
+BACKTEST_TIMEOUT = 1800
+BACKTEST_CHECK_KEY = "backtest_python_check_last"
+BACKTEST_CHECKS = 3   # the latest Rust backtests of the day Python runs again at night
+BACKTEST_SKIP = {"id", "job_id", "created_at", "engine", "config"}
 SAMPLE_PAIRS = 10   # Python: about 2 min a pair on average, 10 min for the slowest
 MODES = ("python", "shadow", "rust")
 DEFAULT_MODE = "rust"
@@ -42,17 +48,18 @@ SKIP = {"validated_at", "leaderboard_rank"}   # the clock, and the rank the lead
 MAX_LISTED = 20
 
 
-async def engine_mode(db) -> str:
+async def engine_mode(db, key: str = ENGINE_KEY) -> str:
+    """run_state `key`'s {"mode"}: the validation's (ENGINE_KEY), the lab's, the Backtest page's."""
     try:
-        mode = (await run_state.load(db, ENGINE_KEY) or {}).get("mode", DEFAULT_MODE)
+        mode = (await run_state.load(db, key) or {}).get("mode", DEFAULT_MODE)
     except Exception as exc:
-        logger.warning(f"[Engine] validation engine mode not read ({exc!r}): python")
+        logger.warning(f"[Engine] {key} not read ({exc!r}): python")
         return "python"
     if mode not in MODES:
-        logger.warning(f"[Engine] unknown validation engine mode {mode!r}: python")
+        logger.warning(f"[Engine] unknown {key} {mode!r}: python")
         return "python"
     if mode != "python" and not BOTCORE.is_file():
-        logger.warning(f"[Engine] {BOTCORE} missing: validation engine mode {mode} runs as python")
+        logger.warning(f"[Engine] {BOTCORE} missing: {key} {mode} runs as python")
         return "python"
     return mode
 
@@ -60,19 +67,85 @@ async def engine_mode(db) -> str:
 async def botcore_validate(strategy_name: str, symbol: str, n_trials: int) -> Dict[str, Any]:
     """botcore validate: validator.validate's result, or RuntimeError with botcore's reason."""
     from strategy_validation.data_loader import DATA_PATH
+    return await _botcore(["validate", strategy_name, symbol, str(n_trials), str(DATA_PATH), str(BACKEND_DIR)],
+                          PAIR_TIMEOUT)
+
+
+async def botcore_backtest(config: Dict[str, Any], job_id: str) -> Dict[str, Any]:
+    """botcore backtest: BacktestEngine.run_backtest(config, job_id).to_dict() as the Backtest page stores it (its
+    id, job_id and created_at made here as Python makes them), marked engine "rust"; RuntimeError when botcore
+    refuses it (strategy parameters, a strategy it does not have) or fails."""
+    from strategy_validation.data_loader import DATA_PATH
+    result = await _botcore(["backtest", json.dumps(config), str(DATA_PATH), str(BACKEND_DIR)], BACKTEST_TIMEOUT)
+    out = {"id": str(uuid.uuid4()), "job_id": job_id, **result}
+    out.update(created_at=datetime.now(timezone.utc).isoformat(), engine="rust", config=config)
+    return out
+
+
+async def backtest_check(db, since: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Rust mode's check of the Backtest page: Python's BacktestEngine (a child process,
+    strategy_validation.backtest_check) again on the BACKTEST_CHECKS latest Rust results stored since `since`,
+    compared value by value but for id, job_id, created_at. Summary in BACKTEST_CHECK_KEY; None when there was none."""
+    import sys
+    from datetime import timedelta
+    if since is None:   # since the last check, a day back the first time
+        since = (await run_state.load(db, BACKTEST_CHECK_KEY) or {}).get("ended_at") or \
+            (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    docs = await db["backtest_results"].find({"engine": "rust", "created_at": {"$gte": since}}, {"_id": 0}) \
+        .sort("created_at", -1).to_list(BACKTEST_CHECKS)
+    if not docs:
+        return None
+    counts, listed = {"identical": 0, "different": 0, "python_error": 0}, []
+    for doc in docs:
+        label = f"{doc.get('strategy_name')}×{doc.get('symbol')} {doc['config'].get('start_date')}..{doc['config'].get('end_date')}"
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "strategy_validation.backtest_check", json.dumps(doc["config"]), cwd=str(BACKEND_DIR),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), BACKTEST_TIMEOUT)
+            python = json.loads(out) if proc.returncode == 0 else None
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            python, err = None, b"no answer in time"
+        if python is None:
+            counts["python_error"] += 1
+            listed.append(f"{label}: Python {(err.decode(errors='replace').strip().splitlines() or ['?'])[-1][:200]}")
+            continue
+        diffs: List[str] = []
+        _diff({k: v for k, v in doc.items() if k not in BACKTEST_SKIP}, python, "", diffs)
+        counts["different" if diffs else "identical"] += 1
+        if diffs:
+            listed.append(f"{label}: {len(diffs)} values, first {diffs[0][:200]}")
+    summary = {**counts, "results": len(docs), "since": since, "listed": listed,
+               "ended_at": datetime.now(timezone.utc).isoformat()}
+    await run_state.save(db, BACKTEST_CHECK_KEY, summary)
+    compared = counts["identical"] + counts["different"]
+    text = (("✅" if counts["different"] == 0 and counts["python_error"] == 0 else "⚠️")
+            + f" <b>Rust backtests, Python check</b>: {counts['identical']}/{compared} identical"
+            + (f", {counts['python_error']} Python error(s)" if counts["python_error"] else "")
+            + "".join(f"\n• {html.escape(x[:300])}" for x in listed[:5]))
+    try:
+        from trading.daily_check import _telegram
+        summary["notified"] = await _telegram(text)
+    except Exception as exc:
+        logger.warning(f"[Engine] backtest check summary not sent: {exc!r}")
+    return summary
+
+
+async def _botcore(args: List[str], timeout: float) -> Dict[str, Any]:
     # like the Python lanes: short of memory, the kernel kills this process, not MongoDB or the backend
     proc = await asyncio.create_subprocess_exec(
-        "sh", "-c", 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$0" "$@"',
-        str(BOTCORE), "validate", strategy_name, symbol, str(n_trials), str(DATA_PATH), str(BACKEND_DIR),
+        "sh", "-c", 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$0" "$@"', str(BOTCORE), *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), PAIR_TIMEOUT)
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except BaseException as exc:   # timeout, or the run cancelled by a shutdown
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
         if isinstance(exc, asyncio.TimeoutError):
-            raise RuntimeError(f"botcore gave no answer in {PAIR_TIMEOUT} s") from None
+            raise RuntimeError(f"botcore gave no answer in {timeout:.0f} s") from None
         raise
     if proc.returncode != 0:
         reason = (err.decode(errors="replace").strip().splitlines() or ["no message"])[-1]

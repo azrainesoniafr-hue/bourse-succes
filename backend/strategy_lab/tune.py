@@ -48,7 +48,7 @@ from strategy_validation import optimizer
 from strategy_validation.performance_calculator import deflated_sharpe
 from strategy_validation.validator import THRESHOLD_DEFLATED_SHARPE, StrategyValidator, validation_trials
 
-from . import param_search, registry
+from . import param_search, registry, rust_rows
 
 logger = logging.getLogger("strategy_lab.tune")
 
@@ -234,11 +234,8 @@ def trades(validator: StrategyValidator, name: str, setting: Dict[str, float], s
     if (name, fp, symbol) not in _frames:
         path = RUNS_DIR / name / f"{fp}_{symbol}.json"
         if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            rows = [param_search._row(t, symbol) for t in param_search._trades(validator, variant(name, setting), symbol)]
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(rows), encoding="utf-8")
-            tmp.replace(path)
+            rust_rows.save(path, symbol, setting, lambda: [param_search._row(t, symbol) for t in param_search._trades(
+                validator, variant(name, setting), symbol)], name=name)
         df = pd.DataFrame(json.loads(path.read_text(encoding="utf-8")), columns=["symbol", "entry", "exit", "ret", "stress"])
         for col in ("entry", "exit"):
             df[col] = pd.to_datetime(df[col], utc=True)
