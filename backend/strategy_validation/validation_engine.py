@@ -14,6 +14,7 @@ import queue
 
 from database import run_state
 from strategies import StrategyFactory
+from . import rust_shadow
 from .forward_test import forward_gate
 
 # Max seconds to wait for a single strategy×symbol validation before skipping
@@ -294,6 +295,7 @@ class ValidationEngine:
         combos     = [(s, sym) for s in strat_list for sym in sym_list]
         if not strategies:   # strategy_lab: each CHALOM copy, on the one symbol it was made for
             combos += [pair for pair in chalom_pairs() if pair[1] in sym_list]
+        all_combos = list(combos)   # a resumed run skips those saved before the restart; the Rust shadow takes all
 
         started_at = resume_from or datetime.now(timezone.utc).isoformat()
         ValidationEngine._progress.update({
@@ -311,6 +313,7 @@ class ValidationEngine:
         current: Dict[int, str] = {}
         pcts: Dict[int, int] = {}
         repo = None
+        mode, n_trials = "python", 0   # rust_shadow: set from user_settings once the run starts
 
         def _bar_progress(lane: int, pct: int) -> None:
             pcts[lane] = pct
@@ -327,7 +330,14 @@ class ValidationEngine:
                 ValidationEngine._progress["current"] = " | ".join(current[k] for k in sorted(current))
                 timeout = SLOW_TEST_TIMEOUT if StrategyFactory.base_name(strategy_name) in SLOW_STRATEGIES else PER_TEST_TIMEOUT
                 try:
-                    result = await runner.run(strategy_name, symbol, timeout, lambda pct: _bar_progress(lane, pct))
+                    result = None
+                    if mode == "rust":
+                        try:
+                            result = await rust_shadow.botcore_validate(strategy_name, symbol, n_trials)
+                        except RuntimeError as exc:
+                            logger.warning(f"[Engine] {strategy_name}×{symbol}: {exc}; validated by Python")
+                    if result is None:
+                        result = await runner.run(strategy_name, symbol, timeout, lambda pct: _bar_progress(lane, pct))
                     if repo is not None:
                         result = await forward_gate(db, result)   # P8: approved needs the forward too
                     results.append(result)
@@ -356,6 +366,12 @@ class ValidationEngine:
         try:
             from database.repositories.validation_repository import ValidationRepository
             repo = ValidationRepository(db) if db is not None else None
+            if db is not None:
+                mode = await rust_shadow.engine_mode(db)
+            if mode != "python":   # tonight's count, as the lanes compute it when they start
+                from strategy_validation.validator import validation_trials
+                n_trials = validation_trials()
+            logger.info(f"[Engine] validation engine: {mode}")
             if resume_from and db is not None:
                 saved = await db["strategy_validations"].find(
                     {"validated_at": {"$gte": resume_from}}, {"strategy_name": 1, "symbol": 1, "_id": 0}).to_list(None)
@@ -382,6 +398,18 @@ class ValidationEngine:
                 if not strategies and not symbols and not resume_from:
                     await run_state.save(db, LAST_RUN_KEY, {"started_at": started_at,
                                                             "ended_at": datetime.now(timezone.utc).isoformat()})
+                if mode == "shadow" and all_combos:
+                    for runner in self._runners:
+                        runner.stop()   # their loaded bars, before botcore's processes start
+                    checked = [0]
+
+                    def _tick() -> None:
+                        checked[0] += 1
+                        ValidationEngine._progress["current"] = f"Rust shadow {checked[0]}/{len(all_combos)}"
+                    try:   # information only: it never changes what the bot uses
+                        await rust_shadow.shadow_pass(db, all_combos, n_trials, started_at, _tick)
+                    except Exception as exc:
+                        logger.error(f"[Engine] Rust shadow failed: {exc!r}")
 
         finally:
             ValidationEngine._progress["running"] = False

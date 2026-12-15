@@ -1,0 +1,211 @@
+"""Phase 1 of the Rust wiring (2026-12-15): the engine mode, botcore's results held against Python's, the shadow
+pass after a run, and the "rust" mode with its Python fallback. botcore is a shell script here; the real binary is
+checked by research/rust_port/linux_proof.sh."""
+import asyncio
+import stat
+from datetime import datetime, timezone
+
+import pytest
+
+FAKE_BOTCORE = """#!/bin/sh
+# botcore validate STRATEGY SYMBOL N_TRIALS DATA BACKEND
+[ "$2" = BAD ] && { echo "BAD not ported" >&2; exit 1; }
+printf '{"strategy_name":"%s","symbol":"%s","validated_at":"x","tests":{"approved":false,"in_sample_trades":7,"leaderboard_rank":null},"data_rows_used":%s,"error":null}\\n' "$2" "$3" "$4"
+"""
+
+
+class _Cursor:
+    def __init__(self, docs):
+        self.docs = docs
+
+    async def to_list(self, length=None):
+        return list(self.docs)
+
+
+class _Collection:
+    def __init__(self):
+        self.docs = []
+
+    @staticmethod
+    def _match(doc, query):
+        for k, v in (query or {}).items():
+            if isinstance(v, dict) and "$gte" in v:
+                if not (k in doc and doc[k] >= v["$gte"]):
+                    return False
+            elif isinstance(v, dict):
+                return False   # $in and the like: nothing in these tests
+            elif doc.get(k) != v:
+                return False
+        return True
+
+    def find(self, query=None, projection=None):
+        return _Cursor([d for d in self.docs if self._match(d, query)])
+
+    async def find_one(self, query, projection=None):
+        return next((dict(d) for d in self.docs if self._match(d, query)), None)
+
+    async def update_one(self, query, update, upsert=False):
+        doc = next((d for d in self.docs if self._match(d, query)), None)
+        if doc is None:
+            doc = dict(query)
+            self.docs.append(doc)
+        doc.update(update["$set"])
+
+    async def delete_one(self, query):
+        self.docs = [d for d in self.docs if not self._match(d, query)]
+
+
+class _Db:
+    def __init__(self):
+        self.cols = {}
+
+    def __getitem__(self, name):
+        return self.cols.setdefault(name, _Collection())
+
+    __getattr__ = __getitem__
+
+
+@pytest.fixture
+def shadow(monkeypatch, tmp_path):
+    from strategy_validation import forward_test, rust_shadow
+    import trading.daily_check as dc
+
+    script = tmp_path / "botcore"
+    script.write_text(FAKE_BOTCORE)
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(rust_shadow, "BOTCORE", script)
+    sent = []
+
+    async def telegram(text):
+        sent.append(text)
+        return True
+
+    async def gate(db, result):
+        result["tests"]["backtest_approved"] = result["tests"]["approved"]
+        result["forward"] = {"passed": False}
+        result["tests"]["approved"] = False
+        return result
+
+    monkeypatch.setattr(dc, "_telegram", telegram)
+    monkeypatch.setattr(forward_test, "forward_gate", gate)
+    return rust_shadow, sent
+
+
+def _python_doc(name, symbol, validated_at, rows=37779, **extra):
+    return {"strategy_name": name, "symbol": symbol, "validated_at": validated_at, "data_rows_used": rows,
+            "tests": {"approved": False, "backtest_approved": False, "in_sample_trades": 7, "leaderboard_rank": 4},
+            "forward": {"passed": False}, "error": None, **extra}
+
+
+def test_differences_follow_the_compare_rules():
+    from strategy_validation.rust_shadow import differences
+
+    rust = {"tests": {"approved": True, "in_sample_sharpe": 1.0, "shuffled_prices_p_value": 0.2},
+            "controls": {"shuffled_prices_p_value": 0.2}, "optimizer": {"verdict": "kept"}, "validated_at": "a",
+            "weekly_returns": {"2020-01": 1.0}, "n": True}
+    python = {"tests": {"approved": False, "backtest_approved": True, "in_sample_sharpe": 1.0,
+                        "shuffled_prices_p_value": None, "leaderboard_rank": 3},
+              "controls": {"shuffled_prices_p_value": None}, "optimizer": {"verdict": "not_run"}, "validated_at": "b",
+              "forward": {"passed": False}, "weekly_returns": {"2020-01": 1.0, "2020-02": 2.0}, "n": 1}
+    diffs, left_out = differences(rust, python)
+    # approved is compared with validate's own verdict, the clock is skipped, a bool is not the number 1
+    assert diffs == [".weekly_returns.2020-02: absent in rust", ".n: rust True python 1"]
+    assert left_out == ["optimizer", "shuffled_prices"]
+    assert rust["tests"]["shuffled_prices_p_value"] == 0.2   # the caller's result is not changed
+    assert differences({"x": 0.1 + 0.2}, {"x": 0.3})[0] == [".x: rust 0.30000000000000004 python 0.3"]
+
+
+def test_engine_mode(shadow, tmp_path, monkeypatch):
+    rust_shadow, _ = shadow
+    db = _Db()
+    assert asyncio.run(rust_shadow.engine_mode(db)) == "shadow"   # phase 1's default
+    for mode, expected in (("rust", "rust"), ("python", "python"), ("fast", "python")):
+        db.user_settings.docs = [{"key": rust_shadow.ENGINE_KEY, "value": {"mode": mode}}]
+        assert asyncio.run(rust_shadow.engine_mode(db)) == expected
+    db.user_settings.docs = []
+    monkeypatch.setattr(rust_shadow, "BOTCORE", tmp_path / "missing")
+    assert asyncio.run(rust_shadow.engine_mode(db)) == "python"
+
+
+def test_shadow_pass(shadow):
+    rust_shadow, sent = shadow
+    db = _Db()
+    since = "2026-12-15T02:00:00+00:00"
+    tonight = "2026-12-15T03:00:00+00:00"
+    db.strategy_validations.docs = [
+        _python_doc("A", "EURUSD", tonight),
+        _python_doc("A", "GBPUSD", tonight, rows=10),                     # a value apart
+        _python_doc("A", "USDJPY", tonight, error="Timeout after 1200s"),
+        _python_doc("A", "XAUUSD", "2026-12-14T03:00:00+00:00"),          # last night's: tonight's failed
+    ]
+    pairs = [("A", "EURUSD"), ("A", "GBPUSD"), ("A", "USDJPY"), ("A", "XAUUSD"), ("BAD", "EURUSD")]
+    ticks = []
+    summary = asyncio.run(rust_shadow.shadow_pass(db, pairs, 37779, since, lambda: ticks.append(1)))
+    assert {k: summary[k] for k in ("identical", "different", "python_error", "python_missing", "rust_error")} == \
+        {"identical": 1, "different": 1, "python_error": 1, "python_missing": 1, "rust_error": 1}
+    assert len(ticks) == 5 and summary["notified"] is True
+    by_pair = {(d["strategy_name"], d["symbol"]): d for d in db[rust_shadow.COLLECTION].docs}
+    assert by_pair[("A", "GBPUSD")]["shadow"]["differences"] == [".data_rows_used: rust 37779 python 10"]
+    assert by_pair[("A", "EURUSD")]["forward"] == {"passed": False}           # through the forward gate
+    assert by_pair[("BAD", "EURUSD")]["error"] == "botcore exit 1: BAD not ported"
+    assert [d["value"]["identical"] for d in db.user_settings.docs if d["key"] == rust_shadow.SHADOW_KEY] == [1]
+    assert "1/2 pairs identical" in sent[0] and "BAD×EURUSD" in sent[0]
+    assert db.strategy_validations.docs[0]["data_rows_used"] == 37779    # Python's results are left as they were
+
+
+def _engine(monkeypatch, ran):
+    import database.repositories.validation_repository as vr
+    from strategy_validation import validation_engine as ve, validator
+
+    class Repo:
+        def __init__(self, db):
+            self.collection = db["strategy_validations"]
+
+        async def save(self, result):
+            await self.collection.update_one({"strategy_name": result["strategy_name"], "symbol": result["symbol"]},
+                                             {"$set": result}, upsert=True)
+
+        async def update_leaderboard_ranks(self):
+            pass
+
+    class Runner:
+        async def run(self, name, symbol, timeout, on_progress=None):
+            ran.append((name, symbol))
+            return {"strategy_name": name, "symbol": symbol, "validated_at": datetime.now(timezone.utc).isoformat(),
+                    "data_rows_used": 37779, "error": None,
+                    "tests": {"approved": False, "in_sample_trades": 7, "leaderboard_rank": None}}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(vr, "ValidationRepository", Repo)
+    monkeypatch.setattr(validator, "validation_trials", lambda: 37779)
+    monkeypatch.setattr(ve.ValidationEngine, "_new_runners", lambda self, n: [Runner(), Runner()])
+    monkeypatch.setattr(ve.ValidationEngine, "_progress", dict(ve.ValidationEngine._progress, running=False))
+    return ve
+
+
+def test_run_all_in_shadow_mode_checks_every_pair_after_python(shadow, monkeypatch):
+    rust_shadow, sent = shadow
+    ran = []
+    ve = _engine(monkeypatch, ran)
+    db = _Db()
+    asyncio.run(ve.ValidationEngine().run_all(db, ["A", "BAD"], ["EURUSD", "GBPUSD"]))
+    assert sorted(ran) == [("A", "EURUSD"), ("A", "GBPUSD"), ("BAD", "EURUSD"), ("BAD", "GBPUSD")]
+    statuses = sorted((d["strategy_name"], d["symbol"], d["shadow"]["status"]) for d in db[rust_shadow.COLLECTION].docs)
+    assert statuses == [("A", "EURUSD", "identical"), ("A", "GBPUSD", "identical"),
+                        ("BAD", "EURUSD", "rust_error"), ("BAD", "GBPUSD", "rust_error")]
+    assert len(sent) == 1 and not ve.ValidationEngine.get_progress()["running"]
+
+
+def test_run_all_in_rust_mode_falls_back_to_python(shadow, monkeypatch):
+    rust_shadow, sent = shadow
+    ran = []
+    ve = _engine(monkeypatch, ran)
+    db = _Db()
+    db.user_settings.docs = [{"key": rust_shadow.ENGINE_KEY, "value": {"mode": "rust"}}]
+    asyncio.run(ve.ValidationEngine().run_all(db, ["A", "BAD"], ["EURUSD"]))
+    assert ran == [("BAD", "EURUSD")]   # botcore did A; BAD fell back to the Python lane
+    saved = {d["strategy_name"]: d for d in db.strategy_validations.docs}
+    assert saved["A"]["data_rows_used"] == 37779 and saved["A"]["validated_at"] == "x"   # botcore's result, stored
+    assert db[rust_shadow.COLLECTION].docs == [] and sent == []   # no shadow pass in this mode

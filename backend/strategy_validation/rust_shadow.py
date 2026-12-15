@@ -1,0 +1,194 @@
+"""The Rust core next to the nightly validation: phase 1 of the Rust wiring (owner, 2026-12-15).
+
+rust/ ports the whole validate(), proven identical on every stored result (research/rust_port/linux_proof.sh); its
+Linux build is backend/bin/botcore (git-ignored, /app/bin/botcore in the container). The engine mode, read at the start
+of each run from run_state ENGINE_KEY ({"mode": ...}), so nothing needs a restart to change it:
+  "shadow" (default): the Python validation stays the one the bot uses. Once a run has ended by itself, botcore
+      validates the same pairs again, through the same forward gate, into strategy_validations_rust, each result held
+      against the stored Python one value by value; the summary goes to the log, run_state SHADOW_KEY and Telegram.
+  "rust" (phase 2, only on the owner's go): botcore validates the pairs instead of Python; a pair it cannot do falls
+      back to Python.
+  "python": no Rust at all. An unknown mode or a missing binary also means "python".
+"""
+import asyncio
+import html
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from database import run_state
+
+logger = logging.getLogger("validation_engine")
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+BOTCORE = BACKEND_DIR / "bin" / "botcore"
+ENGINE_KEY = "validation_engine"
+SHADOW_KEY = "validation_shadow_last"
+COLLECTION = "strategy_validations_rust"
+MODES = ("python", "shadow", "rust")
+DEFAULT_MODE = "shadow"
+PARALLEL = 4        # 2026-12-15, Linux build: at most 344 MB and 20 s a pair, the 396 pairs in 4 min 42 s on 4 cores
+PAIR_TIMEOUT = 300  # seconds
+SKIP = {"validated_at", "leaderboard_rank"}   # the clock, and the rank the leaderboard sets after the run
+MAX_LISTED = 20
+
+
+async def engine_mode(db) -> str:
+    try:
+        mode = (await run_state.load(db, ENGINE_KEY) or {}).get("mode", DEFAULT_MODE)
+    except Exception as exc:
+        logger.warning(f"[Engine] validation engine mode not read ({exc!r}): python")
+        return "python"
+    if mode not in MODES:
+        logger.warning(f"[Engine] unknown validation engine mode {mode!r}: python")
+        return "python"
+    if mode != "python" and not BOTCORE.is_file():
+        logger.warning(f"[Engine] {BOTCORE} missing: validation engine mode {mode} runs as python")
+        return "python"
+    return mode
+
+
+async def botcore_validate(strategy_name: str, symbol: str, n_trials: int) -> Dict[str, Any]:
+    """botcore validate: validator.validate's result, or RuntimeError with botcore's reason."""
+    from strategy_validation.data_loader import DATA_PATH
+    # like the Python lanes: short of memory, the kernel kills this process, not MongoDB or the backend
+    proc = await asyncio.create_subprocess_exec(
+        "sh", "-c", 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$0" "$@"',
+        str(BOTCORE), "validate", strategy_name, symbol, str(n_trials), str(DATA_PATH), str(BACKEND_DIR),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), PAIR_TIMEOUT)
+    except BaseException as exc:   # timeout, or the run cancelled by a shutdown
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        if isinstance(exc, asyncio.TimeoutError):
+            raise RuntimeError(f"botcore gave no answer in {PAIR_TIMEOUT} s") from None
+        raise
+    if proc.returncode != 0:
+        reason = (err.decode(errors="replace").strip().splitlines() or ["no message"])[-1]
+        raise RuntimeError(f"botcore exit {proc.returncode}: {reason[:300]}")
+    return json.loads(out)
+
+
+def _diff(rust: Any, ref: Any, path: str, out: List[str]) -> None:
+    """research/rust_port/validation_compare.py's rule: every value Rust gives, exactly, types included."""
+    if isinstance(rust, dict):
+        if not isinstance(ref, dict):
+            out.append(f"{path}: rust {rust!r:.80} python {ref!r:.80}")
+            return
+        for k, v in rust.items():
+            if k in SKIP:
+                continue
+            if k not in ref:
+                out.append(f"{path}.{k}: absent in python")
+            else:
+                _diff(v, ref[k], f"{path}.{k}", out)
+        if path.endswith("weekly_returns") or path.endswith("years"):
+            out += [f"{path}.{k}: absent in rust" for k in ref.keys() - rust.keys()]
+    elif isinstance(rust, list):
+        if not isinstance(ref, list) or len(rust) != len(ref):
+            out.append(f"{path}: rust {len(rust)} items, python {len(ref) if isinstance(ref, list) else repr(ref)[:80]}")
+            return
+        for i, (a, b) in enumerate(zip(rust, ref)):
+            _diff(a, b, f"{path}[{i}]", out)
+    elif rust != ref or (type(rust) is bool) != (type(ref) is bool):
+        out.append(f"{path}: rust {rust!r} python {ref!r}")
+
+
+def differences(rust: Dict[str, Any], python: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Where botcore's raw result and the stored Python one differ, and what was left out because the Python test
+    ran short of time (it skips the optimiser, and the shuffled prices of a pair nothing else rejects, near its
+    limit; Rust always has the time)."""
+    py_tests = dict(python.get("tests") or {})
+    if "backtest_approved" in py_tests:   # the stored verdict is forward_gate's: validate's own is kept here
+        py_tests["approved"] = py_tests["backtest_approved"]
+    python = {**python, "tests": py_tests}
+    rust = {k: dict(v) if k in ("tests", "controls") else v for k, v in rust.items()}   # the caller's stays as it is
+    left_out = []
+    if (python.get("optimizer") or {}).get("verdict") == "not_run":
+        rust.pop("optimizer", None)
+        left_out.append("optimizer")
+    rust_tests = rust.get("tests", {})
+    if py_tests.get("shuffled_prices_p_value") is None and rust_tests.get("shuffled_prices_p_value") is not None:
+        for d in (rust_tests, rust.get("controls", {})):
+            d.pop("shuffled_prices_p_value", None)
+        rust_tests.pop("approved", None)
+        left_out.append("shuffled_prices")
+    out: List[str] = []
+    _diff(rust, python, "", out)
+    return out, left_out
+
+
+async def shadow_pass(db, pairs: List[Tuple[str, str]], n_trials: int, since: str,
+                      on_done=None) -> Dict[str, Any]:
+    """botcore on each pair of the run that ended, against what Python stored for it since `since` (the run's start).
+    Writes strategy_validations_rust and run_state SHADOW_KEY, sends the summary to Telegram; touches nothing else."""
+    from strategy_validation.forward_test import forward_gate
+    started = time.monotonic()
+    sem = asyncio.Semaphore(PARALLEL)
+    counts = {"identical": 0, "different": 0, "python_error": 0, "python_missing": 0, "rust_error": 0}
+    listed: List[str] = []
+
+    async def one(name: str, symbol: str) -> None:
+        async with sem:
+            key = {"strategy_name": name, "symbol": symbol}
+            python = await db["strategy_validations"].find_one(key, {"_id": 0})
+            if python is not None and str(python.get("validated_at", "")) < since:
+                python = None   # an older night's result: tonight's test failed before saving
+            shadow: Dict[str, Any] = {"n_trials": n_trials, "python_validated_at": (python or {}).get("validated_at")}
+            try:
+                rust = await botcore_validate(name, symbol, n_trials)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                shadow["status"] = "rust_error"
+                listed.append(f"{name}×{symbol}: {exc}")
+                doc = {**key, "validated_at": datetime.now(timezone.utc).isoformat(), "error": str(exc)}
+            else:
+                if python is None:
+                    shadow["status"] = "python_missing"
+                elif python.get("error"):
+                    shadow["status"] = "python_error"
+                else:
+                    diffs, left_out = differences(rust, python)
+                    shadow.update(status="different" if diffs else "identical", n_differences=len(diffs),
+                                  differences=diffs[:MAX_LISTED], left_out=left_out)
+                    if diffs:
+                        listed.append(f"{name}×{symbol}: {len(diffs)} values, first {diffs[0][:200]}")
+                doc = await forward_gate(db, rust)   # P8, as the Python result went through it
+            counts[shadow["status"]] += 1
+            doc["shadow"] = shadow
+            try:
+                await db[COLLECTION].update_one(key, {"$set": doc}, upsert=True)
+            except Exception as exc:
+                logger.error(f"[Engine] Rust shadow {name}×{symbol} not saved: {exc!r}")
+            if on_done is not None:
+                on_done()
+
+    await asyncio.gather(*(one(n, s) for n, s in pairs))
+    summary = {**counts, "pairs": len(pairs), "seconds": round(time.monotonic() - started, 1), "n_trials": n_trials,
+               "run_started_at": since, "ended_at": datetime.now(timezone.utc).isoformat(), "listed": listed[:MAX_LISTED]}
+    logger.info(f"[Engine] Rust shadow: {summary}")
+    await run_state.save(db, SHADOW_KEY, summary)
+    try:
+        from trading.daily_check import _telegram
+        summary["notified"] = await _telegram(telegram_text(summary))
+    except Exception as exc:
+        logger.warning(f"[Engine] Rust shadow summary not sent: {exc!r}")
+    return summary
+
+
+def telegram_text(s: Dict[str, Any]) -> str:
+    compared = s["identical"] + s["different"]
+    head = ("✅" if s["different"] == 0 and s["rust_error"] == 0 else "⚠️") + " <b>Rust validation (shadow)</b>: "
+    lines = [head + f"{s['identical']}/{compared} pairs identical to Python, {s['different']} different, "
+             f"in {s['seconds'] / 60:.1f} min"]
+    other = [f"{s[k]} {k.replace('_', ' ')}" for k in ("rust_error", "python_error", "python_missing") if s[k]]
+    if other:
+        lines.append("Not compared: " + ", ".join(other))
+    lines += [f"• {html.escape(x[:300])}" for x in s["listed"][:8]]
+    return "\n".join(lines)

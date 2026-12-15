@@ -86,6 +86,11 @@ def engine(monkeypatch):
             pass
 
     monkeypatch.setattr(vr, "ValidationRepository", _Repo)
+
+    async def python_mode(db):
+        return "python"
+
+    monkeypatch.setattr(ve.rust_shadow, "engine_mode", python_mode)   # tests/test_rust_shadow.py covers the others
     monkeypatch.setattr(ve.ValidationEngine, "_new_runners", lambda self, n: [Runner(), Runner()])
     monkeypatch.setattr(ve.ValidationEngine, "_progress", dict(ve.ValidationEngine._progress, running=False))
     return ve, ran, Runner
