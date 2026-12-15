@@ -21,4 +21,5 @@ pub mod sim;
 pub mod sizing;
 pub mod sklearn_rf;
 pub mod strategies;
+pub mod tune;
 pub mod validation;
