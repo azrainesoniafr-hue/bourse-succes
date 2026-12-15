@@ -129,3 +129,6 @@ backtest-data/**/*.json
 backend/strategy_lab/registry/.lock
 backend/strategy_lab/registry/*.tmp
 backend/strategy_lab/runs/
+
+# the Linux build of rust/ (research/rust_port/linux_proof.sh), seen by the backend container at /app/bin
+backend/bin/

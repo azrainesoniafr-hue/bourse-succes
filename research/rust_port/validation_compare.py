@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-SKIP = {"load_s", "validate_s"}
+SKIP = {"load_s", "validate_s", "validated_at", "leaderboard_rank"}   # the clock, and the rank the leaderboard sets after the run
 
 
 def plain(v):

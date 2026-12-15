@@ -283,8 +283,10 @@ mod tests {
         let s = s.strip_prefix("0x").unwrap();
         let (mant, exp) = s.split_once('p').unwrap();
         let (int, frac) = mant.split_once('.').unwrap();
-        let bits = u64::from_str_radix(&format!("{int}{frac}"), 16).unwrap();
-        let v = bits as f64 * 2f64.powi(exp.parse::<i32>().unwrap() - 4 * frac.len() as i32);
+        assert_eq!(int, "1", "normal numbers only");
+        // the bits themselves: 2f64.powi(-1049) is 0 on Linux (compiler-rt computes 2^1049, inf, then 1/inf)
+        let biased = (exp.parse::<i64>().unwrap() + 1023) as u64;
+        let v = f64::from_bits(biased << 52 | u64::from_str_radix(frac, 16).unwrap() << (52 - 4 * frac.len()));
         if neg { -v } else { v }
     }
 }
