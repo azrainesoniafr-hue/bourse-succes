@@ -6,7 +6,7 @@
 
 mod extra;
 pub mod market;
-mod rules;
+pub(super) mod rules;
 
 use super::{Side, Signal, Strategy, Tf, View};
 use market::{ny_minute, weekday, Market, Sig, DAY};

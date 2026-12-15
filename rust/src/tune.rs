@@ -21,26 +21,26 @@ type R<T> = Result<T, String>;
 
 const MAX_PASSES: usize = 4;
 const MIN_GAIN: f64 = 0.005;
-const MIN_TRADES: usize = 30;
-const MIN_YEAR_TRADES: usize = 10;
-const PLATEAU: f64 = 0.8;
-const P_MAX: f64 = 0.05;
-const BH_Q: f64 = 0.10;
-const MAX_BEST_LOSES: f64 = 0.5;
+pub(crate) const MIN_TRADES: usize = 30;
+pub(crate) const MIN_YEAR_TRADES: usize = 10;
+pub(crate) const PLATEAU: f64 = 0.8;
+pub(crate) const P_MAX: f64 = 0.05;
+pub(crate) const BH_Q: f64 = 0.10;
+pub(crate) const MAX_BEST_LOSES: f64 = 0.5;
 const CPCV_GROUPS: usize = 6;
 const CPCV_TEST_GROUPS: usize = 2;
 const N_PERMUTATIONS: usize = 1000;
 const PBO_PARTS: usize = 16;
-const TRAIN_MONTHS: i32 = 24;
-const TEST_MONTHS: i32 = 6;
-const COST_STRESS: &str = "1.5";
-const NS: i64 = 1_000_000_000;
+pub(crate) const TRAIN_MONTHS: i32 = 24;
+pub(crate) const TEST_MONTHS: i32 = 6;
+pub(crate) const COST_STRESS: &str = "1.5";
+pub(crate) const NS: i64 = 1_000_000_000;
 
 /// A setting: (parameter, value) in the strategy's own order.
 pub type Setting = Vec<(String, f64)>;
 
 /// One saved simulation: entry and exit in nanoseconds (UTC), return and stressed return in % of the capital.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Trades {
     pub entry: Vec<i64>,
     pub exit: Vec<i64>,
@@ -49,11 +49,11 @@ pub struct Trades {
 }
 
 impl Trades {
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.ret.len()
     }
 
-    fn keep(&self, mask: &[bool]) -> Trades {
+    pub(crate) fn keep(&self, mask: &[bool]) -> Trades {
         let mut out = Trades::default();
         for i in (0..self.len()).filter(|&i| mask[i]) {
             out.entry.push(self.entry[i]);
@@ -64,7 +64,7 @@ impl Trades {
         out
     }
 
-    fn extend(&mut self, o: &Trades) {
+    pub(crate) fn extend(&mut self, o: &Trades) {
         self.entry.extend(&o.entry);
         self.exit.extend(&o.exit);
         self.ret.extend(&o.ret);
@@ -168,20 +168,20 @@ fn setting_json(s: &Setting) -> Value {
 }
 
 /// `param_search._r`: round(x, 5), None when not finite.
-fn r5(x: f64) -> Value {
+pub(crate) fn r5(x: f64) -> Value {
     if x.is_finite() { json!(pyfloat::round(x, 5)) } else { Value::Null }
 }
 
-fn r5_str(x: f64) -> String {
+pub(crate) fn r5_str(x: f64) -> String {
     if x.is_finite() { pyfloat::repr(pyfloat::round(x, 5)) } else { "None".into() }
 }
 
-fn mean(x: &[f64]) -> f64 {
+pub(crate) fn mean(x: &[f64]) -> f64 {
     if x.is_empty() { f64::NAN } else { np_mean(x) }
 }
 
 /// `param_search._p`: the validator's bootstrap share as (hits + 1) / (draws + 1).
-fn p_value(returns: &[f64]) -> f64 {
+pub(crate) fn p_value(returns: &[f64]) -> f64 {
     if returns.len() < 2 {
         return 1.0;
     }
@@ -191,14 +191,14 @@ fn p_value(returns: &[f64]) -> f64 {
 
 /// pandas' grouped sum and mean (cython group_sum / group_mean): Kahan-compensated, in row order.
 #[derive(Default, Clone, Copy)]
-struct Kahan {
-    sum: f64,
+pub(crate) struct Kahan {
+    pub(crate) sum: f64,
     comp: f64,
-    n: usize,
+    pub(crate) n: usize,
 }
 
 impl Kahan {
-    fn add(&mut self, x: f64) {
+    pub(crate) fn add(&mut self, x: f64) {
         self.n += 1;
         let y = x - self.comp;
         let t = self.sum + y;
@@ -210,16 +210,16 @@ impl Kahan {
     }
 }
 
-fn parse_ns(iso: &str) -> R<i64> {
+pub(crate) fn parse_ns(iso: &str) -> R<i64> {
     let t = chrono::DateTime::parse_from_rfc3339(iso).map_err(|e| format!("{iso}: {e}"))?;
     Ok(t.timestamp() * NS + t.timestamp_subsec_nanos() as i64)
 }
 
-fn naive(ns: i64) -> NaiveDateTime {
+pub(crate) fn naive(ns: i64) -> NaiveDateTime {
     clock::naive(ns.div_euclid(NS))
 }
 
-fn ns_of(t: NaiveDateTime) -> i64 {
+pub(crate) fn ns_of(t: NaiveDateTime) -> i64 {
     t.and_utc().timestamp() * NS
 }
 
@@ -502,7 +502,16 @@ pub fn run_unit(unit: &mut Unit) -> R<Value> {
         }
         if reasons.is_empty() {
             let held = (0..tried.len()).map(|i| tried.exit[i] - tried.entry[i]).max().unwrap_or(0);
-            let folds = cpcv(&mut s, &own, start, hold, held)?;
+            let folds = cpcv(
+                &mut |train| {
+                    let chosen = s.descend(&own, train)?;
+                    let fp = s.evaluate(&chosen)?;
+                    Ok(s.trades(&fp).clone())
+                },
+                start,
+                hold,
+                held,
+            )?;
             let (n, good) = (folds["paths"].as_array().unwrap().len(), folds["profitable"].as_u64().unwrap());
             details.insert("cpcv".into(), folds);
             if good as usize != n {
@@ -543,7 +552,7 @@ pub fn run_unit(unit: &mut Unit) -> R<Value> {
 }
 
 /// `param_search.pbo`: compute_pbo of the settings on their weekly returns (exit week, Monday to Sunday, UTC).
-fn pbo(tried: &Trades, config: &[usize], n_configs: usize) -> Value {
+pub(crate) fn pbo(tried: &Trades, config: &[usize], n_configs: usize) -> Value {
     if tried.len() == 0 {
         return json!({"pbo": null, "best_loses_out_of_sample": null});
     }
@@ -560,7 +569,10 @@ fn pbo(tried: &Trades, config: &[usize], n_configs: usize) -> Value {
 }
 
 /// `param_search.cpcv`: the setting choice replayed on every purged, embargoed CPCV split of start..holdout.
-fn cpcv(s: &mut Search<'_, '_>, own: &Setting, start: i64, hold: i64, embargo: i64) -> R<Value> {
+/// pick(train) gives the trades of the setting chosen on the trades train keeps (nanoseconds throughout).
+pub(crate) type Train<'t> = &'t dyn Fn(&Trades) -> Vec<bool>;
+
+pub(crate) fn cpcv(pick: &mut dyn FnMut(Train) -> R<Trades>, start: i64, hold: i64, embargo: i64) -> R<Value> {
     // np.linspace(start.value, HOLDOUT_START.value, 7).astype("int64")
     let (a, b) = (start as f64, hold as f64);
     let step = (b - a) / CPCV_GROUPS as f64;
@@ -601,10 +613,8 @@ fn cpcv(s: &mut Search<'_, '_>, own: &Setting, start: i64, hold: i64, embargo: i
                 })
                 .collect()
         };
-        let chosen = s.descend(own, &train)?;
-        let fp = s.evaluate(&chosen)?;
+        let t = pick(&train)?;
         for &g in &test {
-            let t = s.trades(&fp);
             let mask: Vec<bool> = (0..t.len()).map(|i| t.entry[i] >= edges[g] && t.entry[i] < edges[g + 1]).collect();
             let part = t.keep(&mask);
             paths[seen_g[g]].extend(&part);
@@ -659,24 +669,18 @@ impl Bars {
     /// The setting's trades on the symbol before HOLDOUT_START as tune.trades() saves them: symbol, entry, exit,
     /// return % of the capital, and the same with spread, slippage and commission x1.5 (param_search._row).
     pub fn rows(&mut self, name: &str, symbol: &str, setting: &[(String, f64)], costs: &crate::costs::CostData) -> R<Vec<Value>> {
-        let trades = self.trades(name, symbol, setting, costs)?;
-        let spec = crate::costs::execution(symbol);
-        Ok(trades
-            .iter()
-            .map(|t| {
-                let extra = (COST_STRESS_X - 1.0) * t.lot_size
-                    * ((spec.spread_pips + spec.slippage_pips) * spec.pip_value_per_lot
-                        + crate::costs::commission_per_lot(symbol, t.entry_price));
-                json!([symbol, t.entry_time, t.exit_time, t.return_pct,
-                       (t.pnl - extra) / crate::sim::INITIAL_CAPITAL * 100.0])
-            })
-            .collect())
+        Ok(rows(symbol, &self.trades(name, symbol, setting, costs)?))
     }
 
     /// The setting's simulated trades on the symbol before HOLDOUT_START.
     pub fn trades(&mut self, name: &str, symbol: &str, setting: &[(String, f64)], costs: &crate::costs::CostData)
         -> R<Vec<crate::sim::Trade>> {
-        let mut strategy = crate::strategies::create_tuned(name, symbol, setting)?;
+        self.run(crate::strategies::create_tuned(name, symbol, setting)?, symbol, costs)
+    }
+
+    /// A strategy's simulated trades on the symbol before HOLDOUT_START.
+    pub fn run(&mut self, mut strategy: Box<dyn crate::strategies::Strategy>, symbol: &str, costs: &crate::costs::CostData)
+        -> R<Vec<crate::sim::Trade>> {
         self.load(symbol)?;
         let tfs = strategy.frames().to_vec();
         for &tf in &tfs {
@@ -695,6 +699,21 @@ impl Bars {
         let market = crate::sim::Market { symbol, m15: &self.m15[symbol], frames, others, m1: &self.m1[symbol], costs };
         Ok(crate::sim::Simulator::new(&market, strategy.as_mut()).run(0))
     }
+}
+
+/// `param_search._row` of each trade: symbol, entry, exit, return % of the capital, and the same with spread,
+/// slippage and commission x1.5.
+pub fn rows(symbol: &str, trades: &[crate::sim::Trade]) -> Vec<Value> {
+    let spec = crate::costs::execution(symbol);
+    trades
+        .iter()
+        .map(|t| {
+            let extra = (COST_STRESS_X - 1.0) * t.lot_size
+                * ((spec.spread_pips + spec.slippage_pips) * spec.pip_value_per_lot
+                    + crate::costs::commission_per_lot(symbol, t.entry_price));
+            json!([symbol, t.entry_time, t.exit_time, t.return_pct, (t.pnl - extra) / crate::sim::INITIAL_CAPITAL * 100.0])
+        })
+        .collect()
 }
 
 const COST_STRESS_X: f64 = 1.5;

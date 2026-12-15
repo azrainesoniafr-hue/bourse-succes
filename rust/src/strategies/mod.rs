@@ -13,6 +13,7 @@ pub mod ichimoku_xau_h1;
 pub mod ict_killzone_judas;
 pub mod juan_swing_fib;
 pub mod killzone_ob;
+pub mod lab;
 pub mod liquidity_sweep;
 pub mod london_breakout_xau;
 pub mod macro_news_sniper;

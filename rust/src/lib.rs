@@ -9,6 +9,7 @@ pub mod costs;
 pub mod daily_check;
 pub mod data;
 pub mod indicators;
+pub mod lab_search;
 pub mod live;
 pub mod normal;
 pub mod nprandom;
