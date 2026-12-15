@@ -1,0 +1,2 @@
+# shell scripts run in Linux containers: a CRLF checkout (core.autocrlf) breaks sh
+*.sh text eol=lf
