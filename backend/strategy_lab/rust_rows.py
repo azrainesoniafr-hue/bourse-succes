@@ -22,6 +22,9 @@ from strategy_validation.rust_shadow import BACKEND_DIR, BOTCORE
 logger = logging.getLogger("strategy_lab.rust_rows")
 
 ENGINE_KEY = "lab_engine"
+# A lane's botcore rows server holds one symbol's bars besides the Python child: 0.7-1.4 GB measured (2026-12-15
+# OOM kills, MOMENTUM's basket the most); lanes counted without it filled Docker's 10 GB with 9 lanes.
+LANE_BYTES = 1.4e9
 CHECK_KEY = "lab_python_check_last"
 CHECK_EVERY = 20    # Python again on one file in 20: 5 % of the Python lab's time
 CHECK_LOG = Path(__file__).with_name("runs") / "rust_check.jsonl"

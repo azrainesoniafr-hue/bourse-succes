@@ -158,7 +158,12 @@ def test_shadow_pass(shadow):
 
 def _engine(monkeypatch, ran):
     import database.repositories.validation_repository as vr
-    from strategy_validation import validation_engine as ve, validator
+    from strategy_validation import rust_reports, validation_engine as ve, validator
+
+    async def no_reports_check(db):   # tests/test_rust_engines_shadow.py has its own
+        return None
+
+    monkeypatch.setattr(rust_reports, "python_check", no_reports_check)
 
     class Repo:
         def __init__(self, db):

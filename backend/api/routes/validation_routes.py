@@ -31,6 +31,7 @@ from strategy_validation.forward_test import forward_report
 from strategy_validation.optimizer import benjamini_hochberg
 from strategy_validation.performance_calculator import compute_pbo
 from strategy_validation.portfolio import portfolio_report
+from strategy_validation import rust_reports
 
 logger = get_logger("validation_routes")
 router = APIRouter(prefix="/strategy-validation", tags=["Strategy Validation"])
@@ -136,7 +137,8 @@ async def get_status():
 async def get_forward_test(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
     if db is None:
         raise HTTPException(status_code=503, detail="Database not available")
-    return await forward_report(db)
+    rust = await rust_reports.report(db, "forward")
+    return rust if rust is not None else await forward_report(db)
 
 
 # ── GET /pbo ─────────────────────────────────────────────────────────────────
@@ -145,6 +147,9 @@ async def get_forward_test(db: Optional[AsyncIOMotorDatabase] = Depends(get_data
 async def get_pbo(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
     if db is None:
         raise HTTPException(status_code=503, detail="Database not available")
+    rust = await rust_reports.report(db, "pbo")
+    if rust is not None:
+        return rust
     rows = await ValidationRepository(db).get_weekly_returns()
     weeks = sorted({week for row in rows for week in row})
     matrix = np.array([[row.get(week, 0.0) for row in rows] for week in weeks]).reshape(len(weeks), len(rows))
@@ -157,7 +162,8 @@ async def get_pbo(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
 async def get_portfolio(db: Optional[AsyncIOMotorDatabase] = Depends(get_database)):
     if db is None:
         raise HTTPException(status_code=503, detail="Database not available")
-    return await portfolio_report(db)
+    rust = await rust_reports.report(db, "portfolio")
+    return rust if rust is not None else await portfolio_report(db)
 
 
 # ── GET /results ─────────────────────────────────────────────────────────────

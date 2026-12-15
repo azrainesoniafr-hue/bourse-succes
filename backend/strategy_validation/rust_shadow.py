@@ -48,14 +48,15 @@ SKIP = {"validated_at", "leaderboard_rank"}   # the clock, and the rank the lead
 MAX_LISTED = 20
 
 
-async def engine_mode(db, key: str = ENGINE_KEY) -> str:
-    """run_state `key`'s {"mode"}: the validation's (ENGINE_KEY), the lab's, the Backtest page's."""
+async def engine_mode(db, key: str = ENGINE_KEY, default: str = DEFAULT_MODE, modes=MODES) -> str:
+    """run_state `key`'s {"mode"}: the validation's (ENGINE_KEY), the lab's, the Backtest page's; paper, live and
+    the daily check have only "python" and "shadow" (default)."""
     try:
-        mode = (await run_state.load(db, key) or {}).get("mode", DEFAULT_MODE)
+        mode = (await run_state.load(db, key) or {}).get("mode", default)
     except Exception as exc:
         logger.warning(f"[Engine] {key} not read ({exc!r}): python")
         return "python"
-    if mode not in MODES:
+    if mode not in modes:
         logger.warning(f"[Engine] unknown {key} {mode!r}: python")
         return "python"
     if mode != "python" and not BOTCORE.is_file():
@@ -133,13 +134,14 @@ async def backtest_check(db, since: Optional[str] = None) -> Optional[Dict[str, 
     return summary
 
 
-async def _botcore(args: List[str], timeout: float) -> Dict[str, Any]:
+async def _botcore(args: List[str], timeout: float, stdin: Optional[bytes] = None) -> Dict[str, Any]:
     # like the Python lanes: short of memory, the kernel kills this process, not MongoDB or the backend
     proc = await asyncio.create_subprocess_exec(
         "sh", "-c", 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$0" "$@"', str(BOTCORE), *args,
+        stdin=asyncio.subprocess.PIPE if stdin is not None else None,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+        out, err = await asyncio.wait_for(proc.communicate(stdin), timeout)
     except BaseException as exc:   # timeout, or the run cancelled by a shutdown
         if proc.returncode is None:
             proc.kill()

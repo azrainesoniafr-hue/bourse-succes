@@ -9,6 +9,7 @@ FIX 3: Volatility Regime Filter — passes H4 data to risk_manager for
 from typing import List, Dict, Any, Optional, Set
 from datetime import datetime, timezone
 import asyncio
+import time
 import aiohttp
 import sys, os
 import math
@@ -268,6 +269,8 @@ class LiveTradingEngine:
                 raise RuntimeError(self._last_status_message or "Order arming refused")
 
             # Start trading loop
+            self._start_args = {"strategies": list(strategies), "symbols": list(symbols),   # for the Rust shadow
+                                "risk_per_trade": risk_per_trade, "assignments": assignments}
             self._is_running = True
             self._trading_task = asyncio.create_task(self._trading_loop())
             
@@ -301,6 +304,11 @@ class LiveTradingEngine:
         
         # Stop trading loop
         self._is_running = False
+        try:
+            from trading.rust_live import shadow as rust_shadow
+            await rust_shadow.stop()
+        except Exception as e:
+            logger.debug(f"Rust live shadow not stopped: {e!r}")
         
         if self._trading_task:
             self._trading_task.cancel()
@@ -516,6 +524,7 @@ class LiveTradingEngine:
                 logger.warning(f"Initial calendar fetch failed: {e}")
         
         while self._is_running:
+            started = time.time()
             try:
                 # Arming expires on the bridge: if this loop dies, orders stop by themselves.
                 await self._set_order_arming(True)
@@ -540,7 +549,13 @@ class LiveTradingEngine:
                 
                 # Monitor existing positions
                 await self._monitor_positions()
-                
+
+                try:   # the same cycle again in Rust, a shadow that sends no order (trading/rust_live.py)
+                    from trading.rust_live import shadow as rust_shadow
+                    rust_shadow.cycle_done(self, started)
+                except Exception as e:
+                    logger.debug(f"Rust live shadow not told: {e!r}")
+
                 # Wait before next iteration
                 await asyncio.sleep(self.check_interval)
                 
@@ -1361,6 +1376,11 @@ class LiveTradingEngine:
                 rates = await self.mt5_conn.mt5.copy_rates_from_pos(symbol, timeframe, 0, n_bars)
             else:
                 rates = self.mt5_conn.mt5.copy_rates_from_pos(symbol, timeframe, 0, n_bars)
+            try:   # the Rust shadow's same cycle reads these bars, not the bridge again
+                from trading.rust_live import shadow as rust_shadow
+                rust_shadow.seen(("copy_rates_from_pos", symbol, timeframe, 0, n_bars), rates)
+            except Exception:
+                pass
             
             if rates is None or len(rates) == 0:
                 logger.warning(f"No market data for {symbol} (tf={timeframe})")

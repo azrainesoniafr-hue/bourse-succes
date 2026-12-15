@@ -46,25 +46,10 @@ fn main() {
     };
     let now = reports::epoch_micros(context["now"].as_str().unwrap());
     let started = Instant::now();
-    let mut out = Map::new();
-
-    let weekly = load(dir, "weekly");
-    let weeks: Vec<&Map<String, Value>> = weekly.iter().map(|d| d["weekly_returns"].as_object().expect("weekly_returns")).collect();
-    out.insert("pbo".into(), reports::compute_pbo(&reports::pbo_matrix(&weeks), weeks.len(), 16));
-
-    let mut docs = load(dir, "results");
-    out.insert("optimizer_summary".into(), reports::optimizer_bh(&load(dir, "bh_rows"), &mut docs));
-    let marks: Vec<Value> = docs
-        .iter()
-        .map(|d| d.get("optimizer").and_then(Value::as_object).and_then(|o| o.get("bh_survives")).cloned().unwrap_or(Value::Null))
-        .collect();
-    out.insert("bh_marks".into(), json!(marks));
-
+    let names = ["weekly", "bh_rows", "results", "accounts", "fwd_trades", "rpt", "outcomes", "excursions", "portfolio"];
+    let files: Map<String, Value> = names.iter().map(|n| (n.to_string(), Value::Array(load(dir, n)))).collect();
+    let mut out = reports::page(&files, &reg, now);
     let (accounts, trades, rpt) = (load(dir, "accounts"), load(dir, "fwd_trades"), load(dir, "rpt"));
-    out.insert("forward".into(),
-               reports::forward_report(&accounts, &trades, &rpt, &load(dir, "outcomes"), &load(dir, "excursions"), &reg, now));
-    out.insert("portfolio".into(), reports::portfolio_report(&load(dir, "portfolio"), reg.n_validation_trials));
-    out.insert("best_per_symbol".into(), reports::load_best_per_symbol(&rpt, &reg));
     let mut approved = rpt.clone();
     for v in approved.iter_mut() {
         if !v.get("tests").is_some_and(Value::is_object) {

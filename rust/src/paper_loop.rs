@@ -17,7 +17,7 @@ use crate::clock;
 use crate::costs::CostData;
 use crate::data::{self, Bars, Frame};
 use crate::indicators::{com_from_alpha, rsi};
-use crate::live::{fnv, num, opt, slice, Series, Tape};
+use crate::live::{bars_of, fnv, num, opt, slice, Series, Tape};
 use crate::paper;
 use crate::pyfloat;
 use crate::reports;
@@ -283,7 +283,11 @@ impl<'c> Engine<'c> {
             if !self.cycle()? {
                 self.counts.aborted += 1; // "[PAPER] Monitor loop error": the rest of the cycle is skipped
             }
-            let e = self.tape.take()?;
+            let e = match self.tape.next_event()? {
+                Some(e) => e,
+                None if self.tape.is_pipe() => return Ok(()), // the bot stopped the run
+                None => return Err("the tape ends here, Rust goes on".into()),
+            };
             if e["k"] != "sleep" || e["asked"].as_i64() != Some(self.poll) {
                 return Err(format!("Rust sleeps {} s, the tape has {e}", self.poll));
             }
@@ -328,14 +332,20 @@ impl<'c> Engine<'c> {
         if res.is_null() {
             return Ok(None);
         }
-        if !self.series.contains_key(symbol) {
-            let m1 = data::load_m1(&self.data_dir, symbol)?;
-            self.series.insert(symbol.to_string(), Series::new(m1));
-        }
-        let bars = self.series.get_mut(symbol).unwrap().rates(secs, start.max(0) as usize, count.max(0) as usize, server(self.now));
-        if res["n"].as_u64() != Some(bars.len() as u64) || res["fnv"].as_str() != Some(fnv(&bars).as_str()) {
-            return Err(format!("{symbol} tf {code} from {start} at {}: Rust has {} bars {}, Python {res}", self.now(), bars.len(), fnv(&bars)));
-        }
+        let bars = match bars_of(&res) {
+            Some(b) => b?, // pipe mode: the bridge's own bars
+            None => {
+                if !self.series.contains_key(symbol) {
+                    let m1 = data::load_m1(&self.data_dir, symbol)?;
+                    self.series.insert(symbol.to_string(), Series::new(m1));
+                }
+                let bars = self.series.get_mut(symbol).unwrap().rates(secs, start.max(0) as usize, count.max(0) as usize, server(self.now));
+                if res["n"].as_u64() != Some(bars.len() as u64) || res["fnv"].as_str() != Some(fnv(&bars).as_str()) {
+                    return Err(format!("{symbol} tf {code} from {start} at {}: Rust has {} bars {}, Python {res}", self.now(), bars.len(), fnv(&bars)));
+                }
+                bars
+            }
+        };
         let n = bars.len();
         Ok(match n {
             0 => None,
@@ -361,22 +371,7 @@ impl<'c> Engine<'c> {
         if pages.is_empty() {
             return Ok(None);
         }
-        let mut all = Bars::default();
-        for p in pages.iter().rev() {
-            for i in 0..p.len() {
-                // shortcut: pandas' sort_index and keep-last dedup are only replayed for pages that are already in
-                // order without repeats, which the bridge's paging gives; a repeat stops the replay.
-                if all.t.last().is_some_and(|&last| p.t[i] <= last) {
-                    return Err(format!("{symbol}: pages overlap or out of order at {}", p.t[i]));
-                }
-                all.t.push(p.t[i]);
-                all.open.push(p.open[i]);
-                all.high.push(p.high[i]);
-                all.low.push(p.low[i]);
-                all.close.push(p.close[i]);
-                all.volume.push(p.volume[i]);
-            }
-        }
+        let all = join_pages(&pages);
         let n = all.len();
         let keep = if count == 0 { n } else { (count.max(0) as usize).min(n) };
         Ok(Some(if keep == n { all } else { tail(&all, keep) }))
@@ -516,10 +511,17 @@ impl<'c> Engine<'c> {
         }
         let mut prices: HashMap<String, (f64, f64)> = HashMap::new();
         while !want.is_empty() {
-            let next = self.tape.peek()?.cloned().ok_or("the tape ends before a tick")?;
-            let sym = next["args"][0].as_str().unwrap_or("").to_string();
-            let Some(k) = want.iter().position(|w| *w == sym).filter(|_| next["fn"] == "symbol_info_tick") else {
-                return Err(format!("Rust asks ticks of {want:?}, the tape has {next}"));
+            let sym = if self.tape.is_pipe() {
+                want[0].clone() // pipe mode: no order to follow
+            } else {
+                let next = self.tape.peek()?.cloned().ok_or("the tape ends before a tick")?;
+                if next["fn"] != "symbol_info_tick" {
+                    return Err(format!("Rust asks ticks of {want:?}, the tape has {next}"));
+                }
+                next["args"][0].as_str().unwrap_or("").to_string()
+            };
+            let Some(k) = want.iter().position(|w| *w == sym) else {
+                return Err(format!("Rust asks ticks of {want:?}, the tape has a tick of {sym}"));
             };
             want.swap_remove(k);
             if let Some(t) = self.get_tick(&sym, 3)? {
@@ -1297,4 +1299,57 @@ fn open_notice(pos: &Value, balance: f64) -> String {
         pyfloat::repr(f(pos, "volume")),
         pos["ticket"],
     )
+}
+
+/// `_get_candles_long`'s join of its pages (newest first).
+fn join_pages(pages: &[Bars]) -> Bars {
+    // pd.concat(pages[::-1]).sort_index(), then keep="last" on repeated times. A bar formed between two requests
+    // shifts the pages by one: the older page's newest bar is the newer page's oldest. The concat is then still
+    // monotonic, so pandas keeps the order and the later copy. shortcut: pages out of order get a stable sort here
+    // where pandas' quicksort is not stable; the copies of one closed bar are the same bar, so only differing
+    // copies of one time could differ, which the bridge's paging never gave.
+    let mut rows: Vec<(usize, usize)> = pages.iter().enumerate().rev().flat_map(|(k, p)| (0..p.len()).map(move |i| (k, i))).collect();
+    rows.sort_by_key(|&(k, i)| pages[k].t[i]);
+    let mut all = Bars::default();
+    for (j, &(k, i)) in rows.iter().enumerate() {
+        let p = &pages[k];
+        if rows.get(j + 1).is_some_and(|&(k2, i2)| pages[k2].t[i2] == p.t[i]) {
+            continue; // keep="last"
+        }
+        all.t.push(p.t[i]);
+        all.open.push(p.open[i]);
+        all.high.push(p.high[i]);
+        all.low.push(p.low[i]);
+        all.close.push(p.close[i]);
+        all.volume.push(p.volume[i]);
+    }
+    all
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    fn page(t: &[i64], c: &[f64]) -> Bars {
+        let mut b = Bars::default();
+        for (&t, &c) in t.iter().zip(c) {
+            b.t.push(t);
+            b.open.push(c);
+            b.high.push(c);
+            b.low.push(c);
+            b.close.push(c);
+            b.volume.push(1.0);
+        }
+        b
+    }
+
+    #[test]
+    fn a_bar_formed_between_two_pages_keeps_the_newer_copy() {
+        // newest page first, as fetched; the older page's newest bar (3) is the newer page's oldest
+        let all = join_pages(&[page(&[3, 4, 5], &[30.0, 4.0, 5.0]), page(&[1, 2, 3], &[1.0, 2.0, 3.0])]);
+        assert_eq!(all.t, vec![1, 2, 3, 4, 5]);
+        assert_eq!(all.close, vec![1.0, 2.0, 30.0, 4.0, 5.0]); // pandas: concat, no sort (monotonic), keep="last"
+        let plain = join_pages(&[page(&[3, 4], &[3.0, 4.0]), page(&[1, 2], &[1.0, 2.0])]);
+        assert_eq!(plain.t, vec![1, 2, 3, 4]);
+    }
 }

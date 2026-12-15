@@ -16,6 +16,24 @@
 //! botcore backtest <BacktestConfig JSON> <backtest-data dir> <backend dir>
 //!     The Backtest page's BacktestEngine.run_backtest: BacktestResult.to_dict() without id, job_id and created_at
 //!     on stdout; a config with strategy parameters is refused (exit 1), Python runs it then.
+//!
+//! botcore paper-loop <backtest-data dir> <backend dir>
+//!     The paper monitor's loop (botcore::paper_loop) on the bot's real edges, in pipe mode (botcore::live::Tape::pipe):
+//!     the first stdin line is the header {"start", "end", "poll", "forward_start", "telegram": true}; then every
+//!     question goes out on stdout as one JSON line and its answer comes back on stdin, until the bot answers
+//!     {"k": "end"} to a {"k": "next"}. Exit 1 with the reason on stderr when the engine stops on an error.
+//!
+//! botcore live-loop <backtest-data dir> <backend dir>
+//!     The live engine (botcore::live) the same way; the header is py_live.py's (start, end, check_interval,
+//!     dry_run, rules, symbols, max_positions), and after each sleep the bot answers {"k": "clock", "now": epoch}.
+//!
+//! botcore reports
+//!     The validation page's reports (botcore::reports::page): stdin holds {"context": py_reports.py's context.json,
+//!     "files": {query name: documents}} as research/rust_port/reports_dump.sh reads them; stdout the reports.
+//!
+//! botcore daily-check <backend dir>
+//!     The daily check (botcore::daily_check) the same way; the header is py_daily.py's (ftmo_initial_capital,
+//!     telegram_chat_id, frozen, fingerprints), each {"k": "next"} is answered with a case or the end.
 
 use botcore::costs::CostData;
 use botcore::data::{self, Frame};
@@ -31,9 +49,17 @@ fn main() {
         Some("validate") if args.len() == 7 => validate(&args[2], &args[3], &args[4], Path::new(&args[5]), Path::new(&args[6])),
         Some("rows") if args.len() == 5 => rows_server(Path::new(&args[2]), Path::new(&args[3]), &args[4]),
         Some("backtest") if args.len() == 5 => backtest(&args[2], Path::new(&args[3]), Path::new(&args[4])),
+        Some("paper-loop") if args.len() == 4 => paper_loop(Path::new(&args[2]), Path::new(&args[3])),
+        Some("live-loop") if args.len() == 4 => live_loop(Path::new(&args[2]), Path::new(&args[3])),
+        Some("daily-check") if args.len() == 3 => daily_check(Path::new(&args[2])),
+        Some("reports") if args.len() == 2 => reports(),
         _ => fail("usage: botcore validate <STRATEGY> <SYMBOL> <N_TRIALS> <backtest-data dir> <backend dir>\n       \
                    botcore rows <backtest-data dir> <backend dir> <HOLDOUT_START>\n       \
-                   botcore backtest <BacktestConfig JSON> <backtest-data dir> <backend dir>"),
+                   botcore backtest <BacktestConfig JSON> <backtest-data dir> <backend dir>\n       \
+                   botcore paper-loop <backtest-data dir> <backend dir>\n       \
+                   botcore live-loop <backtest-data dir> <backend dir>\n       \
+                   botcore daily-check <backend dir>\n       \
+                   botcore reports"),
     }
 }
 
@@ -68,6 +94,70 @@ fn validate(name: &str, symbol: &str, n_trials: &str, data_dir: &Path, backend_d
     out["error"] = serde_json::Value::Null;
     println!("{out}");
     eprintln!("botcore validate {name} {symbol}: {:.2}s, peak memory {} MB", started.elapsed().as_secs_f64(), peak_mb());
+}
+
+fn reports() {
+    let input: serde_json::Value = serde_json::from_reader(std::io::stdin().lock()).unwrap_or_else(|e| fail(&format!("input: {e}")));
+    let c = &input["context"];
+    let object = |k: &str| c[k].as_object().cloned().unwrap_or_default();
+    let reg = botcore::reports::Registry {
+        frozen: object("frozen"),
+        fingerprints: object("fingerprints"),
+        available: c["available"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect(),
+        n_validation_trials: c["n_validation_trials"].as_u64().unwrap_or_else(|| fail("context n_validation_trials")),
+    };
+    let now = botcore::reports::epoch_micros(c["now"].as_str().unwrap_or_else(|| fail("context now")));
+    let files = input["files"].as_object().cloned().unwrap_or_else(|| fail("files"));
+    let out = botcore::reports::page(&files, &reg, now);
+    println!("{}", serde_json::Value::Object(out));
+}
+
+/// Pipe mode: the header on stdin's first line, then the questions on stdout and the answers on stdin.
+fn pipe_tape() -> botcore::live::Tape {
+    use std::io::BufRead;
+    let mut input = std::io::BufReader::new(std::io::stdin());
+    let mut line = String::new();
+    input.read_line(&mut line).unwrap_or_else(|e| fail(&e.to_string()));
+    let header: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|e| fail(&format!("header: {e}")));
+    let pipe = botcore::live::Pipe { input: Box::new(input), output: Box::new(std::io::BufWriter::new(std::io::stdout())) };
+    botcore::live::Tape::pipe(header, pipe)
+}
+
+fn daily_check(backend_dir: &Path) {
+    let costs = CostData::load(backend_dir).unwrap_or_else(|e| fail(&e));
+    let mut tape = pipe_tape();
+    let h = tape.header.clone();
+    let object = |k: &str| h[k].as_object().cloned().unwrap_or_default();
+    // only the freeze manifest and the fingerprints matter to forward_report
+    let registry = botcore::reports::Registry { frozen: object("frozen"), fingerprints: object("fingerprints"), available: Vec::new(), n_validation_trials: 0 };
+    let setup = botcore::daily_check::Setup {
+        costs: &costs,
+        registry: &registry,
+        ftmo_initial_capital: h["ftmo_initial_capital"].as_f64().unwrap_or_else(|| fail("header ftmo_initial_capital")),
+        telegram_chat_id: h["telegram_chat_id"].clone(),
+    };
+    match botcore::daily_check::replay(&mut tape, &setup) {
+        Ok(n) => eprintln!("botcore daily-check: {n} checks"),
+        Err(e) => fail(&format!("botcore daily-check: {e}")),
+    }
+}
+
+fn live_loop(data_dir: &Path, backend_dir: &Path) {
+    let costs = CostData::load(backend_dir).unwrap_or_else(|e| fail(&e));
+    let mut engine = botcore::live::Engine::new(pipe_tape(), data_dir, &costs).unwrap_or_else(|e| fail(&e));
+    match engine.run() {
+        Ok(()) => eprintln!("botcore live-loop: stopped by the bot at {} after {:?}", engine.now(), engine.counts),
+        Err(e) => fail(&format!("botcore live-loop at {}: {e}", engine.now())),
+    }
+}
+
+fn paper_loop(data_dir: &Path, backend_dir: &Path) {
+    let costs = CostData::load(backend_dir).unwrap_or_else(|e| fail(&e));
+    let mut engine = botcore::paper_loop::Engine::new(pipe_tape(), data_dir, &costs).unwrap_or_else(|e| fail(&e));
+    match engine.run() {
+        Ok(()) => eprintln!("botcore paper-loop: stopped by the bot at {} after {} cycles", engine.now(), engine.counts.cycles),
+        Err(e) => fail(&format!("botcore paper-loop at {}: {e}", engine.now())),
+    }
 }
 
 fn backtest(config: &str, data_dir: &Path, backend_dir: &Path) {

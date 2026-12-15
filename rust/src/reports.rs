@@ -841,3 +841,28 @@ mod tests {
         assert_eq!(benjamini_hochberg(&[0.5, f64::NAN], 0.10), vec![false, false]);
     }
 }
+
+/// Every report of the validation page from what its queries read (research/rust_port/reports_dump.sh's files: weekly,
+/// bh_rows, results, accounts, fwd_trades, rpt, outcomes, excursions, portfolio), at `now` (micros): pbo,
+/// optimizer_summary and bh_marks (the results' marks, in their order), forward, portfolio, best_per_symbol.
+pub fn page(files: &Map<String, Value>, reg: &Registry, now: i64) -> Map<String, Value> {
+    let rows = |k: &str| files.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut out = Map::new();
+    let weekly = rows("weekly");
+    let empty = Map::new();
+    let weeks: Vec<&Map<String, Value>> = weekly.iter().map(|d| d["weekly_returns"].as_object().unwrap_or(&empty)).collect();
+    out.insert("pbo".into(), compute_pbo(&pbo_matrix(&weeks), weeks.len(), 16));
+    let mut docs = rows("results");
+    out.insert("optimizer_summary".into(), optimizer_bh(&rows("bh_rows"), &mut docs));
+    let marks: Vec<Value> = docs
+        .iter()
+        .map(|d| d.get("optimizer").and_then(Value::as_object).and_then(|o| o.get("bh_survives")).cloned().unwrap_or(Value::Null))
+        .collect();
+    out.insert("bh_marks".into(), json!(marks));
+    let rpt = rows("rpt");
+    out.insert("forward".into(),
+               forward_report(&rows("accounts"), &rows("fwd_trades"), &rpt, &rows("outcomes"), &rows("excursions"), reg, now));
+    out.insert("portfolio".into(), portfolio_report(&rows("portfolio"), reg.n_validation_trials));
+    out.insert("best_per_symbol".into(), load_best_per_symbol(&rpt, reg));
+    out
+}

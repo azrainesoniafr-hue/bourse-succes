@@ -133,7 +133,9 @@ async def _search(record: Dict[str, Any], family: List[float], until: datetime, 
     todo = [(s, m) for s in param_search.settings(sheet) for m in sheet["markets"]
             if not param_search.cache_path(record, s, m).exists()]
     _progress["total"] += len(todo)
-    _lanes[:] = [_LabProcess() for _ in range(max(1, min(lane_count(len(sheet["markets"])), len(todo) or 1)))]
+    extra = rust_rows.LANE_BYTES if engine == "rust" else 0.0
+    _lanes[:] = [_LabProcess() for _ in range(max(1, min(lane_count(len(sheet["markets"]), lane_extra=extra),
+                                                        len(todo) or 1)))]
     failed: List[str] = []
 
     async def lane(proc: _LabProcess) -> None:
@@ -201,13 +203,16 @@ async def run_all(db, names: Optional[List[str]] = None, until: Optional[datetim
             await rust_rows.report(db, _progress["started_at"])
 
 
-def tune_lanes(n_symbols: int, cores: Optional[int] = None, available: Optional[int] = None) -> int:
+def tune_lanes(n_symbols: int, cores: Optional[int] = None, available: Optional[int] = None,
+               lane_extra: float = 0.0) -> int:
     """Lanes of a tuning run: a lane holds one symbol's bars at a time, so as many as the free memory holds at the
-    validation's own sizes (lane base + one symbol), one core or more left over."""
+    validation's own sizes (lane base + one symbol, + `lane_extra` for its botcore server), one core or more left
+    over."""
     from strategy_validation import validation_engine as ve
     cores = (os.cpu_count() or 1) if cores is None else cores
     budget = (ve._available_memory() if available is None else available) - ve.MEMORY_RESERVE_BYTES
-    return max(1, min(cores - ve.SPARE_CORES, n_symbols, int(budget // (ve.LANE_BASE_BYTES + ve.LANE_SYMBOL_BYTES))))
+    return max(1, min(cores - ve.SPARE_CORES, n_symbols,
+                      int(budget // (ve.LANE_BASE_BYTES + ve.LANE_SYMBOL_BYTES + lane_extra))))
 
 
 async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_at: Optional[str] = None) -> None:
@@ -240,7 +245,8 @@ async def run_tune(db, names: List[str], disabled_csv: str = "", first_started_a
         _progress["files_at_start"] = sum(len(v) for v in _saved_simulations(force=True).values())
         await _pace_inputs(db)
         _progress["work_started_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        _lanes[:] = [_LabProcess() for _ in range(tune_lanes(len(symbols) or 1))]
+        _lanes[:] = [_LabProcess() for _ in range(
+            tune_lanes(len(symbols) or 1, lane_extra=rust_rows.LANE_BYTES if engine == "rust" else 0.0))]
         finished = asyncio.Event()
 
         async def guard() -> None:

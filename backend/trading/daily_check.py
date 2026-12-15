@@ -474,8 +474,17 @@ async def scheduler_loop(db) -> None:
             target += timedelta(days=1)
         await asyncio.sleep((target - now).total_seconds())
         try:
-            await run(db, notify=True)
+            doc = await run(db, notify=True)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             logger.error(f"[daily check] failed: {e!r}")
+            continue
+        if doc:
+            try:   # the same check in Rust, held against this one (trading/daily_check_rust.py)
+                from trading import daily_check_rust
+                await daily_check_rust.check(db, doc, notify=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"[daily check] Rust check failed: {e!r}")

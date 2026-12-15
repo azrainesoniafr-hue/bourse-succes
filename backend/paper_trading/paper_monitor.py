@@ -140,6 +140,15 @@ def _telegram_message_url() -> Optional[str]:
 # ── Lazy-load post_trade_notifier ─────────────────────────────────────────────
 _backend_dir = Path(__file__).parent.parent
 
+def _rust_seen(key: tuple, answer: Any) -> None:
+    """A bridge answer of this cycle, for the Rust shadow's same cycle (paper_trading/rust_paper.py)."""
+    try:
+        from paper_trading.rust_paper import shadow
+        shadow.seen(key, answer)
+    except Exception:
+        pass
+
+
 def _load_module(name: str, filepath: str):
     try:
         spec = importlib.util.spec_from_file_location(name, filepath)
@@ -292,6 +301,11 @@ class PaperPositionMonitor:
 
     async def stop(self) -> None:
         self._running = False
+        try:
+            from paper_trading.rust_paper import shadow as rust_shadow
+            await rust_shadow.stop()
+        except Exception as e:
+            logger.debug(f"[PAPER] Rust shadow not stopped: {e!r}")
         if self._task and not self._task.done():
             self._task.cancel()
             try:
@@ -308,6 +322,7 @@ class PaperPositionMonitor:
         import time
         logger.info("[PAPER] Monitor loop running")
         while self._running:
+            started = time.time()
             try:
                 await self._check_all_positions()
                 await self._resolve_followed(self._db)
@@ -321,6 +336,11 @@ class PaperPositionMonitor:
 
             except Exception as e:
                 logger.error(f"[PAPER] Monitor loop error: {e}")
+            try:   # the same cycle again in Rust, as a shadow on its own collections (paper_trading/rust_paper.py)
+                from paper_trading.rust_paper import shadow as rust_shadow
+                rust_shadow.cycle_done(self, started)
+            except Exception as e:
+                logger.debug(f"[PAPER] Rust shadow not told: {e!r}")
             await asyncio.sleep(self.POLL_INTERVAL)
         logger.info("[PAPER] Monitor loop exited")
 
@@ -1222,6 +1242,7 @@ class PaperPositionMonitor:
                         rates = await mt5_mod.copy_rates_from_pos(symbol, timeframe, start_pos, count)
                     else:
                         rates = mt5_mod.copy_rates_from_pos(symbol, timeframe, start_pos, count)
+                    _rust_seen(("copy_rates_from_pos", symbol, timeframe, start_pos, count), rates)
                 except Exception as e:
                     logger.warning(f"[PAPER] MT5 candle fetch error {symbol}/tf={timeframe}: {e}")
 
@@ -1983,6 +2004,7 @@ class PaperPositionMonitor:
                 for attempt in range(retries):
                     try:
                         tick = await mt5_mod.symbol_info_tick(symbol)
+                        _rust_seen(("symbol_info_tick", symbol), tick)
                         if tick is None:
                             unanswered = True
                             break

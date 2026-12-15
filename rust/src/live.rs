@@ -27,6 +27,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use std::io::Write;
+
 type R<T> = Result<T, String>;
 
 // ── the tape ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -58,7 +60,15 @@ pub(crate) fn opt(x: Option<f64>) -> Value {
     x.map_or(Value::Null, num)
 }
 
+/// The bot's side of a tape in pipe mode: the engine's questions go out one JSON line each, the answers come back.
+pub struct Pipe {
+    pub input: Box<dyn std::io::BufRead>,
+    pub output: Box<dyn std::io::Write>,
+}
+
 pub struct Tape {
+    /// Pipe mode (production): no file, the bot answers every question as it comes (`Tape::pipe`).
+    pipe: Option<Pipe>,
     dir: PathBuf,
     parts: Vec<String>,
     next_part: usize,
@@ -76,6 +86,7 @@ impl Tape {
         let head: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let parts = head["parts"].as_array().ok_or("tape.json: no parts")?.iter().map(|p| p.as_str().unwrap().to_string()).collect();
         Ok(Tape {
+            pipe: None,
             dir: path.parent().unwrap().to_path_buf(),
             parts,
             next_part: 0,
@@ -86,9 +97,41 @@ impl Tape {
         })
     }
 
+    /// Pipe mode: the engine runs on the bot's real edges. `call` asks {"k": "call", "fn", "args"} and takes the
+    /// answer's "res"; `expect` sends {"k": "emit", "event"} and waits for nothing; the events a replay reads (a
+    /// case, a sleep) are asked with {"k": "next"}, {"k": "end"} closing the run; `call_set` asks in its own order.
+    pub fn pipe(header: Value, pipe: Pipe) -> Tape {
+        Tape { pipe: Some(pipe), dir: PathBuf::new(), parts: Vec::new(), next_part: 0, events: Vec::new().into_iter(),
+               ahead: None, read: 0, header }
+    }
+
+    pub fn is_pipe(&self) -> bool {
+        self.pipe.is_some()
+    }
+
+    fn send(&mut self, msg: &Value) -> R<()> {
+        let p = self.pipe.as_mut().expect("pipe mode");
+        writeln!(p.output, "{msg}").and_then(|_| p.output.flush()).map_err(|e| format!("the bot's pipe: {e}"))
+    }
+
+    fn ask(&mut self, msg: Value) -> R<Value> {
+        self.send(&msg)?;
+        let p = self.pipe.as_mut().expect("pipe mode");
+        let mut line = String::new();
+        if p.input.read_line(&mut line).map_err(|e| format!("the bot's pipe: {e}"))? == 0 {
+            return Err("the bot closed the pipe".into());
+        }
+        self.read += 1;
+        serde_json::from_str(&line).map_err(|e| format!("the bot's answer {line:.200}: {e}"))
+    }
+
     fn next(&mut self) -> R<Option<Value>> {
         if let Some(e) = self.ahead.take() {
             return Ok(Some(e));
+        }
+        if self.is_pipe() {
+            let e = self.ask(json!({"k": "next"}))?;
+            return Ok(if e["k"] == "end" { None } else { Some(e) });
         }
         loop {
             if let Some(e) = self.events.next() {
@@ -110,6 +153,10 @@ impl Tape {
 
     /// One edge call: the tape must hold this call next; its answer.
     pub fn call(&mut self, f: &str, args: Value) -> R<Value> {
+        if self.is_pipe() {
+            let mut a = self.ask(json!({"k": "call", "fn": f, "args": args}))?;
+            return Ok(a["res"].take());
+        }
         let e = self.take()?;
         if e["k"] != "call" || e["fn"] != f || !same(&e["args"], &args) {
             return Err(format!("Rust calls {f}{args}, the tape has {e}"));
@@ -119,6 +166,9 @@ impl Tape {
 
     /// One output of the engine: the tape must hold the same next.
     pub fn expect(&mut self, want: Value) -> R<()> {
+        if self.is_pipe() {
+            return self.send(&json!({"k": "emit", "event": want}));
+        }
         let e = self.take()?;
         if !same(&e, &want) {
             return Err(format!("Rust gives {want}\n   the tape has {e}"));
@@ -129,6 +179,9 @@ impl Tape {
     /// Edge calls Python made in an order Rust cannot know (a set's, which follows the string hash seed): the
     /// tape's next `calls.len()` events, each marked "unordered", matched to the calls by their arguments.
     pub fn call_set(&mut self, f: &str, calls: &[Value]) -> R<Vec<Value>> {
+        if self.is_pipe() {
+            return calls.iter().map(|a| self.call(f, a.clone())).collect();
+        }
         let mut events = (0..calls.len()).map(|_| self.take()).collect::<R<Vec<Value>>>()?;
         calls
             .iter()
@@ -156,6 +209,9 @@ impl Tape {
     }
 
     pub fn at_end(&mut self) -> R<bool> {
+        if self.is_pipe() {
+            return Ok(true);   // the bot ended the run
+        }
         Ok(self.next()?.is_none())
     }
 }
@@ -264,6 +320,27 @@ impl Series {
 }
 
 /// py_live's `fnv`: FNV-1a 64 over time, open, high, low, close, tick_volume of each bar, little-endian.
+/// Pipe mode: the bridge's bars as the bot sends them, {"bars": [[time, open, high, low, close, tick_volume], ...]};
+/// None for a tape's {"n", "fnv"} digest.
+pub(crate) fn bars_of(res: &Value) -> Option<R<Bars>> {
+    let rows = res.get("bars")?.as_array()?;
+    let read = || -> R<Bars> {
+        let mut b = Bars::default();
+        for r in rows {
+            let r = r.as_array().filter(|r| r.len() == 6).ok_or("a bar: [time, open, high, low, close, volume]")?;
+            let x = |i: usize| r[i].as_f64().ok_or_else(|| format!("a bar value: {}", r[i]));
+            b.t.push(r[0].as_i64().ok_or("a bar time")?);
+            b.open.push(x(1)?);
+            b.high.push(x(2)?);
+            b.low.push(x(3)?);
+            b.close.push(x(4)?);
+            b.volume.push(x(5)?);
+        }
+        Ok(b)
+    };
+    Some(read())
+}
+
 pub(crate) fn fnv(b: &Bars) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     let mut eat = |bytes: [u8; 8]| {
@@ -653,6 +730,9 @@ impl<'c> Engine<'c> {
         let h = tape.header.clone();
         let t = |k: &str| paper::parse_iso(h[k].as_str().unwrap()).map(|x| x.0.div_euclid(1_000_000)).ok_or(format!("header {k}"));
         assert!(h["max_positions"].as_i64().unwrap() >= MAX_SIMULTANEOUS, "reports::position_rule holds max_total 3");
+        // risk_manager's risk_state.json when the bot has one (pipe mode); the tapes start without
+        let rs = &h["risk_state"];
+        let strings = |k: &str| rs[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>();
         Ok(Engine {
             costs,
             data_dir: data_dir.to_path_buf(),
@@ -673,13 +753,13 @@ impl<'c> Engine<'c> {
             momentum_month: HashMap::new(),
             shared: Default::default(),
             executed_signals: Vec::new(),
-            state_login: None,
-            day_start_balance: None,
-            day_start_date: None,
-            last_balance: None,
-            high_balance: None,
-            trading_days: Vec::new(),
-            trade_times: Vec::new(),
+            state_login: rs["login"].as_i64(),
+            day_start_balance: rs["day_start_balance"].as_f64(),
+            day_start_date: rs["day_start_date"].as_str().map(str::to_string),
+            last_balance: rs["last_balance"].as_f64(),
+            high_balance: rs["high_balance"].as_f64(),
+            trading_days: strings("trading_days"),
+            trade_times: strings("trades").iter().filter_map(|t| paper::parse_iso(t)).map(|x| x.0.div_euclid(1_000_000)).collect(),
             spec_cache: HashMap::new(),
             calendar: Calendar::default(),
             tape,
@@ -725,6 +805,15 @@ impl<'c> Engine<'c> {
             self.check_signals(&mut active)?;
             self.monitor_positions()?;
             self.tape.expect(json!({"k": "sleep", "s": self.check_interval}))?;
+            if self.tape.is_pipe() {
+                // pipe mode: the bot's clock after its own sleep, or the end of the run
+                match self.tape.next_event()? {
+                    Some(e) if e["k"] == "clock" => self.now = e["now"].as_i64().ok_or("clock without now")?,
+                    Some(e) => return Err(format!("a clock expected, the bot sends {e}")),
+                    None => return Ok(()),
+                }
+                continue;
+            }
             self.now += self.check_interval;
             if self.now > self.end {
                 break;
@@ -757,15 +846,22 @@ impl<'c> Engine<'c> {
         if let Some(m) = cache.get(&(symbol.to_string(), code)) {
             return Ok(m.clone());
         }
-        if !self.series.contains_key(symbol) {
-            let m1 = data::load_m1(&self.data_dir, symbol)?;
-            self.series.insert(symbol.to_string(), Series::new(m1));
-        }
-        let bars = self.series.get_mut(symbol).unwrap().rates(secs, 0, n, server(self.now));
         let res = self.tape.call("copy_rates_from_pos", json!([symbol, code, 0, n]))?;
-        if res["n"].as_u64() != Some(bars.len() as u64) || res["fnv"].as_str() != Some(fnv(&bars).as_str()) {
-            return Err(format!("{symbol} tf {code} at {}: Rust has {} bars {}, Python {res}", self.now(), bars.len(), fnv(&bars)));
-        }
+        let bars = match bars_of(&res) {
+            Some(b) => b?,                          // pipe mode: the bridge's own bars
+            None if res.is_null() => Bars::default(), // pipe mode: the bridge gave nothing
+            None => {
+                if !self.series.contains_key(symbol) {
+                    let m1 = data::load_m1(&self.data_dir, symbol)?;
+                    self.series.insert(symbol.to_string(), Series::new(m1));
+                }
+                let bars = self.series.get_mut(symbol).unwrap().rates(secs, 0, n, server(self.now));
+                if res["n"].as_u64() != Some(bars.len() as u64) || res["fnv"].as_str() != Some(fnv(&bars).as_str()) {
+                    return Err(format!("{symbol} tf {code} at {}: Rust has {} bars {}, Python {res}", self.now(), bars.len(), fnv(&bars)));
+                }
+                bars
+            }
+        };
         let m = (!bars.is_empty()).then(|| {
             let closed = (bars.len() >= 2).then(|| Frame::backtest(slice(&bars, bars.len() - 1)));
             Rc::new(Market { all: bars, closed })
@@ -1076,6 +1172,14 @@ impl<'c> Engine<'c> {
             }
             !gone
         });
+        if self.tape.is_pipe() {
+            mine.sort_by_key(|m| m.0);
+            for (ticket, doc) in &mine {
+                self.tape.expect(json!({"k": "closed", "ticket": ticket, "tracked": doc}))?;
+            }
+            self.counts.closed += mine.len() as u64;
+            return Ok(());
+        }
         let mut theirs = Vec::new();
         for _ in 0..mine.len() {
             let e = self.tape.take()?;

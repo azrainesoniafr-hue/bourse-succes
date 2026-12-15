@@ -65,7 +65,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(ps, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(registry, "TUNE_DIR", tmp_path / "tune")   # the running tuning adds trials meanwhile
     monkeypatch.setattr(job, "_LabProcess", FakeLane)
-    monkeypatch.setattr(job, "lane_count", lambda n: 2)
+    monkeypatch.setattr(job, "lane_count", lambda n, **k: 2)
     monkeypatch.setattr(ValidationEngine, "get_progress", classmethod(lambda cls: {"running": False}))
     monkeypatch.setattr(StrategyValidator, "validate",
                         lambda self, name, symbol, progress_callback=None: {"tests": {"random_entries_p_value": 0.01}})
@@ -146,6 +146,10 @@ def test_tuning_lanes_hold_one_symbol_each_so_more_of_them_fit():
     assert job.tune_lanes(18, cores=16, available=3.7 * gb) == 4   # the night's single lane, four at once
     assert job.tune_lanes(18, cores=16, available=1.2 * gb) == 1
     assert job.tune_lanes(2, cores=16, available=30 * gb) == 2 and job.tune_lanes(18, cores=4, available=30 * gb) == 2
+    # in Rust each lane also holds its botcore rows server: Docker's 10 GB with the backend running gave 9 lanes and
+    # OOM kills on 2026-12-15; counted, 2
+    assert job.tune_lanes(18, cores=16, available=7.2 * gb) == 9
+    assert job.tune_lanes(18, cores=16, available=7.2 * gb, lane_extra=job.rust_rows.LANE_BYTES) == 2
 
 
 def test_a_tuning_run_pauses_for_the_validation_and_loses_no_search(monkeypatch):
@@ -178,7 +182,7 @@ def test_a_tuning_run_pauses_for_the_validation_and_loses_no_search(monkeypatch)
         await real_sleep(0)
 
     monkeypatch.setattr(job, "_LabProcess", TuneLane)
-    monkeypatch.setattr(job, "tune_lanes", lambda n: 2)
+    monkeypatch.setattr(job, "tune_lanes", lambda n, **k: 2)
     monkeypatch.setattr(ve, "SYMBOLS", ["EURUSD", "GBPUSD", "USDJPY"])
     monkeypatch.setattr(tune, "done", lambda n, s: (n, s) in done)
     monkeypatch.setattr(ValidationEngine, "get_progress", classmethod(lambda cls: {"running": state["validating"]}))

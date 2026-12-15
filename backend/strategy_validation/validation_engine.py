@@ -119,13 +119,15 @@ def _available_memory() -> int:
     return available
 
 
-def lane_count(n_symbols: int, cores: Optional[int] = None, available: Optional[int] = None) -> int:
+def lane_count(n_symbols: int, cores: Optional[int] = None, available: Optional[int] = None,
+               lane_extra: float = 0.0) -> int:
     """Lanes for a run: one per core left over, fewer while their memory would not fit in what is free now. Read at
-    the start of each run, with the last run's lanes already stopped: more memory given to Docker, more lanes."""
+    the start of each run, with the last run's lanes already stopped: more memory given to Docker, more lanes.
+    `lane_extra`: what each lane holds besides its Python child (the lab's botcore rows server)."""
     cores = (os.cpu_count() or 1) if cores is None else cores
     budget = (_available_memory() if available is None else available) - MEMORY_RESERVE_BYTES
     n = max(1, min(cores - SPARE_CORES, n_symbols))
-    while n > 1 and n * (LANE_BASE_BYTES + LANE_SYMBOL_BYTES * -(-n_symbols // n)) > budget:
+    while n > 1 and n * (LANE_BASE_BYTES + LANE_SYMBOL_BYTES * -(-n_symbols // n) + lane_extra) > budget:
         n -= 1
     return n
 
@@ -433,6 +435,12 @@ class ValidationEngine:
                         await rust_shadow.backtest_check(db)
                     except Exception as exc:
                         logger.error(f"[Engine] backtest check failed: {exc!r}")
+                    try:   # the validation page's Rust reports
+                        ValidationEngine._progress["current"] = "Python check of the Rust reports"
+                        from strategy_validation import rust_reports
+                        await rust_reports.python_check(db)
+                    except Exception as exc:
+                        logger.error(f"[Engine] reports check failed: {exc!r}")
 
         finally:
             ValidationEngine._progress["running"] = False
