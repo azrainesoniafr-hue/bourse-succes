@@ -1,7 +1,7 @@
 //! JUAN_SWING_FIB (D1 SMA200 bias, H4 swing 61.8 % retracement, H1 sweep, M15 break of structure):
 //! backend/strategies/implementations/juan_swing_fib_strategy.py, line for line, with BaseStrategy's daily cap.
 
-use super::{Daily, Side, Signal, Strategy, Tf, View};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View};
 use crate::clock;
 use crate::indicators::rolling_mean;
 use crate::pyfloat;
@@ -43,9 +43,33 @@ fn swept(high: &[f64], low: &[f64], close: &[f64], level: f64, tol: f64) -> bool
     (first + 1..n).any(|i| (low[i] < level - tol && close[i] > level) || (high[i] > level + tol && close[i] < level))
 }
 
-#[derive(Default)]
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them.
 pub struct JuanSwingFib {
     daily: Daily,
+    fib_zone_tol: f64,
+    fib_entry_level: f64,
+    swing_lb: usize,
+    sma_period: usize,
+    sl_atr_buffer: f64,
+    tp1_extension: f64,
+    min_rr: f64,
+    min_confidence: f64,
+}
+
+impl Default for JuanSwingFib {
+    fn default() -> Self {
+        JuanSwingFib {
+            daily: Daily::default(),
+            fib_zone_tol: FIB_ZONE_TOL,
+            fib_entry_level: 0.618,
+            swing_lb: 5,
+            sma_period: 200,
+            sl_atr_buffer: 0.5,
+            tp1_extension: 0.5,
+            min_rr: MIN_RR,
+            min_confidence: 55.0,
+        }
+    }
 }
 
 impl Strategy for JuanSwingFib {
@@ -57,6 +81,21 @@ impl Strategy for JuanSwingFib {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "fib_zone_tol" => self.fib_zone_tol = v,
+            "fib_entry_level" => self.fib_entry_level = v,
+            "swing_lb" => self.swing_lb = whole(key, v)?,
+            "sma_period" => self.sma_period = whole(key, v)?,
+            "sl_atr_buffer" => self.sl_atr_buffer = v,
+            "tp1_extension" => self.tp1_extension = v,
+            "min_rr" => self.min_rr = v,
+            "min_confidence" => self.min_confidence = v,
+            _ => return Err(format!("{key}: not a tuning parameter of JUAN_SWING_FIB")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (h1, d1, h4) = (&v.frames[0], &v.frames[1], &v.frames[2]);
         let t = v.m15.bars.t[v.j];
@@ -66,7 +105,7 @@ impl Strategy for JuanSwingFib {
 
         // Step 1: D1 has live's 309 bars here (>= 205), never the H4 or M15 fallback.
         assert!(d1.len() >= 205 && h4.len() >= 30 && h1.len() >= 10, "missing_runtime_inputs keeps windows full");
-        let sma200 = *rolling_mean(d1.close(), 200).last().unwrap();
+        let sma200 = *rolling_mean(d1.close(), self.sma_period).last().unwrap();
         if sma200.is_nan() {
             return Signal::hold(0.0);
         }
@@ -74,7 +113,7 @@ impl Strategy for JuanSwingFib {
 
         // Step 2: H4 swings of the last 60 bars.
         let k = h4.len().saturating_sub(60);
-        let (highs, lows) = swing_points(&h4.high()[k..], &h4.low()[k..], 5);
+        let (highs, lows) = swing_points(&h4.high()[k..], &h4.low()[k..], self.swing_lb);
         if highs.is_empty() || lows.is_empty() {
             return Signal::hold(10.0);
         }
@@ -85,13 +124,13 @@ impl Strategy for JuanSwingFib {
         }
         let rng = swing_hi - swing_lo;
         let (fib_618, fib_786) = match side {
-            Side::Buy => (swing_hi - rng * 0.618, swing_hi - rng * 0.786),
-            Side::Sell => (swing_lo + rng * 0.618, swing_lo + rng * 0.786),
+            Side::Buy => (swing_hi - rng * self.fib_entry_level, swing_hi - rng * 0.786),
+            Side::Sell => (swing_lo + rng * self.fib_entry_level, swing_lo + rng * 0.786),
         };
 
         // Step 3: price in the 61.8 % zone, or an H1 sweep of it.
         let current_price = v.m15.bars.close[v.j];
-        let tol = fib_618.abs() * FIB_ZONE_TOL;
+        let tol = fib_618.abs() * self.fib_zone_tol;
         let in_fib_zone = (current_price - fib_618).abs() < tol * 3.0;
         let eq_sweep = swept(h1.high(), h1.low(), h1.close(), fib_618, tol);
         if !in_fib_zone && !eq_sweep {
@@ -113,12 +152,12 @@ impl Strategy for JuanSwingFib {
         let entry = fib_618;
         let (sl, tp1) = match side {
             Side::Buy => {
-                let sl = fib_786 - atr * 0.5;
-                (sl, swing_hi + (entry - sl).abs() * 0.5)
+                let sl = fib_786 - atr * self.sl_atr_buffer;
+                (sl, swing_hi + (entry - sl).abs() * self.tp1_extension)
             }
             Side::Sell => {
-                let sl = fib_786 + atr * 0.5;
-                (sl, swing_lo - (entry - sl).abs() * 0.5)
+                let sl = fib_786 + atr * self.sl_atr_buffer;
+                (sl, swing_lo - (entry - sl).abs() * self.tp1_extension)
             }
         };
         if (entry - sl).abs() < 1e-9 {
@@ -133,7 +172,7 @@ impl Strategy for JuanSwingFib {
             return Signal::hold(30.0);
         }
         let rr = (tp1 - entry).abs() / (entry - sl).abs();
-        if rr < MIN_RR {
+        if rr < self.min_rr {
             return Signal::hold(30.0);
         }
 
@@ -143,7 +182,7 @@ impl Strategy for JuanSwingFib {
             + if in_fib_zone { 10.0 } else { 0.0 }
             + pyfloat::min(rr * 3.0, 15.0);
         let confidence = pyfloat::round(pyfloat::min(confidence, 95.0), 1);
-        if confidence < 55.0 {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 

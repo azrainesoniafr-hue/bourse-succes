@@ -16,6 +16,11 @@ Read-only for the bot: the trades the tuning saved are copied first, and run_uni
      - the store: kept in memory, each unit starting from an empty one.
 3. rust/target/release/tune_judge <dir>/units.json <dir>/rs.json
 4. python research/rust_port/py_tune.py compare <dir>/units.json <dir>/rs.json   (exit 1 on any difference)
+
+Tuned settings simulated (a strategy whose stored trades are all older than the validator of 2026-12-09):
+       python /scratch/py_tune.py sample /scratch NAME SYM,SYM
+   each parameter at its lowest and highest value, the others at the file's own, simulated by tune.trades into
+   <dir>/sample_runs/NAME, with sample.json (units.json's layout) and sample_fresh.txt for rust's tune_rows.
 """
 import json
 import sys
@@ -80,8 +85,11 @@ def run(root, synthetic=None):
 
     kinds = {(n, s): k for n, s, k in SYNTHETIC}
 
+    asked = {}   # fingerprint -> setting of the current unit, for the simulation check (tune_rows)
+
     def trades(validator, name, setting, symbol):
         fp = registry.fingerprint(setting)[:12]
+        asked.setdefault(fp, list(setting.items()))
         path = runs / name / f"{fp}_{symbol}.json"
         if not path.exists():
             if not synthetic:
@@ -110,11 +118,13 @@ def run(root, synthetic=None):
         unit = {"name": name, "symbol": symbol, "axes": list(tune.axes(name).items()),
                 "own": list(tune.own_setting(name).items())}
         tune._frames.clear()
+        asked.clear()
         try:
             entry = tune.run_unit(name, symbol, list(FAMILY))
             unit["entry"] = {k: v for k, v in entry.items() if k != "at"}
         except Missing as e:
             unit["missing"] = str(e)
+        unit["settings"] = dict(asked)
         units.append(unit)
         print(name, symbol, unit.get("entry", {}).get("status") or f"missing {unit.get('missing')}", flush=True)
     head = {"validation_trials": trials, "lab_p_values": lab, "family": FAMILY,
@@ -151,5 +161,33 @@ def compare(py_path, rs_path):
     sys.exit(1 if bad else 0)
 
 
+def sample(root, name, symbols):
+    import logging
+    sys.path.insert(0, "/app")
+    logging.disable(logging.WARNING)
+    root = Path(root)
+    from strategy_lab import param_search, registry, tune
+    from strategy_validation.validator import StrategyValidator
+
+    tune.RUNS_DIR = root / "sample_runs"
+    own = tune.own_setting(name)
+    settings = [own] + [{**own, p: v} for p, values in tune.axes(name).items()
+                        for v in (min(values), max(values)) if v != own[p]]
+    units, files = [], []
+    for symbol in symbols.split(","):
+        validator = StrategyValidator(param_search.CutLoader(param_search.HOLDOUT_START))
+        asked = {}
+        for setting in settings:
+            fp = registry.fingerprint(setting)[:12]
+            asked[fp] = list(setting.items())
+            n = len(tune.trades(validator, name, setting, symbol))
+            files.append(f"{name}/{fp}_{symbol}.json")
+            print(name, symbol, fp, {k: v for k, v in setting.items() if v != own[k]}, n, "trades", flush=True)
+        units.append({"name": name, "symbol": symbol, "settings": asked})
+    head = {"holdout_start": param_search.HOLDOUT_START.isoformat(), "runs": "sample_runs"}
+    (root / "sample.json").write_text(json.dumps({"header": head, "units": units}), encoding="utf-8")
+    (root / "sample_fresh.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
+
+
 if __name__ == "__main__":
-    {"run": run, "compare": compare}[sys.argv[1]](*sys.argv[2:])
+    {"run": run, "compare": compare, "sample": sample}[sys.argv[1]](*sys.argv[2:])

@@ -1,7 +1,7 @@
 //! SILVER_BULLET (M5 liquidity sweep, structure shift and fair value gap in three one-hour windows):
 //! backend/strategies/implementations/silver_bullet_strategy.py, line for line.
 
-use super::{killzone_ob::next_h4_dol, Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, killzone_ob::next_h4_dol, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::indicators::{com_from_span, ewm_last};
 use crate::pyfloat;
 use chrono::NaiveDate;
@@ -65,13 +65,13 @@ fn h4_bias(close: &[f64], sym: &str) -> i8 {
 
 /// `_detect_liquidity_sweep`: the last bar wicks past the latest 5-bar swing of the 21 bars before it and closes back
 /// inside. (side, the wick's extreme).
-fn liquidity_sweep(m5: &Window) -> Option<(Side, f64)> {
+fn liquidity_sweep(m5: &Window, lookback: usize) -> Option<(Side, f64)> {
     let (h, l, c) = (m5.high(), m5.low(), m5.close());
     let n = c.len();
-    if n < SWEEP_LOOKBACK + 3 {
+    if n < lookback + 3 {
         return None;
     }
-    let sub = n - SWEEP_LOOKBACK - 2..n - 1;
+    let sub = n - lookback - 2..n - 1;
     let (sh, sl) = (&h[sub.clone()], &l[sub]);
     let (mut last_high, mut last_low) = (None, None);
     for i in 2..sh.len() - 2 {
@@ -107,10 +107,10 @@ fn structure_shift(m5: &Window, side: Side) -> bool {
 }
 
 /// `_find_fvg`: the most recent 3-bar gap in the last 6 M5 bars: (high, low).
-fn fair_value_gap(m5: &Window, side: Side) -> Option<(f64, f64)> {
+fn fair_value_gap(m5: &Window, side: Side, lookback: usize) -> Option<(f64, f64)> {
     let (h, l) = (m5.high(), m5.low());
     let end = h.len() - 1;
-    let start = 2.max(end.saturating_sub(FVG_LOOKBACK));
+    let start = 2.max(end.saturating_sub(lookback));
     for i in (start + 1..=end).rev() {
         match side {
             Side::Buy if h[i - 2] < l[i] => return Some((l[i], h[i - 2])),
@@ -134,16 +134,38 @@ impl WindowCaps {
     }
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's and the default's, so one value serves all symbols.
 pub struct SilverBullet {
     symbol: String,
     caps: WindowCaps,
     /// `_total_today()`: the sum of the window counts, every symbol's in live.
     total: Daily,
+    min_confidence: f64,
+    sweep_lookback: usize,
+    fvg_lookback: usize,
+    max_daily_total: u32,
+    fvg_retest_tol: f64,
+    fvg_max_dist: f64,
+    sl_buf_atr: f64,
+    min_rr: f64,
 }
 
 impl SilverBullet {
     pub fn new(symbol: &str) -> SilverBullet {
-        SilverBullet { symbol: symbol.to_string(), caps: WindowCaps::default(), total: Daily::default() }
+        SilverBullet {
+            symbol: symbol.to_string(),
+            caps: WindowCaps::default(),
+            total: Daily::default(),
+            min_confidence: MIN_CONFIDENCE,
+            sweep_lookback: SWEEP_LOOKBACK,
+            fvg_lookback: FVG_LOOKBACK,
+            max_daily_total: MAX_DAILY_TOTAL,
+            fvg_retest_tol: 0.2,
+            fvg_max_dist: 2.0,
+            sl_buf_atr: 0.2,
+            min_rr: MIN_RR,
+        }
     }
 }
 
@@ -155,6 +177,21 @@ impl Strategy for SilverBullet {
     fn reset_daily_state(&mut self) {
         self.caps = WindowCaps::default();
         self.total.reset();
+    }
+
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "sweep_lookback" => self.sweep_lookback = whole(key, v)?,
+            "fvg_lookback" => self.fvg_lookback = whole(key, v)?,
+            "max_daily_total" => self.max_daily_total = whole(key, v)? as u32,
+            "fvg_retest_tol" => self.fvg_retest_tol = v,
+            "fvg_max_dist" => self.fvg_max_dist = v,
+            "sl_buf_atr" => self.sl_buf_atr = v,
+            "min_rr" => self.min_rr = v,
+            _ => return Err(format!("{key}: not a tuning parameter of ICT_SILVER_BULLET")),
+        }
+        Ok(())
     }
 
     fn analyze(&mut self, v: &View) -> Signal {
@@ -172,12 +209,12 @@ impl Strategy for SilverBullet {
             _ => return Signal::hold(0.0),
         };
         let counts = self.caps.counts(v.today);
-        if self.total.count_in(v, "silver_bullet") >= MAX_DAILY_TOTAL || counts[window] > 0 {
+        if self.total.count_in(v, "silver_bullet") >= self.max_daily_total || counts[window] > 0 {
             return Signal::hold(0.0);
         }
 
         let bias = h4_bias(h4.close(), &sym);
-        let Some((side, sweep_extreme)) = liquidity_sweep(m5) else { return Signal::hold(15.0) };
+        let Some((side, sweep_extreme)) = liquidity_sweep(m5, self.sweep_lookback) else { return Signal::hold(15.0) };
         let h4_penalty = match (bias, side) {
             (0, _) => -8.0,
             (-1, Side::Buy) | (1, Side::Sell) => -12.0,
@@ -186,22 +223,23 @@ impl Strategy for SilverBullet {
         if !structure_shift(m5, side) {
             return Signal::hold(22.0);
         }
-        let Some((fvg_high, fvg_low)) = fair_value_gap(m5, side) else { return Signal::hold(30.0) };
+        let Some((fvg_high, fvg_low)) = fair_value_gap(m5, side, self.fvg_lookback) else { return Signal::hold(30.0) };
 
         let entry = *m5.close().last().unwrap();
         let fvg_range = fvg_high - fvg_low;
-        let fvg_tol = fvg_range * 0.2;
+        let fvg_tol = fvg_range * self.fvg_retest_tol;
         let fvg_bonus = if (fvg_low - fvg_tol) <= entry && entry <= (fvg_high + fvg_tol) {
             15.0
         } else {
             let dist = pyfloat::min((entry - fvg_low).abs(), (entry - fvg_high).abs());
-            if dist > fvg_range * 2.0 {
+            if dist > fvg_range * self.fvg_max_dist {
                 return Signal::hold(35.0);
             }
             5.0
         };
 
-        let sl_buf = pyfloat::max(m5.last(&m5.frame.atr) * 0.2, spread * 2.0); // the M5 frame's atr column
+        let sl_buf = pyfloat::max(m5.last(&m5.frame.atr) * self.sl_buf_atr, spread * 2.0);
+        let min_rr = self.min_rr; // the M5 frame's atr column
         let mut sl = match side {
             Side::Buy => sweep_extreme - sl_buf,
             Side::Sell => sweep_extreme + sl_buf,
@@ -216,20 +254,20 @@ impl Strategy for SilverBullet {
             };
         }
         let min_tp = match side {
-            Side::Buy => entry + sl_dist * MIN_RR,
-            Side::Sell => entry - sl_dist * MIN_RR,
+            Side::Buy => entry + sl_dist * min_rr,
+            Side::Sell => entry - sl_dist * min_rr,
         };
         let tp = match (side, next_h4_dol(h4, side, entry, min_tp)) {
             (Side::Buy, Some(d)) if d > min_tp => d,
             (Side::Sell, Some(d)) if d < min_tp => d,
             _ => min_tp,
         };
-        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { MIN_RR };
+        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { min_rr };
 
-        let rr_bonus = pyfloat::min((rr - MIN_RR) * 5.0, 12.0);
+        let rr_bonus = pyfloat::min((rr - min_rr) * 5.0, 12.0);
         let confidence =
             pyfloat::round(pyfloat::min(50.0 + window_bonus + fvg_bonus + rr_bonus + h4_penalty, 94.0), 1);
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 

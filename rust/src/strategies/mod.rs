@@ -275,6 +275,32 @@ pub trait Strategy {
     }
     /// `StrategyFactory.reset_strategy_daily_state`.
     fn reset_daily_state(&mut self);
+    /// A tuning parameter of strategy_lab/tune_params.json set to a value, as tune.py's patched copy of the file has
+    /// it. Err for a parameter this strategy does not take.
+    fn tune(&mut self, key: &str, _value: f64) -> Result<(), String> {
+        Err(format!("{key}: not a tuning parameter of this strategy in Rust"))
+    }
+}
+
+/// `s.iloc[-a:-b]` (`b` 0: to the end) with Python's clamping: a start before the first row is the first row.
+pub fn back(s: &[f64], a: usize, b: usize) -> &[f64] {
+    let n = s.len();
+    let start = n.saturating_sub(a);
+    &s[start..n.saturating_sub(b).max(start)]
+}
+
+/// A tuning value that the file holds as a whole number (tune.check refuses fractions for those).
+pub fn whole(key: &str, v: f64) -> Result<usize, String> {
+    if v >= 0.0 && v.fract() == 0.0 { Ok(v as usize) } else { Err(format!("{key}: {v} is not a whole number")) }
+}
+
+/// `tune.variant(name, setting)`: the strategy with the setting's values.
+pub fn create_tuned(name: &str, symbol: &str, setting: &[(String, f64)]) -> Result<Box<dyn Strategy>, String> {
+    let mut s = create(name, symbol).ok_or_else(|| format!("{name} not ported"))?;
+    for (k, v) in setting {
+        s.tune(k, *v).map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(s)
 }
 
 /// `StrategyFactory.create`, for the strategies ported so far.

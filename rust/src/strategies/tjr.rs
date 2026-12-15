@@ -1,7 +1,7 @@
 //! TJR (H4 liquidity sweep, M15 confirmation and zone, M5 micro-confirmation, H4 draw on liquidity, SMT pair):
 //! backend/strategies/implementations/tjr_strategy.py, line for line, with BaseStrategy's daily cap.
 
-use super::{juan_swing_fib::swing_indices, Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, juan_swing_fib::swing_indices, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
 use crate::indicators::pairwise_sum;
 use crate::pyfloat;
@@ -211,8 +211,8 @@ fn m5_confirmation(m5: Rows, side: Side) -> bool {
 }
 
 /// `_detect_h4_sweep`: (side, invalidation, relaxed), or None.
-fn h4_sweep(h4: Rows) -> Option<(Side, f64, bool)> {
-    let window = 10.min(h4.len() - 2);
+fn h4_sweep(h4: Rows, lookback: usize) -> Option<(Side, f64, bool)> {
+    let window = lookback.min(h4.len() - 2);
     let sub = h4.tail(window + 1);
     let (sh, sl) = swing_indices(sub.h, sub.l, 3);
     let n = h4.len() - 1;
@@ -264,8 +264,8 @@ fn smt_divergence(p: Rows, s: Option<Rows>, side: Side) -> bool {
 
 /// `_find_draw_on_liquidity`: the nearest 3-bar swing of the last 20 H4 rows beyond the minimum target
 /// (equal highs / lows add the same levels again, which changes neither the nearest nor `found`).
-fn draw_on_liquidity(h4: Rows, side: Side, min_tp: f64) -> Option<f64> {
-    let sub = h4.tail(20);
+fn draw_on_liquidity(h4: Rows, side: Side, min_tp: f64, lookback: usize) -> Option<f64> {
+    let sub = h4.tail(lookback);
     let (sh, sl) = swing_indices(sub.h, sub.l, 3);
     match side {
         Side::Buy => sh.iter().map(|&i| sub.h[i]).filter(|&x| x > min_tp).reduce(pyfloat::min),
@@ -273,14 +273,36 @@ fn draw_on_liquidity(h4: Rows, side: Side, min_tp: f64) -> Option<f64> {
     }
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's and the default's: one value for all symbols. session_start_hour is `_LONDON_START`,
+/// session_end_hour `_NY_END`.
 pub struct Tjr {
     symbol: String,
     daily: Daily,
+    min_confidence: f64,
+    max_signals_per_day: u32,
+    h4_sweep_lookback: usize,
+    dol_lookback: usize,
+    sl_buf_atr: f64,
+    london_start: i64,
+    ny_end: i64,
+    min_rr: f64,
 }
 
 impl Tjr {
     pub fn new(symbol: &str) -> Tjr {
-        Tjr { symbol: symbol.to_string(), daily: Daily::default() }
+        Tjr {
+            symbol: symbol.to_string(),
+            daily: Daily::default(),
+            min_confidence: MIN_CONFIDENCE_ENTRY,
+            max_signals_per_day: MAX_SIGNALS_PER_DAY,
+            h4_sweep_lookback: 10,
+            dol_lookback: 20,
+            sl_buf_atr: 0.15,
+            london_start: 10,
+            ny_end: 23,
+            min_rr: MIN_RR,
+        }
     }
 }
 
@@ -297,6 +319,21 @@ impl Strategy for Tjr {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "max_signals_per_day" => self.max_signals_per_day = whole(key, v)? as u32,
+            "h4_sweep_lookback" => self.h4_sweep_lookback = whole(key, v)?,
+            "dol_lookback" => self.dol_lookback = whole(key, v)?,
+            "sl_buf_atr" => self.sl_buf_atr = v,
+            "session_start_hour" => self.london_start = whole(key, v)? as i64,
+            "session_end_hour" => self.ny_end = whole(key, v)? as i64,
+            "min_rr" => self.min_rr = v,
+            _ => return Err(format!("{key}: not a tuning parameter of TJR")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (pip, min_sl_pips) = cfg(&self.symbol);
         let (h4, m5) = (Rows::of(&v.frames[0]), Rows::of(&v.frames[1]));
@@ -305,14 +342,14 @@ impl Strategy for Tjr {
         // `df`, the M15 prefix: the warm-up keeps it over 50 rows, missing_runtime_inputs H4 at 499.
         let s = (j + 1).saturating_sub(60);
         let m15 = Rows { o: &bars.open[s..=j], h: &bars.high[s..=j], l: &bars.low[s..=j], c: &bars.close[s..=j] };
-        assert!(j + 1 >= 50 && h4.len() >= 15 && m5.len() >= 20);
+        assert!(j + 1 >= 50 && h4.len() >= self.h4_sweep_lookback + 5 && m5.len() >= 20);
 
         // `_session_of` on the M15 bar's server hour
         let hour = bars.t[j].rem_euclid(86_400) / 3600;
-        if !((14..15).contains(&hour) || (15..23).contains(&hour) || (10..19).contains(&hour)) {
+        if !((14..15).contains(&hour) || (15..self.ny_end).contains(&hour) || (self.london_start..19).contains(&hour)) {
             return Signal::hold(0.0);
         }
-        let Some((side, invalidation, relaxed)) = h4_sweep(h4) else { return Signal::hold(0.0) };
+        let Some((side, invalidation, relaxed)) = h4_sweep(h4, self.h4_sweep_lookback) else { return Signal::hold(0.0) };
         let smt = smt_divergence(h4, v.others.first().map(|o| Rows::of(&o.1)), side);
         let Some(confirm) = m15_confirmation(m15, side) else { return Signal::hold(15.0) };
         let (zone_entry, zone_points) = continuation_zone(m15, side);
@@ -321,7 +358,7 @@ impl Strategy for Tjr {
         // `_atr(df)`: the M15 atr column, defined after the warm-up
         let atr = v.m15.atr[j];
         assert!(!atr.is_nan());
-        let sl_buf = atr * 0.15;
+        let sl_buf = atr * self.sl_buf_atr;
         let mut sl = if side == Side::Buy { invalidation - sl_buf } else { invalidation + sl_buf };
         let mut sl_dist = (zone_entry - sl).abs();
         let min_sl = min_sl_pips * pip;
@@ -329,8 +366,8 @@ impl Strategy for Tjr {
             sl_dist = min_sl;
             sl = if side == Side::Buy { zone_entry - sl_dist } else { zone_entry + sl_dist };
         }
-        let min_tp = if side == Side::Buy { zone_entry + sl_dist * MIN_RR } else { zone_entry - sl_dist * MIN_RR };
-        let dol = draw_on_liquidity(h4, side, min_tp);
+        let min_tp = if side == Side::Buy { zone_entry + sl_dist * self.min_rr } else { zone_entry - sl_dist * self.min_rr };
+        let dol = draw_on_liquidity(h4, side, min_tp, self.dol_lookback);
         let tp = dol.unwrap_or(min_tp);
         let entry = bars.close[j];
         let geometry = match side {
@@ -341,7 +378,7 @@ impl Strategy for Tjr {
             return Signal::hold(35.0);
         }
         let rr = (tp - entry).abs() / (entry - sl).abs();
-        if rr < MIN_RR {
+        if rr < self.min_rr {
             return Signal::hold(35.0);
         }
 
@@ -358,22 +395,25 @@ impl Strategy for Tjr {
         score += zone_points;
         score += if m5_ok { 10.0 } else { 3.0 };
         score += if dol.is_some() { 8.0 } else { 0.0 };
+        // under 2.0 only once the lab's tuning lowers min_rr
         score += if rr >= 3.0 {
             8.0
         } else if rr >= 2.5 {
             5.0
-        } else {
+        } else if rr >= 2.0 {
             2.0
+        } else {
+            0.0
         };
         let mut confidence = pyfloat::round(pyfloat::min(score, 100.0), 1);
         if smt {
             confidence = pyfloat::round(pyfloat::min(confidence + 10.0, 100.0), 1);
         }
-        if confidence < MIN_CONFIDENCE_ENTRY {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
         let day = clock::server_day(bars.t[j]);
-        if self.daily.count(day) >= MAX_SIGNALS_PER_DAY {
+        if self.daily.count(day) >= self.max_signals_per_day {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);

@@ -2,7 +2,7 @@
 //! backend/strategies/implementations/stat_arb_strategy.py, line for line, with BaseStrategy's daily cap.
 //! The basket is all 11 symbols of the spec, whatever the symbol's own basket (`basket_members` is unused in Python).
 
-use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
 use crate::indicators::{pairwise_sum, rolling_mean, rolling_mean_min, rolling_std_min, true_range};
 use crate::pyfloat;
@@ -33,8 +33,8 @@ fn returns<'a>(w: &Window<'a>) -> (&'a [i64], Vec<f64>) {
 }
 
 /// `_compute_zscores`: the rows every symbol has (`DataFrame(...).dropna()`), each column's spread to the row
-/// mean (summed left to right, as pandas does across columns), z of its last value against 60 rows (min 20).
-fn z_scores(series: &[(&[i64], Vec<f64>)]) -> Option<Vec<f64>> {
+/// mean (summed left to right, as pandas does across columns), z of its last value against `window` rows (60, min 20).
+fn z_scores(series: &[(&[i64], Vec<f64>)], window: usize) -> Option<Vec<f64>> {
     let (t0, _) = &series[0];
     let mut rows: Vec<Vec<f64>> = Vec::new();
     'time: for (p, &t) in t0.iter().enumerate() {
@@ -60,7 +60,7 @@ fn z_scores(series: &[(&[i64], Vec<f64>)]) -> Option<Vec<f64>> {
         (0..ncol)
             .map(|k| {
                 let spread: Vec<f64> = rows.iter().zip(&mean).map(|(r, m)| r[k] - m).collect();
-                let (rm, rs) = (rolling_mean_min(&spread, 60, 20), rolling_std_min(&spread, 60, 20));
+                let (rm, rs) = (rolling_mean_min(&spread, window, 20), rolling_std_min(&spread, window, 20));
                 let last = spread.len() - 1;
                 let sd = if rs[last] == 0.0 { f64::NAN } else { rs[last] };
                 let z = (spread[last] - rm[last]) / sd;
@@ -70,14 +70,28 @@ fn z_scores(series: &[(&[i64], Vec<f64>)]) -> Option<Vec<f64>> {
     )
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them.
 pub struct StatArb {
     symbol: String,
     daily: Daily,
+    z_entry: f64,
+    z_window: usize,
+    sl_atr_mult: f64,
+    tp_atr_mult: f64,
+    max_signals_per_day: u32,
 }
 
 impl StatArb {
     pub fn new(symbol: &str) -> StatArb {
-        StatArb { symbol: symbol.to_string(), daily: Daily::default() }
+        StatArb {
+            symbol: symbol.to_string(),
+            daily: Daily::default(),
+            z_entry: Z_ENTRY,
+            z_window: 60,
+            sl_atr_mult: 1.5,
+            tp_atr_mult: 3.0,
+            max_signals_per_day: MAX_SIGNALS_PER_DAY,
+        }
     }
 }
 
@@ -94,6 +108,18 @@ impl Strategy for StatArb {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "z_entry" => self.z_entry = v,
+            "z_window" => self.z_window = whole(key, v)?,
+            "sl_atr_mult" => self.sl_atr_mult = v,
+            "tp_atr_mult" => self.tp_atr_mult = v,
+            "max_signals_per_day" => self.max_signals_per_day = whole(key, v)? as u32,
+            _ => return Err(format!("{key}: not a tuning parameter of STATISTICAL_ARBITRAGE")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         if !in_basket(&self.symbol) {
             return Signal::hold(0.0);
@@ -103,21 +129,21 @@ impl Strategy for StatArb {
         assert!(h1.len() >= CORR_WINDOW + 5 && v.others.iter().all(|o| o.1.len() >= CORR_WINDOW + 5));
         let mut series: Vec<(&[i64], Vec<f64>)> = v.others.iter().map(|o| returns(&o.1)).collect();
         series.push(returns(h1));
-        let Some(z) = z_scores(&series) else { return Signal::hold(0.0) };
+        let Some(z) = z_scores(&series, self.z_window) else { return Signal::hold(0.0) };
         let z_now = *z.last().unwrap();
         let abs_z: Vec<f64> = z.iter().map(|x| x.abs()).collect();
         let basket_mean_abs_z = pairwise_sum(&abs_z) / abs_z.len() as f64;
-        if z_now.abs() < Z_ENTRY {
-            return Signal::hold(pyfloat::max(0.0, z_now.abs() / Z_ENTRY * 30.0));
+        if z_now.abs() < self.z_entry {
+            return Signal::hold(pyfloat::max(0.0, z_now.abs() / self.z_entry * 30.0));
         }
 
         let entry = v.m15.bars.close[v.j];
         let atr = *rolling_mean(&true_range(h1.high(), h1.low(), h1.close()), 14).last().unwrap();
         assert!(!atr.is_nan(), "259 H1 bars keep the 14-bar mean defined");
         let (side, sl, tp) = if z_now > 0.0 {
-            (Side::Sell, entry + atr * 1.5, entry - atr * 3.0)
+            (Side::Sell, entry + atr * self.sl_atr_mult, entry - atr * self.tp_atr_mult)
         } else {
-            (Side::Buy, entry - atr * 1.5, entry + atr * 3.0)
+            (Side::Buy, entry - atr * self.sl_atr_mult, entry + atr * self.tp_atr_mult)
         };
         let z_strength_bonus = pyfloat::min(z_now.abs() * 12.0, 30.0);
         let basket_conf_bonus = pyfloat::min(basket_mean_abs_z * 5.0, 10.0);
@@ -128,7 +154,7 @@ impl Strategy for StatArb {
             return Signal::hold(confidence);
         }
         let day = clock::server_day(v.m15.bars.t[v.j]);
-        if self.daily.count(day) >= MAX_SIGNALS_PER_DAY {
+        if self.daily.count(day) >= self.max_signals_per_day {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);

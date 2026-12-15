@@ -619,6 +619,86 @@ fn cpcv(s: &mut Search<'_, '_>, own: &Setting, start: i64, hold: i64, embargo: i
     }))
 }
 
+// ── the trades of one setting: param_search._trades + _row on CutLoader(HOLDOUT_START) ─────────────────────────
+
+/// Bars cut at the final period's start, as param_search.CutLoader gives them, read once per symbol and timeframe.
+pub struct Bars {
+    data_dir: PathBuf,
+    holdout: i64,
+    m1: HashMap<String, crate::data::Bars>,
+    m15: HashMap<String, crate::data::Frame>,
+    frames: HashMap<(String, i64), crate::data::Frame>,
+}
+
+impl Bars {
+    /// `holdout`: HOLDOUT_START in seconds.
+    pub fn new(data_dir: PathBuf, holdout: i64) -> Bars {
+        Bars { data_dir, holdout, m1: HashMap::new(), m15: HashMap::new(), frames: HashMap::new() }
+    }
+
+    fn load(&mut self, symbol: &str) -> R<()> {
+        if !self.m1.contains_key(symbol) {
+            let m1 = crate::data::load_m1(&self.data_dir, symbol)?.before(self.holdout);
+            let m15 = crate::data::Frame::new(crate::data::resample(&m1, clock::M15), 300);
+            self.m15.insert(symbol.to_string(), m15);
+            self.m1.insert(symbol.to_string(), m1);
+        }
+        Ok(())
+    }
+
+    fn frame(&mut self, symbol: &str, tf: crate::strategies::Tf) -> R<()> {
+        self.load(symbol)?;
+        let key = (symbol.to_string(), tf.seconds());
+        if !self.frames.contains_key(&key) {
+            let f = tf.frame(&self.m1[symbol]);
+            self.frames.insert(key, f);
+        }
+        Ok(())
+    }
+
+    /// The setting's trades on the symbol before HOLDOUT_START as tune.trades() saves them: symbol, entry, exit,
+    /// return % of the capital, and the same with spread, slippage and commission x1.5 (param_search._row).
+    pub fn rows(&mut self, name: &str, symbol: &str, setting: &[(String, f64)], costs: &crate::costs::CostData) -> R<Vec<Value>> {
+        let trades = self.trades(name, symbol, setting, costs)?;
+        let spec = crate::costs::execution(symbol);
+        Ok(trades
+            .iter()
+            .map(|t| {
+                let extra = (COST_STRESS_X - 1.0) * t.lot_size
+                    * ((spec.spread_pips + spec.slippage_pips) * spec.pip_value_per_lot
+                        + crate::costs::commission_per_lot(symbol, t.entry_price));
+                json!([symbol, t.entry_time, t.exit_time, t.return_pct,
+                       (t.pnl - extra) / crate::sim::INITIAL_CAPITAL * 100.0])
+            })
+            .collect())
+    }
+
+    /// The setting's simulated trades on the symbol before HOLDOUT_START.
+    pub fn trades(&mut self, name: &str, symbol: &str, setting: &[(String, f64)], costs: &crate::costs::CostData)
+        -> R<Vec<crate::sim::Trade>> {
+        let mut strategy = crate::strategies::create_tuned(name, symbol, setting)?;
+        self.load(symbol)?;
+        let tfs = strategy.frames().to_vec();
+        for &tf in &tfs {
+            self.frame(symbol, tf)?;
+        }
+        let others = strategy.others();
+        if let Some((tf, names)) = &others {
+            for o in names {
+                self.frame(o, *tf)?;
+            }
+        }
+        let frames: Vec<&crate::data::Frame> = tfs.iter().map(|tf| &self.frames[&(symbol.to_string(), tf.seconds())]).collect();
+        let others: Vec<(&str, &crate::data::Frame)> = others.as_ref().map_or(Vec::new(), |(tf, names)| {
+            names.iter().map(|o| (o.as_str(), &self.frames[&(o.clone(), tf.seconds())])).collect()
+        });
+        let market = crate::sim::Market { symbol, m15: &self.m15[symbol], frames, others, m1: &self.m1[symbol], costs };
+        Ok(crate::sim::Simulator::new(&market, strategy.as_mut()).run(0))
+    }
+}
+
+const COST_STRESS_X: f64 = 1.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,5 +720,27 @@ mod tests {
         assert_eq!(fmt_g(0.00001), "1e-05");
         assert_eq!(fmt_g(1234567.0), "1.23457e+06");
         assert_eq!(fmt_g(-2.0), "-2");
+    }
+
+    /// Every value of every parameter strategy_lab/tune_params.json lists is a setting the Rust strategy accepts.
+    #[test]
+    fn every_table_value_is_settable() {
+        let table: Value = serde_json::from_str(
+            &std::fs::read_to_string("../backend/strategy_lab/tune_params.json").expect("the backend's table"),
+        )
+        .unwrap();
+        let mut n = 0;
+        for (name, entry) in table.as_object().unwrap() {
+            for (param, spec) in entry["params"].as_object().unwrap() {
+                for v in spec["values"].as_array().unwrap() {
+                    let setting = [(param.clone(), v.as_f64().unwrap())];
+                    if let Err(e) = crate::strategies::create_tuned(name, "EURUSD", &setting) {
+                        panic!("{e}");
+                    }
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 900, "{n} values");
     }
 }

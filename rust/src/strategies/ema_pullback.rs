@@ -1,7 +1,7 @@
 //! EMA_PULLBACK (pullback to the H4 EMA20/EMA50 band in an H4 EMA stack with ADX, M5 reversal candle):
 //! backend/strategies/implementations/ema_pullback_strategy.py, line for line.
 
-use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
 use crate::pyfloat;
 
@@ -82,14 +82,35 @@ fn swing_target(h4: &Window, side: Side, entry: f64, min_tp: f64) -> Option<f64>
 }
 
 /// Its cap is keyed on date.today() and the symbol; a simulation runs one symbol.
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's and the default's, so one value serves all symbols.
 pub struct EmaPullback {
     symbol: String,
     daily: Daily,
+    min_confidence: f64,
+    max_daily_signals: u32,
+    session_start: u32,
+    session_end: u32,
+    sl_atr_mult: f64,
+    zone_tol_frac: f64,
+    zone_floor_pct: f64,
+    min_rr: f64,
 }
 
 impl EmaPullback {
     pub fn new(symbol: &str) -> EmaPullback {
-        EmaPullback { symbol: symbol.to_string(), daily: Daily::default() }
+        EmaPullback {
+            symbol: symbol.to_string(),
+            daily: Daily::default(),
+            min_confidence: MIN_CONFIDENCE,
+            max_daily_signals: MAX_DAILY_SIGNALS,
+            session_start: 8,
+            session_end: 21,
+            sl_atr_mult: 1.5,
+            zone_tol_frac: 0.3,
+            zone_floor_pct: 0.0008,
+            min_rr: MIN_RR,
+        }
     }
 }
 
@@ -102,16 +123,31 @@ impl Strategy for EmaPullback {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "max_daily_signals" => self.max_daily_signals = whole(key, v)? as u32,
+            "session_start_hour" => self.session_start = whole(key, v)? as u32,
+            "session_end_hour" => self.session_end = whole(key, v)? as u32,
+            "sl_atr_mult" => self.sl_atr_mult = v,
+            "zone_tol_frac" => self.zone_tol_frac = v,
+            "zone_floor_pct" => self.zone_floor_pct = v,
+            "min_rr" => self.min_rr = v,
+            _ => return Err(format!("{key}: not a tuning parameter of EMA_PULLBACK_TREND")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (pip, min_sl_pips, adx_thresh) = cfg(&self.symbol.to_uppercase().replace(' ', ""));
         let j = v.j;
         if j + 1 < 30 {
             return Signal::hold(0.0);
         }
-        if !(8..21).contains(&clock::hour(v.m15.bars.t[j])) {
+        if !(self.session_start..self.session_end).contains(&clock::hour(v.m15.bars.t[j])) {
             return Signal::hold(0.0);
         }
-        if self.daily.count(v.today) >= MAX_DAILY_SIGNALS {
+        if self.daily.count(v.today) >= self.max_daily_signals {
             return Signal::hold(0.0);
         }
 
@@ -138,7 +174,7 @@ impl Strategy for EmaPullback {
         let (lo, hi, close) = (b.low[j], b.high[j], b.close[j]);
         let zone_high = pyfloat::max(ema20, ema50);
         let zone_low = pyfloat::min(ema20, ema50);
-        let tolerance = pyfloat::max((ema20 - ema50).abs() * 0.3, ema20.abs() * 0.0008);
+        let tolerance = pyfloat::max((ema20 - ema50).abs() * self.zone_tol_frac, ema20.abs() * self.zone_floor_pct);
         let in_zone = match side {
             Side::Buy => lo <= zone_high + tolerance && lo >= zone_low - tolerance && close >= zone_low - tolerance,
             Side::Sell => hi >= zone_low - tolerance && hi <= zone_high + tolerance && close <= zone_high + tolerance,
@@ -154,7 +190,7 @@ impl Strategy for EmaPullback {
 
         let entry = close;
         let atr_h4 = if h4.len() > 15 { h4.last(&f.atr) } else { v.m15.atr[j] };
-        let sl_buf = atr_h4 * 1.5;
+        let sl_buf = atr_h4 * self.sl_atr_mult;
         let mut sl = match side {
             Side::Buy => ema50 - sl_buf,
             Side::Sell => ema50 + sl_buf,
@@ -169,21 +205,22 @@ impl Strategy for EmaPullback {
             };
         }
 
+        let min_rr = self.min_rr;
         let min_tp = match side {
-            Side::Buy => entry + sl_dist * MIN_RR,
-            Side::Sell => entry - sl_dist * MIN_RR,
+            Side::Buy => entry + sl_dist * min_rr,
+            Side::Sell => entry - sl_dist * min_rr,
         };
         let tp = match (side, swing_target(h4, side, entry, min_tp)) {
             (Side::Buy, Some(s)) if s > min_tp => s,
             (Side::Sell, Some(s)) if s < min_tp => s,
             _ => min_tp,
         };
-        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { MIN_RR };
+        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { min_rr };
 
         let adx_bonus = pyfloat::min((adx - adx_thresh) * 1.5, 12.0);
-        let rr_bonus = pyfloat::min((rr - MIN_RR) * 4.0, 10.0);
+        let rr_bonus = pyfloat::min((rr - min_rr) * 4.0, 10.0);
         let confidence = pyfloat::round(pyfloat::min(50.0 + m5_bonus + adx_bonus + rr_bonus, 93.0), 1);
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 

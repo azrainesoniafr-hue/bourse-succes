@@ -2,7 +2,7 @@
 //! one trade a day): backend/strategies/implementations/orb_strategy.py, line for line. The Python file stays
 //! untouched (owner's standing rule on ORB; this port approved 2026-12-13).
 
-use super::{Side, Signal, Strategy, Tf, View};
+use super::{whole, Side, Signal, Strategy, Tf, View};
 use crate::indicators::{com_from_span, ewm_last, pairwise_sum};
 use crate::{clock, pyfloat};
 use chrono::{NaiveDate, Timelike};
@@ -24,15 +24,32 @@ fn config(symbol: &str) -> (f64, f64, f64) {
     }
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them (the bot's own
+/// ORB file stays as it is). Its tp_mult lines are every config's and the default's: one value for all symbols.
 pub struct OrbLondonOpen {
     cfg: (f64, f64, f64),
     /// `_daily_traded`: the date.today() (UTC day) this symbol last signalled; only today's key is ever read.
     traded: Option<NaiveDate>,
+    min_confidence: f64,
+    tp_mult: f64,
+    range_hour: u32,
+    range_end_minute: u32,
+    window_end_hour: u32,
+    sl_floor_mult: f64,
 }
 
 impl OrbLondonOpen {
     pub fn new(symbol: &str) -> OrbLondonOpen {
-        OrbLondonOpen { cfg: config(symbol), traded: None }
+        OrbLondonOpen {
+            cfg: config(symbol),
+            traded: None,
+            min_confidence: MIN_CONFIDENCE,
+            tp_mult: TP_MULT,
+            range_hour: 7,
+            range_end_minute: 15,
+            window_end_hour: 10,
+            sl_floor_mult: 0.6,
+        }
     }
 }
 
@@ -45,6 +62,19 @@ impl Strategy for OrbLondonOpen {
         self.traded = None;
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "tp_mult" => self.tp_mult = v,
+            "range_hour" => self.range_hour = whole(key, v)? as u32,
+            "range_end_minute" => self.range_end_minute = whole(key, v)? as u32,
+            "window_end_hour" => self.window_end_hour = whole(key, v)? as u32,
+            "sl_floor_mult" => self.sl_floor_mult = v,
+            _ => return Err(format!("{key}: not a tuning parameter of ORB_LONDON_OPEN")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (pip, min_range_pips, sl_buf_atr) = self.cfg;
         // work_df: the M5 window (the simulator only asks with live's 299 closed bars, so never the M15 fallback).
@@ -53,7 +83,7 @@ impl Strategy for OrbLondonOpen {
         let last = w.end - 1;
         let ts = clock::naive(b.t[last]);
         let total_min = ts.hour() * 60 + ts.minute();
-        if !(7 * 60 + 15..=10 * 60).contains(&total_min) {
+        if !(self.range_hour * 60 + 15..=self.window_end_hour * 60).contains(&total_min) {
             return Signal::hold(0.0);
         }
         if self.traded == Some(v.today) {
@@ -62,7 +92,8 @@ impl Strategy for OrbLondonOpen {
 
         // STEP 1: 07:00-07:15 bars of the last bar's day, at least two.
         let day = b.t[last] - b.t[last].rem_euclid(clock::D1);
-        let (from, to) = (day + 7 * 3600, day + 7 * 3600 + 15 * clock::MINUTE);
+        let from = day + self.range_hour as i64 * 3600;
+        let (from, to) = (from, from + self.range_end_minute as i64 * clock::MINUTE);
         let rows: Vec<usize> = (w.start..w.end).filter(|&k| from <= b.t[k] && b.t[k] < to).collect();
         if rows.len() < 2 {
             return Signal::hold(0.0);
@@ -121,14 +152,14 @@ impl Strategy for OrbLondonOpen {
             Side::Buy => lo - buf,
             Side::Sell => hi + buf,
         };
-        let min_sl = min_range_pips * pip * 0.6;
+        let min_sl = min_range_pips * pip * self.sl_floor_mult;
         if (close - sl).abs() < min_sl {
             sl = match side {
                 Side::Buy => close - min_sl,
                 Side::Sell => close + min_sl,
             };
         }
-        let tp_dist = range * TP_MULT;
+        let tp_dist = range * self.tp_mult;
         let tp = match side {
             Side::Buy => close + tp_dist,
             Side::Sell => close - tp_dist,
@@ -136,7 +167,7 @@ impl Strategy for OrbLondonOpen {
 
         let range_bonus = ((range / min_range - 1.0) * 10.0).min(12.0);
         let confidence = pyfloat::round(((52 + h4_bonus) as f64 + range_bonus).min(92.0), 1);
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
         self.traded = Some(v.today);

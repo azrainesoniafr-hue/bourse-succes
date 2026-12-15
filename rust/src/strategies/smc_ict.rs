@@ -6,7 +6,7 @@
 //! Live (`View::live`) takes get_signal's other branch: `calculate_indicators` on live's windows at every bar, the
 //! M15 swings found on the window itself, no tail fix.
 
-use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
 use crate::indicators::pairwise_sum;
 use chrono::Datelike;
@@ -171,6 +171,9 @@ pub struct SmcIct {
     min_confidence: f64,
     swings: Option<(*const f64, Swings)>,
     daily: Daily,
+    /// The lab's tuning sets these (min_confidence too): the daily cap and the fallback stop's share of price.
+    max_signals_per_day: u32,
+    fallback_sl_pct: f64,
 }
 
 impl SmcIct {
@@ -182,6 +185,8 @@ impl SmcIct {
             min_confidence,
             swings: None,
             daily: Daily::default(),
+            max_signals_per_day: MAX_SIGNALS_PER_DAY,
+            fallback_sl_pct: 0.01,
         }
     }
 
@@ -379,6 +384,16 @@ impl Strategy for SmcIct {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "max_signals_per_day" => self.max_signals_per_day = whole(key, v)? as u32,
+            "fallback_sl_pct" => self.fallback_sl_pct = v,
+            _ => return Err(format!("{key}: not a tuning parameter of SMC_ICT")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (b, j) = (&v.m15.bars, v.j);
         let (t, price) = (b.t[j], b.close[j]);
@@ -422,15 +437,16 @@ impl Strategy for SmcIct {
         let atr = if v.m15.atr[j].is_nan() { 0.0 } else { v.m15.atr[j] };
         let levels = if atr > 0.0 { self.sl_tp(&cfg, v, side, atr) } else { None };
         let (stop, target) = levels.unwrap_or_else(|| {
-            let tp_pct = 0.01 * cfg.rr_ratio;
+            let sl_pct = self.fallback_sl_pct;
+            let tp_pct = sl_pct * cfg.rr_ratio;
             match side {
-                Side::Buy => (price * (1.0 - 0.01), price * (1.0 + tp_pct)),
-                Side::Sell => (price * (1.0 + 0.01), price * (1.0 - tp_pct)),
+                Side::Buy => (price * (1.0 - sl_pct), price * (1.0 + tp_pct)),
+                Side::Sell => (price * (1.0 + sl_pct), price * (1.0 - tp_pct)),
             }
         });
 
         let day = clock::server_day(t);
-        if self.daily.count(day) >= MAX_SIGNALS_PER_DAY {
+        if self.daily.count(day) >= self.max_signals_per_day {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);

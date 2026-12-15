@@ -1,7 +1,7 @@
 //! ASIAN_RANGE (break of the 01:00-09:00 range at the London open):
 //! backend/strategies/implementations/asian_range_strategy.py, line for line.
 
-use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::indicators::{com_from_span, ewm_last};
 use crate::pyfloat;
 
@@ -25,7 +25,7 @@ fn cfg(sym: &str) -> (f64, f64, f64) {
 }
 
 /// `_build_asian_range`: high and low of the bar day's 01:00-08:59 bars before bar j, if at least 4.
-fn asian_range(v: &View) -> Option<(f64, f64)> {
+fn asian_range(v: &View, start_hour: i64, end_hour: i64) -> Option<(f64, f64)> {
     let b = &v.m15.bars;
     let midnight = b.t[v.j] - b.t[v.j].rem_euclid(86_400);
     let (mut hi, mut lo, mut n) = (f64::NEG_INFINITY, f64::INFINITY, 0);
@@ -34,7 +34,7 @@ fn asian_range(v: &View) -> Option<(f64, f64)> {
             break;
         }
         let hour = b.t[k].rem_euclid(86_400) / 3600;
-        if (1..9).contains(&hour) {
+        if (start_hour..end_hour).contains(&hour) {
             hi = hi.max(b.high[k]);
             lo = lo.min(b.low[k]);
             n += 1;
@@ -89,14 +89,35 @@ fn swing_target(h4: &Window, side: Side, entry: f64, min_tp: f64) -> Option<f64>
     }
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's and the default's, so one value serves all symbols.
 pub struct AsianRange {
     symbol: String,
     daily: Daily,
+    min_confidence: f64,
+    max_daily_signals: u32,
+    asian_start_hour: i64,
+    asian_end_hour: i64,
+    window_start_hour: i64,
+    window_end_hour: i64,
+    breakout_buf_atr: f64,
+    min_rr: f64,
 }
 
 impl AsianRange {
     pub fn new(symbol: &str) -> AsianRange {
-        AsianRange { symbol: symbol.to_string(), daily: Daily::default() }
+        AsianRange {
+            symbol: symbol.to_string(),
+            daily: Daily::default(),
+            min_confidence: MIN_CONFIDENCE,
+            max_daily_signals: MAX_DAILY_SIGNALS,
+            asian_start_hour: 1,
+            asian_end_hour: 9,
+            window_start_hour: 8,
+            window_end_hour: 12,
+            breakout_buf_atr: 0.15,
+            min_rr: MIN_RR,
+        }
     }
 }
 
@@ -109,6 +130,21 @@ impl Strategy for AsianRange {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "max_daily_signals" => self.max_daily_signals = whole(key, v)? as u32,
+            "asian_start_hour" => self.asian_start_hour = whole(key, v)? as i64,
+            "asian_end_hour" => self.asian_end_hour = whole(key, v)? as i64,
+            "window_start_hour" => self.window_start_hour = whole(key, v)? as i64,
+            "window_end_hour" => self.window_end_hour = whole(key, v)? as i64,
+            "breakout_buf_atr" => self.breakout_buf_atr = v,
+            "min_rr" => self.min_rr = v,
+            _ => return Err(format!("{key}: not a tuning parameter of ASIAN_RANGE_BREAKOUT")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (pip, min_range_pips, sl_buf_atr) = cfg(&self.symbol.to_uppercase().replace(' ', ""));
         let j = v.j;
@@ -116,14 +152,14 @@ impl Strategy for AsianRange {
             return Signal::hold(0.0);
         }
         let minute_of_day = v.m15.bars.t[j].rem_euclid(86_400) / 60;
-        if !(8 * 60 + 45..=12 * 60).contains(&minute_of_day) {
+        if !(self.window_start_hour * 60 + 45..=self.window_end_hour * 60).contains(&minute_of_day) {
             return Signal::hold(0.0);
         }
-        if self.daily.count_in(v, "asian_range") >= MAX_DAILY_SIGNALS {
+        if self.daily.count_in(v, "asian_range") >= self.max_daily_signals {
             return Signal::hold(0.0);
         }
 
-        let Some((asian_high, asian_low)) = asian_range(v) else { return Signal::hold(0.0) };
+        let Some((asian_high, asian_low)) = asian_range(v, self.asian_start_hour, self.asian_end_hour) else { return Signal::hold(0.0) };
         let range_size = asian_high - asian_low;
         let min_range = min_range_pips * pip;
         if range_size < min_range {
@@ -133,7 +169,7 @@ impl Strategy for AsianRange {
         let close = &v.m15.bars.close;
         let (curr, prev) = (close[j], close[j - 1]);
         let atr = v.m15.atr[j]; // the loader's column, set long before bar 50
-        let buf = atr * 0.15;
+        let buf = atr * self.breakout_buf_atr;
         let side = if curr > asian_high + buf && prev <= asian_high {
             Side::Buy
         } else if curr < asian_low - buf && prev >= asian_low {
@@ -173,7 +209,8 @@ impl Strategy for AsianRange {
             };
         }
 
-        let min_tp_dist = sl_dist * MIN_RR;
+        let min_rr = self.min_rr;
+        let min_tp_dist = sl_dist * min_rr;
         let tp = match side {
             Side::Buy => {
                 let min_tp = entry + min_tp_dist;
@@ -190,12 +227,12 @@ impl Strategy for AsianRange {
                 }
             }
         };
-        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { MIN_RR };
+        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { min_rr };
 
         let range_quality = pyfloat::min((range_size / min_range - 1.0) * 20.0, 15.0);
-        let rr_bonus = pyfloat::min((rr - MIN_RR) * 5.0, 10.0);
+        let rr_bonus = pyfloat::min((rr - min_rr) * 5.0, 10.0);
         let confidence = pyfloat::round(pyfloat::min(55.0 + h4_bonus + range_quality + rr_bonus, 94.0), 1);
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 

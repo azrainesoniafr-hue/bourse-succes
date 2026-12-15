@@ -1,7 +1,7 @@
 //! VWAP_REVERSAL (touch of the day's VWAP +-2 sigma band, M5 rejection candle, target VWAP or the opposite 1 sigma):
 //! backend/strategies/implementations/vwap_reversal_strategy.py, line for line.
 
-use super::{ema_pullback::m5_reversal, Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{ema_pullback::m5_reversal, whole, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
 use crate::indicators::pairwise_sum;
 use crate::pyfloat;
@@ -74,14 +74,35 @@ fn vwap_bands(m5: &Window) -> Option<(f64, f64)> {
     Some((vwap, sd))
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's and the default's, so one value serves all symbols.
 pub struct VwapReversal {
     symbol: String,
     daily: Daily,
+    sigma_entry: f64,
+    sigma_sl: f64,
+    touch_tol: f64,
+    min_rr: f64,
+    min_confidence: f64,
+    max_daily: u32,
+    session_start: u32,
+    session_end: u32,
 }
 
 impl VwapReversal {
     pub fn new(symbol: &str) -> VwapReversal {
-        VwapReversal { symbol: symbol.to_string(), daily: Daily::default() }
+        VwapReversal {
+            symbol: symbol.to_string(),
+            daily: Daily::default(),
+            sigma_entry: 2.0,
+            sigma_sl: 2.5,
+            touch_tol: 0.15,
+            min_rr: MIN_RR,
+            min_confidence: MIN_CONFIDENCE,
+            max_daily: MAX_DAILY,
+            session_start: 8,
+            session_end: 21,
+        }
     }
 }
 
@@ -94,16 +115,31 @@ impl Strategy for VwapReversal {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "sigma_entry" => self.sigma_entry = v,
+            "sigma_sl" => self.sigma_sl = v,
+            "touch_tol" => self.touch_tol = v,
+            "min_rr" => self.min_rr = v,
+            "min_confidence" => self.min_confidence = v,
+            "max_daily" => self.max_daily = whole(key, v)? as u32,
+            "session_start" => self.session_start = whole(key, v)? as u32,
+            "session_end" => self.session_end = whole(key, v)? as u32,
+            _ => return Err(format!("{key}: not a tuning parameter of VWAP_INSTITUTIONAL_REVERSAL")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (pip, min_sl_pips) = cfg(&self.symbol.to_uppercase().replace(' ', ""));
         let j = v.j;
         if j + 1 < 20 {
             return Signal::hold(0.0);
         }
-        if !(8..21).contains(&clock::hour(v.m15.bars.t[j])) {
+        if !(self.session_start..self.session_end).contains(&clock::hour(v.m15.bars.t[j])) {
             return Signal::hold(0.0);
         }
-        if self.daily.count_in(v, "vwap_reversal") >= MAX_DAILY {
+        if self.daily.count_in(v, "vwap_reversal") >= self.max_daily {
             return Signal::hold(0.0);
         }
 
@@ -111,9 +147,9 @@ impl Strategy for VwapReversal {
         let Some((vwap, sd)) = vwap_bands(m5) else { return Signal::hold(0.0) };
         let b = &v.m15.bars;
         let (entry, curr_hi, curr_lo) = (b.close[j], b.high[j], b.low[j]);
-        let (sd2_upper, sd2_lower) = (vwap + 2.0 * sd, vwap - 2.0 * sd);
+        let (sd2_upper, sd2_lower) = (vwap + self.sigma_entry * sd, vwap - self.sigma_entry * sd);
 
-        let tol = sd * 0.15;
+        let tol = sd * self.touch_tol;
         let side = if curr_hi >= sd2_upper - tol && entry <= sd2_upper + sd * 0.5 {
             Side::Sell
         } else if curr_lo <= sd2_lower + tol && entry >= sd2_lower - sd * 0.5 {
@@ -145,8 +181,8 @@ impl Strategy for VwapReversal {
 
         let atr = v.m15.atr[j];
         let mut sl = match side {
-            Side::Buy => (vwap - 2.5 * sd) - atr * 0.1,
-            Side::Sell => (vwap + 2.5 * sd) + atr * 0.1,
+            Side::Buy => (vwap - self.sigma_sl * sd) - atr * 0.1,
+            Side::Sell => (vwap + self.sigma_sl * sd) + atr * 0.1,
         };
         let mut sl_dist = (entry - sl).abs();
         let min_sl = min_sl_pips * pip;
@@ -158,33 +194,34 @@ impl Strategy for VwapReversal {
             };
         }
 
+        let min_rr = self.min_rr;
         let tp = match side {
             Side::Buy => {
                 let opposite = vwap + sd;
-                if opposite > entry && (opposite - entry).abs() / sl_dist >= MIN_RR {
+                if opposite > entry && (opposite - entry).abs() / sl_dist >= min_rr {
                     opposite
-                } else if vwap > entry && (vwap - entry).abs() / sl_dist >= MIN_RR * 0.8 {
+                } else if vwap > entry && (vwap - entry).abs() / sl_dist >= min_rr * 0.8 {
                     vwap
                 } else {
-                    entry + sl_dist * MIN_RR
+                    entry + sl_dist * min_rr
                 }
             }
             Side::Sell => {
                 let opposite = vwap - sd;
-                if opposite < entry && (opposite - entry).abs() / sl_dist >= MIN_RR {
+                if opposite < entry && (opposite - entry).abs() / sl_dist >= min_rr {
                     opposite
-                } else if vwap < entry && (vwap - entry).abs() / sl_dist >= MIN_RR * 0.8 {
+                } else if vwap < entry && (vwap - entry).abs() / sl_dist >= min_rr * 0.8 {
                     vwap
                 } else {
-                    entry - sl_dist * MIN_RR
+                    entry - sl_dist * min_rr
                 }
             }
         };
-        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { MIN_RR };
+        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { min_rr };
 
-        let rr_bonus = pyfloat::min((rr - MIN_RR) * 6.0, 10.0);
+        let rr_bonus = pyfloat::min((rr - min_rr) * 6.0, 10.0);
         let confidence = pyfloat::round(pyfloat::min(44.0 + rej_bonus + h4_bonus + rr_bonus, 93.0), 1);
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 

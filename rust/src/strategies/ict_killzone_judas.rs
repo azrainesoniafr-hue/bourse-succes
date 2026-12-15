@@ -6,7 +6,7 @@
 //! LONDON (02-05) either way, and no other use of the hour (midnight rows are hour 0, the Asian window ends at 00:00
 //! and starts at 20:00, where no offset change falls). So New York wall time here is server time - 7 h.
 
-use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
 use crate::indicators::pairwise_sum;
 use crate::pyfloat;
@@ -81,12 +81,12 @@ fn sweep(m5: &Window, side: Side, level: f64, lookback: usize) -> Option<(usize,
 }
 
 /// `_detect_mss`: the first close after the sweep beyond the 10 bars before it: (row, break level).
-fn structure_shift(m5: &Window, side: Side, si: usize) -> Option<(usize, f64)> {
+fn structure_shift(m5: &Window, side: Side, si: usize, pivot_lookback: usize) -> Option<(usize, f64)> {
     let (h, l, c) = (m5.high(), m5.low(), m5.close());
     if si < 5 || c.len() < si + 3 {
         return None;
     }
-    let left = si.saturating_sub(10)..si;
+    let left = si.saturating_sub(pivot_lookback)..si;
     match side {
         Side::Sell => {
             let pivot = l[left].iter().copied().fold(f64::INFINITY, f64::min);
@@ -99,17 +99,38 @@ fn structure_shift(m5: &Window, side: Side, si: usize) -> Option<(usize, f64)> {
     }
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's "rr", the default's, and the 2.5 floor of the target: one value for all.
 pub struct IctKillzoneJudas {
     /// (pip, sl_buffer, min_sl_pips); None: unsupported symbol.
     cfg: Option<(f64, f64, f64)>,
     daily: Daily,
+    max_signals_per_day: u32,
+    mss_pivot_lookback: usize,
+    disp_atr_mult: f64,
+    disp_window_bars: usize,
+    fvg_retest_tol: f64,
+    ote_shallow: f64,
+    ote_deep: f64,
+    min_rr: f64,
 }
 
 impl IctKillzoneJudas {
     pub fn new(symbol: &str) -> IctKillzoneJudas {
         let sym = symbol.to_uppercase().replace(' ', "");
         let cfg = CONFIGS.iter().find(|c| c.0 == sym).map(|c| (c.1, c.2, c.3));
-        IctKillzoneJudas { cfg, daily: Daily::default() }
+        IctKillzoneJudas {
+            cfg,
+            daily: Daily::default(),
+            max_signals_per_day: MAX_SIGNALS_PER_DAY,
+            mss_pivot_lookback: 10,
+            disp_atr_mult: 1.2,
+            disp_window_bars: 8,
+            fvg_retest_tol: 0.2,
+            ote_shallow: 0.62,
+            ote_deep: 0.79,
+            min_rr: RR,
+        }
     }
 }
 
@@ -120,6 +141,21 @@ impl Strategy for IctKillzoneJudas {
 
     fn reset_daily_state(&mut self) {
         self.daily.reset();
+    }
+
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "max_signals_per_day" => self.max_signals_per_day = whole(key, v)? as u32,
+            "mss_pivot_lookback" => self.mss_pivot_lookback = whole(key, v)?,
+            "disp_atr_mult" => self.disp_atr_mult = v,
+            "disp_window_bars" => self.disp_window_bars = whole(key, v)?,
+            "fvg_retest_tol" => self.fvg_retest_tol = v,
+            "ote_shallow" => self.ote_shallow = v,
+            "ote_deep" => self.ote_deep = v,
+            "min_rr" => self.min_rr = v,
+            _ => return Err(format!("{key}: not a tuning parameter of ICT_KILLZONE_JUDAS")),
+        }
+        Ok(())
     }
 
     fn analyze(&mut self, v: &View) -> Signal {
@@ -200,12 +236,12 @@ impl Strategy for IctKillzoneJudas {
             let baseline = pairwise_sum(&vol[si - 20..si]) / 20.0;
             baseline > 0.0 && vol[si] >= baseline * 1.3
         };
-        let Some((mi, mss_level)) = structure_shift(m5, side, si) else { return Signal::hold(40.0) };
+        let Some((mi, mss_level)) = structure_shift(m5, side, si, self.mss_pivot_lookback) else { return Signal::hold(40.0) };
 
         let (o, h, l, c) = (m5.open(), m5.high(), m5.low(), m5.close());
         let n = c.len();
-        let min_body = m5.last(&m5.frame.atr) * 1.2; // `_atr` reads the M5 atr column
-        let displaced = (mi.max(1)..n.min(mi + 8)).any(|i| {
+        let min_body = m5.last(&m5.frame.atr) * self.disp_atr_mult; // `_atr` reads the M5 atr column
+        let displaced = (mi.max(1)..n.min(mi + self.disp_window_bars)).any(|i| {
             let bullish = c[i] > o[i];
             let aligned = (side == Side::Buy && bullish) || (side == Side::Sell && !bullish);
             aligned && (c[i] - o[i]).abs() >= min_body
@@ -224,15 +260,15 @@ impl Strategy for IctKillzoneJudas {
         };
 
         let entry = c[end];
-        let fvg_tol = (fvg_high - fvg_low) * 0.2;
+        let fvg_tol = (fvg_high - fvg_low) * self.fvg_retest_tol;
         let in_fvg = (fvg_low - fvg_tol) <= entry && entry <= (fvg_high + fvg_tol);
         let mv = (extreme - mss_level).abs();
         if mv <= 0.0 {
             return Signal::hold(40.0);
         }
         let (ote_low, ote_high) = match side {
-            Side::Sell => (mss_level + mv * 0.62, mss_level + mv * 0.79),
-            Side::Buy => (mss_level - mv * 0.79, mss_level - mv * 0.62),
+            Side::Sell => (mss_level + mv * self.ote_shallow, mss_level + mv * self.ote_deep),
+            Side::Buy => (mss_level - mv * self.ote_deep, mss_level - mv * self.ote_shallow),
         };
         if !in_fvg || !(ote_low <= entry && entry <= ote_high) {
             return Signal::hold(58.0);
@@ -251,25 +287,26 @@ impl Strategy for IctKillzoneJudas {
                 Side::Sell => entry + sl_dist,
             };
         }
+        let rr_min = self.min_rr;
         let mut tp2 = match side {
             Side::Buy => {
                 let liq = [asian_high, pdh, eq_high].into_iter().filter(|&x| x > entry);
                 let tp1 = liq.fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| pyfloat::min(m, x))));
-                let tp1 = tp1.unwrap_or(entry + sl_dist * RR);
-                pyfloat::max(tp1, entry + sl_dist * RR)
+                let tp1 = tp1.unwrap_or(entry + sl_dist * rr_min);
+                pyfloat::max(tp1, entry + sl_dist * rr_min)
             }
             Side::Sell => {
                 let liq = [asian_low, pdl, eq_low].into_iter().filter(|&x| x < entry);
                 let tp1 = liq.fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| pyfloat::max(m, x))));
-                let tp1 = tp1.unwrap_or(entry - sl_dist * RR);
-                pyfloat::min(tp1, entry - sl_dist * RR)
+                let tp1 = tp1.unwrap_or(entry - sl_dist * rr_min);
+                pyfloat::min(tp1, entry - sl_dist * rr_min)
             }
         };
-        let rr = if sl_dist > 0.0 { (tp2 - entry).abs() / sl_dist } else { RR };
-        if rr < 2.5 {
+        let rr = if sl_dist > 0.0 { (tp2 - entry).abs() / sl_dist } else { rr_min };
+        if rr < rr_min {
             tp2 = match side {
-                Side::Buy => entry + sl_dist * 2.5,
-                Side::Sell => entry - sl_dist * 2.5,
+                Side::Buy => entry + sl_dist * rr_min,
+                Side::Sell => entry - sl_dist * rr_min,
             };
         }
 
@@ -285,7 +322,7 @@ impl Strategy for IctKillzoneJudas {
             return Signal::hold(conf);
         }
         let day = clock::server_day(bars.t[j]);
-        if self.daily.count(day) >= MAX_SIGNALS_PER_DAY {
+        if self.daily.count(day) >= self.max_signals_per_day {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);

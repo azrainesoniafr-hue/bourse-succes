@@ -1,7 +1,7 @@
 //! TREND_RSI_PULLBACK (16-bar M15 breakout in the H4 trend):
 //! backend/strategies/implementations/trend_rsi_pullback_strategy.py, line for line.
 
-use super::{Daily, Side, Signal, Strategy, Tf, View};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View};
 use crate::clock;
 use crate::indicators::{com_from_span, ewm_mean};
 use crate::pyfloat;
@@ -37,11 +37,11 @@ fn min_sl_pips(sym: &str) -> f64 {
 }
 
 /// `_h4_trend`: close against EMA50 (0.03 % bands) and EMA50 against its value 5 bars back.
-fn h4_trend(close: &[f64]) -> i8 {
+fn h4_trend(close: &[f64], span: f64) -> i8 {
     if close.len() < 60 {
         return 0;
     }
-    let ema50 = ewm_mean(close, com_from_span(50.0));
+    let ema50 = ewm_mean(close, com_from_span(span));
     let n = ema50.len();
     let (price, now, old) = (close[n - 1], ema50[n - 1], ema50[n - 6]);
     if price > now * 1.0003 && now > old {
@@ -53,14 +53,34 @@ fn h4_trend(close: &[f64]) -> i8 {
     }
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them.
 pub struct TrendRsiPullback {
     symbol: String,
     daily: Daily,
+    breakout_bars: usize,
+    sl_atr: f64,
+    tp_atr: f64,
+    min_confidence: f64,
+    rsi_buy_max: f64,
+    rsi_sell_min: f64,
+    h4_ema_span: f64,
+    session_start: u32,
 }
 
 impl TrendRsiPullback {
     pub fn new(symbol: &str) -> TrendRsiPullback {
-        TrendRsiPullback { symbol: symbol.to_string(), daily: Daily::default() }
+        TrendRsiPullback {
+            symbol: symbol.to_string(),
+            daily: Daily::default(),
+            breakout_bars: BREAKOUT_BARS,
+            sl_atr: SL_ATR,
+            tp_atr: TP_ATR,
+            min_confidence: MIN_CONFIDENCE,
+            rsi_buy_max: 70.0,
+            rsi_sell_min: 30.0,
+            h4_ema_span: 50.0,
+            session_start: 7,
+        }
     }
 }
 
@@ -73,14 +93,29 @@ impl Strategy for TrendRsiPullback {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "breakout_bars" => self.breakout_bars = whole(key, v)?,
+            "sl_atr" => self.sl_atr = v,
+            "tp_atr" => self.tp_atr = v,
+            "min_confidence" => self.min_confidence = v,
+            "rsi_buy_max" => self.rsi_buy_max = v,
+            "rsi_sell_min" => self.rsi_sell_min = v,
+            "h4_ema_span" => self.h4_ema_span = v,
+            "session_start" => self.session_start = whole(key, v)? as u32,
+            _ => return Err(format!("{key}: not a tuning parameter of TREND_RSI_PULLBACK")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let sym = self.symbol.to_uppercase().replace(' ', "");
         let j = v.j;
-        if j + 1 < BREAKOUT_BARS + 5 {
+        if j + 1 < self.breakout_bars + 5 {
             return Signal::hold(0.0);
         }
         let t = v.m15.bars.t[j];
-        if !(7..20).contains(&clock::hour(t)) {
+        if !(self.session_start..20).contains(&clock::hour(t)) {
             return Signal::hold(0.0);
         }
         // Its cap is keyed on the bar's own date (server clock), not on date.today().
@@ -101,39 +136,40 @@ impl Strategy for TrendRsiPullback {
         let b = &v.m15.bars;
         let (o, h, l, c) = (b.open[j], b.high[j], b.low[j], b.close[j]);
         let bar_range = h - l;
-        let prev = j - BREAKOUT_BARS..j;
+        let prev = j - self.breakout_bars..j;
         let range_high = b.high[prev.clone()].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let range_low = b.low[prev].iter().copied().fold(f64::INFINITY, f64::min);
 
         let body_ok = |body: f64| if bar_range > 1e-10 { body / bar_range > 0.20 } else { false };
-        let (side, confidence) = match h4_trend(v.frames[0].close()) {
+        let (buy_max, sell_min) = (self.rsi_buy_max, self.rsi_sell_min);
+        let (side, confidence) = match h4_trend(v.frames[0].close(), self.h4_ema_span) {
             1 => {
-                if c <= range_high || rsi >= 70.0 || !(c > o) || !body_ok(c - o) {
+                if c <= range_high || rsi >= buy_max || !(c > o) || !body_ok(c - o) {
                     return Signal::hold(0.0);
                 }
                 let breakout = (c - range_high) / atr;
-                let rsi_room = (70.0 - rsi) / 10.0;
+                let rsi_room = (buy_max - rsi) / 10.0;
                 (Side::Buy, 65.0 + pyfloat::min(breakout * 8.0, 10.0) + pyfloat::min(rsi_room * 3.0, 8.0))
             }
             -1 => {
-                if c >= range_low || rsi <= 30.0 || !(c < o) || !body_ok(o - c) {
+                if c >= range_low || rsi <= sell_min || !(c < o) || !body_ok(o - c) {
                     return Signal::hold(0.0);
                 }
                 let breakout = (range_low - c) / atr;
-                let rsi_room = (rsi - 30.0) / 10.0;
+                let rsi_room = (rsi - sell_min) / 10.0;
                 (Side::Sell, 65.0 + pyfloat::min(breakout * 8.0, 10.0) + pyfloat::min(rsi_room * 3.0, 8.0))
             }
             _ => return Signal::hold(0.0),
         };
 
         let confidence = pyfloat::round(pyfloat::min(pyfloat::max(confidence, 0.0), 100.0), 1);
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 
         let min_sl = min_sl_pips(&sym) * symbol_pip(&sym);
-        let sl_dist = pyfloat::max(atr * SL_ATR, min_sl);
-        let tp_dist = sl_dist * TP_ATR / SL_ATR;
+        let sl_dist = pyfloat::max(atr * self.sl_atr, min_sl);
+        let tp_dist = sl_dist * self.tp_atr / self.sl_atr;
         let (sl, tp) = match side {
             Side::Buy => (c - sl_dist, c + tp_dist),
             Side::Sell => (c + sl_dist, c - tp_dist),

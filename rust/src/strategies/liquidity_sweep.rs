@@ -1,7 +1,7 @@
 //! LIQUIDITY_SWEEP_REVERSAL (M15 sweep of a key level with a rejection wick, M5 gap, H4 EMA200 context):
 //! backend/strategies/implementations/liquidity_sweep_strategy.py, line for line.
 
-use super::{Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::data::Frame;
 use crate::pyfloat;
 
@@ -35,9 +35,9 @@ struct Levels {
 
 /// `_get_key_levels`: previous day's range in the last 300 M15 bars, the last 20 H4 bars' range, equal and recent
 /// 5-bar M15 swings of the last 60 bars; rounded to 5 decimals, duplicates out.
-fn key_levels(m15: &Frame, j: usize, h4: &Window, atr: f64) -> Levels {
+fn key_levels(m15: &Frame, j: usize, h4: &Window, atr: f64, eq_level_tol_atr: f64) -> Levels {
     let bars = &m15.bars;
-    let tol = atr * 0.5;
+    let tol = atr * eq_level_tol_atr;
     let (mut highs, mut lows) = (Vec::new(), Vec::new());
 
     let first = (j + 1).saturating_sub(300);
@@ -150,29 +150,50 @@ fn detect_sweep(o: &[f64], h: &[f64], l: &[f64], c: &[f64], levels: &Levels) -> 
 }
 
 /// `_find_fvg_m5`: a 3-bar gap among the last 8 M5 bars.
-fn m5_gap(m5: &Window, side: Side) -> bool {
+fn m5_gap(m5: &Window, side: Side, lookback: usize) -> bool {
     let (h, l) = (m5.high(), m5.low());
     if h.len() < 4 {
         return false;
     }
     let end = h.len() - 1;
-    (2.max(end.saturating_sub(8)) + 1..=end).rev().any(|i| match side {
+    (2.max(end.saturating_sub(lookback)) + 1..=end).rev().any(|i| match side {
         Side::Buy => h[i - 2] < l[i],
         Side::Sell => l[i - 2] > h[i],
     })
 }
 
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's and the default's, so one value serves all symbols.
 pub struct LiquiditySweep {
     cfg: (f64, f64, f64),
     /// `_daily_signals` keyed on `date.today()` only: one count per UTC day across symbols.
     daily: Daily,
+    min_confidence: f64,
+    max_daily: u32,
+    session_start: i64,
+    session_end: i64,
+    sl_buf_atr: f64,
+    eq_level_tol_atr: f64,
+    fvg_lookback_m5: usize,
+    min_rr: f64,
 }
 
 impl LiquiditySweep {
     pub fn new(symbol: &str) -> LiquiditySweep {
         let up = symbol.to_uppercase().replace(' ', "");
         let cfg = CONFIGS.iter().find(|c| c.0 == up).map_or((0.0001, 10.0, 0.00015), |c| (c.1, c.2, c.3));
-        LiquiditySweep { cfg, daily: Daily::default() }
+        LiquiditySweep {
+            cfg,
+            daily: Daily::default(),
+            min_confidence: MIN_CONFIDENCE,
+            max_daily: MAX_DAILY,
+            session_start: 9,
+            session_end: 22,
+            sl_buf_atr: 0.15,
+            eq_level_tol_atr: 0.5,
+            fvg_lookback_m5: 8,
+            min_rr: MIN_RR,
+        }
     }
 }
 
@@ -185,6 +206,21 @@ impl Strategy for LiquiditySweep {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "max_daily" => self.max_daily = whole(key, v)? as u32,
+            "session_start_hour" => self.session_start = whole(key, v)? as i64,
+            "session_end_hour" => self.session_end = whole(key, v)? as i64,
+            "sl_buf_atr" => self.sl_buf_atr = v,
+            "eq_level_tol_atr" => self.eq_level_tol_atr = v,
+            "fvg_lookback_m5" => self.fvg_lookback_m5 = whole(key, v)?,
+            "min_rr" => self.min_rr = v,
+            _ => return Err(format!("{key}: not a tuning parameter of LIQUIDITY_SWEEP_REVERSAL")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (h4, m5) = (&v.frames[0], &v.frames[1]);
         let (pip, min_sl_pips, spread) = self.cfg;
@@ -192,12 +228,12 @@ impl Strategy for LiquiditySweep {
         let bars = &v.m15.bars;
         assert!(j + 1 >= 30, "the warm-up keeps 30 M15 bars");
         let hour = bars.t[j].rem_euclid(86_400) / 3600;
-        if !(9..22).contains(&hour) || self.daily.count_in(v, "liquidity_sweep") >= MAX_DAILY {
+        if !(self.session_start..self.session_end).contains(&hour) || self.daily.count_in(v, "liquidity_sweep") >= self.max_daily {
             return Signal::hold(0.0);
         }
         let atr = v.m15.atr[j]; // `_atr` reads the M15 atr column
         assert!(!atr.is_nan(), "the warm-up keeps the M15 atr defined");
-        let levels = key_levels(v.m15, j, h4, atr);
+        let levels = key_levels(v.m15, j, h4, atr, self.eq_level_tol_atr);
         if levels.highs.is_empty() && levels.lows.is_empty() {
             return Signal::hold(0.0);
         }
@@ -206,7 +242,7 @@ impl Strategy for LiquiditySweep {
         else {
             return Signal::hold(12.0);
         };
-        let fvg_bonus = if m5_gap(m5, side) { 15.0 } else { -5.0 };
+        let fvg_bonus = if m5_gap(m5, side, self.fvg_lookback_m5) { 15.0 } else { -5.0 };
 
         // H4 context: the frame's ema_200 column (live's window), 205+ bars here.
         assert!(h4.len() >= 205, "missing_runtime_inputs keeps the H4 window at 499 bars");
@@ -245,7 +281,8 @@ impl Strategy for LiquiditySweep {
             (true, _) => -5.0,
         };
 
-        let sl_buf = pyfloat::max(atr * 0.15, spread * 3.0);
+        let sl_buf = pyfloat::max(atr * self.sl_buf_atr, spread * 3.0);
+        let min_rr = self.min_rr;
         let mut sl = match side {
             Side::Buy => extreme - sl_buf,
             Side::Sell => extreme + sl_buf,
@@ -261,7 +298,7 @@ impl Strategy for LiquiditySweep {
         }
         let tp = match side {
             Side::Buy => {
-                let min_tp = entry + sl_dist * MIN_RR;
+                let min_tp = entry + sl_dist * min_rr;
                 let floor = pyfloat::max(entry * 1.001, min_tp);
                 let opp = levels.highs.iter().copied().filter(|&lv| lv > floor).fold(None, |m: Option<f64>, lv| {
                     Some(m.map_or(lv, |m| pyfloat::min(m, lv)))
@@ -269,7 +306,7 @@ impl Strategy for LiquiditySweep {
                 opp.filter(|&d| d > min_tp).unwrap_or(min_tp)
             }
             Side::Sell => {
-                let min_tp = entry - sl_dist * MIN_RR;
+                let min_tp = entry - sl_dist * min_rr;
                 let ceiling = pyfloat::min(entry * 0.999, min_tp);
                 let opp = levels.lows.iter().copied().filter(|&lv| lv < ceiling).fold(None, |m: Option<f64>, lv| {
                     Some(m.map_or(lv, |m| pyfloat::max(m, lv)))
@@ -277,13 +314,13 @@ impl Strategy for LiquiditySweep {
                 opp.filter(|&d| d < min_tp).unwrap_or(min_tp)
             }
         };
-        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { MIN_RR };
+        let rr = if sl_dist > 0.0 { (tp - entry).abs() / sl_dist } else { min_rr };
 
         let wick_bonus = pyfloat::min(wick_pct * 20.0, 12.0);
-        let rr_bonus = pyfloat::min((rr - MIN_RR) * 4.0, 10.0);
+        let rr_bonus = pyfloat::min((rr - min_rr) * 4.0, 10.0);
         let confidence = 48.0 + fvg_bonus + h4_bonus + wick_bonus + rr_bonus - penalty;
         let confidence = pyfloat::round(pyfloat::min(confidence, 94.0), 1);
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
         self.daily.increment_in(v, "liquidity_sweep");

@@ -1,7 +1,7 @@
 //! TRADING_SASHA v3 (H4 bias and premium/discount, M15 confluences, M5 confirmation, zone stop and target):
 //! backend/strategies/implementations/trading_sasha_strategy.py, line for line, with BaseStrategy's daily cap.
 
-use super::{juan_swing_fib::swing_indices, Daily, Side, Signal, Strategy, Tf, View, Window};
+use super::{whole, juan_swing_fib::swing_indices, Daily, Side, Signal, Strategy, Tf, View, Window};
 use crate::clock;
 use crate::indicators::pairwise_sum;
 use crate::pyfloat;
@@ -28,6 +28,14 @@ struct Cfg {
     ob_lookback: usize,
     fvg_lookback: usize,
     session: Session,
+    // The literals tune_params.json names (same for every symbol): the lab's tuning sets them.
+    h4_premium_block: f64,
+    h4_discount_block: f64,
+    m15_buy_max_pct: f64,
+    m15_sell_min_pct: f64,
+    opposing_ratio_max: f64,
+    mss_min_confirmations: usize,
+    london_ny_start: i64,
 }
 
 const fn cfg(pip: f64, mc: u32, max_rr: f64, buf: f64, min_sl: f64, ob: usize, fvg: usize, s: Session) -> Cfg {
@@ -41,6 +49,13 @@ const fn cfg(pip: f64, mc: u32, max_rr: f64, buf: f64, min_sl: f64, ob: usize, f
         ob_lookback: ob,
         fvg_lookback: fvg,
         session: s,
+        h4_premium_block: 75.0,
+        h4_discount_block: 25.0,
+        m15_buy_max_pct: 55.0,
+        m15_sell_min_pct: 45.0,
+        opposing_ratio_max: 0.30,
+        mss_min_confirmations: 3,
+        london_ny_start: 10,
     }
 }
 
@@ -74,7 +89,7 @@ fn min_of(a: &[f64]) -> f64 {
 }
 
 /// Gate 1, `_gate1_h4_bias` on the last 20 H4 bars: the side, or None (NEUTRAL).
-fn h4_bias(h4: &Window, price: f64) -> Option<Side> {
+fn h4_bias(h4: &Window, price: f64, cfg: &Cfg) -> Option<Side> {
     let k = h4.len().saturating_sub(20);
     let (h, l, c) = (&h4.high()[k..], &h4.low()[k..], &h4.close()[k..]);
     let (sh, sl) = swing_indices(h, l, 2);
@@ -99,9 +114,9 @@ fn h4_bias(h4: &Window, price: f64) -> Option<Side> {
     let (hi, lo) = (max_of(h), min_of(l));
     let range = hi - lo;
     let pd = if range > 0.0 { pyfloat::round((price - lo) / range * 100.0, 1) } else { 50.0 };
-    if bull && pd <= 75.0 {
+    if bull && pd <= cfg.h4_premium_block {
         Some(Side::Buy)
-    } else if !bull && bear && pd >= 25.0 {
+    } else if !bull && bear && pd >= cfg.h4_discount_block {
         Some(Side::Sell)
     } else {
         None
@@ -175,7 +190,7 @@ fn m15_structure(side: Side, o: &[f64], h: &[f64], l: &[f64], c: &[f64], price: 
     let (mut sl_zones, mut tp_zones) = (Vec::new(), Vec::new());
     match side {
         Side::Buy => {
-            if price_pct > 55.0 {
+            if price_pct > cfg.m15_buy_max_pct {
                 return None;
             }
             if let Some(z) = last3(&ob_bull).into_iter().find(|z| z.1 <= price && price <= z.0 * 1.002) {
@@ -200,7 +215,7 @@ fn m15_structure(side: Side, o: &[f64], h: &[f64], l: &[f64], c: &[f64], price: 
             opposing += bear_bos as u32 + recent_sweeps.iter().any(|s| !s.0) as u32;
         }
         Side::Sell => {
-            if price_pct < 45.0 {
+            if price_pct < cfg.m15_sell_min_pct {
                 return None;
             }
             if let Some(z) = last3(&ob_bear).into_iter().find(|z| z.1 * 0.998 <= price && price <= z.0) {
@@ -225,7 +240,7 @@ fn m15_structure(side: Side, o: &[f64], h: &[f64], l: &[f64], c: &[f64], price: 
             opposing += bull_bos as u32 + recent_sweeps.iter().any(|s| s.0) as u32;
         }
     }
-    if opposing > 0 && confluence > 0 && opposing as f64 / confluence as f64 > 0.30 {
+    if opposing > 0 && confluence > 0 && opposing as f64 / confluence as f64 > cfg.opposing_ratio_max {
         return None;
     }
     if opposing >= confluence && confluence > 0 {
@@ -245,8 +260,8 @@ fn m15_structure(side: Side, o: &[f64], h: &[f64], l: &[f64], c: &[f64], price: 
     Some((confluence, sl_zones, tp_zones))
 }
 
-/// `_check_mss_strong`: 3 of the last 4 steps higher lows (BUY) / lower highs (SELL).
-fn strong_shift(l: &[f64], h: &[f64], side: Side) -> bool {
+/// `_check_mss_strong`: min_confirmations (3) of the last 4 steps higher lows (BUY) / lower highs (SELL).
+fn strong_shift(l: &[f64], h: &[f64], side: Side, min_confirmations: usize) -> bool {
     let n = l.len();
     if n < 5 {
         return false;
@@ -257,11 +272,11 @@ fn strong_shift(l: &[f64], h: &[f64], side: Side) -> bool {
             Side::Sell => h[i] < h[i - 1],
         })
         .count();
-    count >= 3
+    count >= min_confirmations
 }
 
 /// Gate 3, `_gate3_m5_confirm` on the last 20 M5 bars.
-fn m5_confirm(side: Side, m5: &Window) -> bool {
+fn m5_confirm(side: Side, m5: &Window, min_confirmations: usize) -> bool {
     if m5.len() < 22 {
         return false;
     }
@@ -283,7 +298,7 @@ fn m5_confirm(side: Side, m5: &Window) -> bool {
     let price = lc;
     let candle_range = lh - ll;
     let strong_body = candle_range > 0.0 && last_body > candle_range * 0.35;
-    let mss = strong_shift(l, h, side);
+    let mss = strong_shift(l, h, side, min_confirmations);
     let body = (lc - lo).abs();
     match side {
         Side::Buy => {
@@ -322,13 +337,14 @@ fn m5_confirm(side: Side, m5: &Window) -> bool {
 pub struct TradingSasha {
     cfg: Cfg,
     daily: Daily,
+    max_signals_per_day: u32,
 }
 
 impl TradingSasha {
     pub fn new(symbol: &str) -> TradingSasha {
         let up = symbol.to_uppercase();
         let cfg = CONFIGS.iter().find(|c| c.0 == up).map_or(DEFAULT, |c| c.1);
-        TradingSasha { cfg, daily: Daily::default() }
+        TradingSasha { cfg, daily: Daily::default(), max_signals_per_day: MAX_SIGNALS_PER_DAY }
     }
 }
 
@@ -341,6 +357,22 @@ impl Strategy for TradingSasha {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        let c = &mut self.cfg;
+        match key {
+            "max_signals_per_day" => self.max_signals_per_day = whole(key, v)? as u32,
+            "h4_premium_block" => c.h4_premium_block = v,
+            "h4_discount_block" => c.h4_discount_block = v,
+            "m15_buy_max_pct" => c.m15_buy_max_pct = v,
+            "m15_sell_min_pct" => c.m15_sell_min_pct = v,
+            "opposing_ratio_max" => c.opposing_ratio_max = v,
+            "mss_min_confirmations" => c.mss_min_confirmations = whole(key, v)?,
+            "session_start_hour" => c.london_ny_start = whole(key, v)? as i64,
+            _ => return Err(format!("{key}: not a tuning parameter of TRADING_SASHA")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let cfg = self.cfg;
         let (h4, m5) = (&v.frames[0], &v.frames[1]);
@@ -351,7 +383,7 @@ impl Strategy for TradingSasha {
         let in_session = match cfg.session {
             Session::All => true,
             Session::NewYork => (15..23).contains(&hour),
-            Session::LondonNewYork => (10..23).contains(&hour),
+            Session::LondonNewYork => (cfg.london_ny_start..23).contains(&hour),
         };
         if !in_session {
             return Signal::hold_at(0.0, price);
@@ -361,7 +393,7 @@ impl Strategy for TradingSasha {
         assert!(atr > 0.0, "the warm-up keeps the M15 atr defined and positive");
         // The H4 window holds closed bars only: `_safe_filter_by_time` keeps them all.
         assert!(h4.len() >= 20, "missing_runtime_inputs keeps the H4 window at 499 bars");
-        let Some(side) = h4_bias(h4, price) else { return Signal::hold_at(0.0, price) };
+        let Some(side) = h4_bias(h4, price, &cfg) else { return Signal::hold_at(0.0, price) };
 
         let s = j.saturating_sub(50);
         let r = s..j + 1;
@@ -377,7 +409,7 @@ impl Strategy for TradingSasha {
         ) else {
             return Signal::hold_at(0.0, price);
         };
-        if !m5_confirm(side, m5) {
+        if !m5_confirm(side, m5, cfg.mss_min_confirmations) {
             return Signal::hold_at(0.0, price);
         }
 
@@ -436,7 +468,7 @@ impl Strategy for TradingSasha {
         let confidence = (40 + confluence * 12).min(90) as f64;
 
         let day = clock::server_day(bars.t[j]);
-        if self.daily.count(day) >= MAX_SIGNALS_PER_DAY {
+        if self.daily.count(day) >= self.max_signals_per_day {
             return Signal::hold(0.0);
         }
         self.daily.increment(day);

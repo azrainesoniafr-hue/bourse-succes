@@ -1,7 +1,7 @@
 //! VOLUME_PROFILE (rejection at the value area's edge, target the point of control):
 //! backend/strategies/implementations/volume_profile_strategy.py, line for line.
 
-use super::{rsi::h4_trend, Daily, Side, Signal, Strategy, Tf, View};
+use super::{rsi::h4_trend, whole, Daily, Side, Signal, Strategy, Tf, View};
 use crate::clock;
 use crate::indicators::pairwise_sum;
 use crate::pyfloat;
@@ -30,9 +30,9 @@ fn cfg(sym: &str) -> (f64, f64) {
 }
 
 /// `_compute_volume_profile` on the last 100 bars up to j: (poc, vah, val). Volume is the bars' tick volume.
-fn volume_profile(v: &View) -> Option<(f64, f64, f64)> {
+fn volume_profile(v: &View, lookback: usize, value_area_pct: f64) -> Option<(f64, f64, f64)> {
     let b = &v.m15.bars;
-    let n = VP_LOOKBACK.min(v.j + 1);
+    let n = lookback.min(v.j + 1);
     if n < 20 {
         return None;
     }
@@ -68,7 +68,7 @@ fn volume_profile(v: &View) -> Option<(f64, f64, f64)> {
         return None;
     }
     // Value area: 70 % of the volume, grown from the POC towards the heavier neighbour.
-    let target = total * 0.70;
+    let target = total * value_area_pct;
     let mut current = buckets[poc_idx];
     let (mut va_lo, mut va_hi) = (poc_idx, poc_idx);
     while current < target && (va_lo > 0 || va_hi < BUCKETS - 1) {
@@ -104,14 +104,35 @@ fn rejection_candle(o: f64, h: f64, l: f64, c: f64, side: Side) -> bool {
 }
 
 /// Its cap is keyed on date.today() and the symbol; a simulation runs one symbol.
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them. Its min_rr lines
+/// are every config's and the default's, so one value serves all symbols.
 pub struct VolumeProfile {
     symbol: String,
     daily: Daily,
+    min_confidence: f64,
+    vp_lookback: usize,
+    value_area_pct: f64,
+    near_tol_atr: f64,
+    sl_atr_mult: f64,
+    session_start: u32,
+    session_end: u32,
+    min_rr: f64,
 }
 
 impl VolumeProfile {
     pub fn new(symbol: &str) -> VolumeProfile {
-        VolumeProfile { symbol: symbol.to_string(), daily: Daily::default() }
+        VolumeProfile {
+            symbol: symbol.to_string(),
+            daily: Daily::default(),
+            min_confidence: MIN_CONFIDENCE,
+            vp_lookback: VP_LOOKBACK,
+            value_area_pct: 0.70,
+            near_tol_atr: 0.5,
+            sl_atr_mult: 1.5,
+            session_start: 8,
+            session_end: 21,
+            min_rr: MIN_RR,
+        }
     }
 }
 
@@ -124,27 +145,42 @@ impl Strategy for VolumeProfile {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "min_confidence" => self.min_confidence = v,
+            "vp_lookback" => self.vp_lookback = whole(key, v)?,
+            "value_area_pct" => self.value_area_pct = v,
+            "near_tol_atr" => self.near_tol_atr = v,
+            "sl_atr_mult" => self.sl_atr_mult = v,
+            "session_start_hour" => self.session_start = whole(key, v)? as u32,
+            "session_end_hour" => self.session_end = whole(key, v)? as u32,
+            "min_rr" => self.min_rr = v,
+            _ => return Err(format!("{key}: not a tuning parameter of VolumeProfile_FTMO")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (pip, min_sl_pips) = cfg(&self.symbol.to_uppercase().replace(' ', ""));
         let j = v.j;
         if j + 1 < 30 {
             return Signal::hold(0.0);
         }
-        if !(8..21).contains(&clock::hour(v.m15.bars.t[j])) {
+        if !(self.session_start..self.session_end).contains(&clock::hour(v.m15.bars.t[j])) {
             return Signal::hold(0.0);
         }
         if self.daily.count(v.today) >= MAX_DAILY {
             return Signal::hold(0.0);
         }
 
-        let Some((poc, vah, val)) = volume_profile(v) else { return Signal::hold(0.0) };
+        let Some((poc, vah, val)) = volume_profile(v, self.vp_lookback, self.value_area_pct) else { return Signal::hold(0.0) };
         if vah - val < 1e-10 {
             return Signal::hold(0.0);
         }
         let b = &v.m15.bars;
         let atr = v.m15.atr[j]; // the loader's column, set long before bar 50
         let entry = b.close[j];
-        let near_tol = atr * 0.5;
+        let near_tol = atr * self.near_tol_atr;
 
         let near_val = (entry - val).abs() <= near_tol || b.low[j] <= val + near_tol;
         let near_vah = (entry - vah).abs() <= near_tol || b.high[j] >= vah - near_tol;
@@ -163,33 +199,34 @@ impl Strategy for VolumeProfile {
             (0, _) => confidence += 3.0,
             _ => return Signal::hold(confidence), // no counter-trend trade
         }
-        if confidence < MIN_CONFIDENCE {
+        if confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 
         let min_sl = min_sl_pips * pip;
+        let min_rr = self.min_rr;
         let (sl, sl_dist, tp) = match side {
             Side::Buy => {
-                let sl = val - pyfloat::max(atr * 1.5, min_sl);
+                let sl = val - pyfloat::max(atr * self.sl_atr_mult, min_sl);
                 let d = (entry - sl).abs();
-                let tp = if (poc - entry).abs() / d >= MIN_RR {
+                let tp = if (poc - entry).abs() / d >= min_rr {
                     poc
-                } else if (vah - entry).abs() / d >= MIN_RR {
+                } else if (vah - entry).abs() / d >= min_rr {
                     vah
                 } else {
-                    entry + d * MIN_RR
+                    entry + d * min_rr
                 };
                 (sl, d, tp)
             }
             Side::Sell => {
-                let sl = vah + pyfloat::max(atr * 1.5, min_sl);
+                let sl = vah + pyfloat::max(atr * self.sl_atr_mult, min_sl);
                 let d = (sl - entry).abs();
-                let tp = if (entry - poc).abs() / d >= MIN_RR {
+                let tp = if (entry - poc).abs() / d >= min_rr {
                     poc
-                } else if (entry - val).abs() / d >= MIN_RR {
+                } else if (entry - val).abs() / d >= min_rr {
                     val
                 } else {
-                    entry - d * MIN_RR
+                    entry - d * min_rr
                 };
                 (sl, d, tp)
             }

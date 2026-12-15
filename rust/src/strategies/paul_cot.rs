@@ -1,7 +1,7 @@
 //! PAUL_COT_FUNDAMENTAL (weekly-proxy RSI and MACD bias from H4, H4 RSI divergence, H1 MACD cross):
 //! backend/strategies/implementations/paul_cot_strategy.py, line for line, with BaseStrategy's daily cap.
 
-use super::{juan_swing_fib::swing_points, Daily, Side, Signal, Strategy, Tf, View};
+use super::{whole, juan_swing_fib::swing_points, Daily, Side, Signal, Strategy, Tf, View};
 use crate::clock;
 use crate::indicators::{com_from_alpha, com_from_span, ewm_mean, rolling_mean, rsi, true_range};
 use crate::pyfloat;
@@ -27,9 +27,33 @@ fn max_of(a: &[f64]) -> f64 {
     a.iter().copied().fold(f64::NEG_INFINITY, f64::max)
 }
 
-#[derive(Default)]
+/// The constants and the literals tune_params.json names are fields: the lab's tuning sets them.
 pub struct PaulCot {
     daily: Daily,
+    weekly_bars: usize,
+    rsi_long_max: f64,
+    rsi_short_min: f64,
+    displacement_lookback: usize,
+    divergence_lookback: usize,
+    sl_atr_buffer: f64,
+    tp1_rr: f64,
+    min_confidence: f64,
+}
+
+impl Default for PaulCot {
+    fn default() -> Self {
+        PaulCot {
+            daily: Daily::default(),
+            weekly_bars: WEEKLY_BARS,
+            rsi_long_max: 60.0,
+            rsi_short_min: 40.0,
+            displacement_lookback: 120,
+            divergence_lookback: 40,
+            sl_atr_buffer: 0.3,
+            tp1_rr: 1.5,
+            min_confidence: MIN_CONFIDENCE,
+        }
+    }
 }
 
 impl Strategy for PaulCot {
@@ -41,6 +65,21 @@ impl Strategy for PaulCot {
         self.daily.reset();
     }
 
+    fn tune(&mut self, key: &str, v: f64) -> Result<(), String> {
+        match key {
+            "weekly_bars" => self.weekly_bars = whole(key, v)?,
+            "rsi_long_max" => self.rsi_long_max = v,
+            "rsi_short_min" => self.rsi_short_min = v,
+            "displacement_lookback" => self.displacement_lookback = whole(key, v)?,
+            "divergence_lookback" => self.divergence_lookback = whole(key, v)?,
+            "sl_atr_buffer" => self.sl_atr_buffer = v,
+            "tp1_rr" => self.tp1_rr = v,
+            "min_confidence" => self.min_confidence = v,
+            _ => return Err(format!("{key}: not a tuning parameter of PAUL_COT_FUNDAMENTAL")),
+        }
+        Ok(())
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let (h4, h1) = (&v.frames[0], &v.frames[1]);
         assert!(h4.len() >= 60 && h1.len() >= 30, "missing_runtime_inputs keeps windows full");
@@ -48,7 +87,7 @@ impl Strategy for PaulCot {
         let n = close.len();
 
         // Step 1: every 6th H4 close from the window's first, as a weekly proxy.
-        let weekly: Vec<f64> = close.iter().step_by(WEEKLY_BARS).copied().collect();
+        let weekly: Vec<f64> = close.iter().step_by(self.weekly_bars).copied().collect();
         if weekly.len() < 15 {
             return Signal::hold(0.0);
         }
@@ -57,10 +96,10 @@ impl Strategy for PaulCot {
         if w_rsi.is_nan() || w_macd.is_nan() {
             return Signal::hold(0.0);
         }
-        let net = close[n - 1] - close[n - 120.min(n - 1)];
-        let side = if net > 0.0 && w_rsi < 60.0 && w_macd > 0.0 {
+        let net = close[n - 1] - close[n - self.displacement_lookback.min(n - 1)];
+        let side = if net > 0.0 && w_rsi < self.rsi_long_max && w_macd > 0.0 {
             Side::Buy
-        } else if net < 0.0 && w_rsi > 40.0 && w_macd < 0.0 {
+        } else if net < 0.0 && w_rsi > self.rsi_short_min && w_macd < 0.0 {
             Side::Sell
         } else {
             return Signal::hold(10.0);
@@ -68,12 +107,16 @@ impl Strategy for PaulCot {
 
         // Step 2: H4 RSI divergence over the last 40 bars, halves compared.
         let h4_rsi = rsi(close, com_from_alpha(1.0 / 14.0));
-        let (p, r) = (&close[n - 40..], &h4_rsi[n - 40..]);
-        let (p1, p2, r1, r2) = (&p[..20], &p[20..], &r[..20], &r[20..]);
-        let divergence = match side {
-            Side::Buy => min_of(p2) < min_of(p1) && min_of(r2) > min_of(r1) + 2.0,
-            Side::Sell => max_of(p2) > max_of(p1) && max_of(r2) < max_of(r1) - 2.0,
-        };
+        // `_rsi_divergence(lookback)`: the last bars split in two halves, none under 10 bars
+        let lb = self.divergence_lookback.min(n);
+        let (p, r) = (&close[n - lb..], &h4_rsi[n - lb..]);
+        let half = lb / 2;
+        let (p1, p2, r1, r2) = (&p[..half], &p[half..], &r[..half], &r[half..]);
+        let divergence = lb >= 10
+            && match side {
+                Side::Buy => min_of(p2) < min_of(p1) && min_of(r2) > min_of(r1) + 2.0,
+                Side::Sell => max_of(p2) > max_of(p1) && max_of(r2) < max_of(r1) - 2.0,
+            };
         if !divergence {
             return Signal::hold(20.0);
         }
@@ -92,8 +135,8 @@ impl Strategy for PaulCot {
         let k = n.saturating_sub(80);
         let (highs, lows) = swing_points(&h4.high()[k..], &h4.low()[k..], 5);
         let mut sl = match side {
-            Side::Buy => lows.last().map_or(entry - atr * 1.5, |lo| lo - atr * 0.3),
-            Side::Sell => highs.last().map_or(entry + atr * 1.5, |hi| hi + atr * 0.3),
+            Side::Buy => lows.last().map_or(entry - atr * 1.5, |lo| lo - atr * self.sl_atr_buffer),
+            Side::Sell => highs.last().map_or(entry + atr * 1.5, |hi| hi + atr * self.sl_atr_buffer),
         };
         let mut sl_dist = (entry - sl).abs();
         if sl_dist < 1e-9 {
@@ -104,8 +147,8 @@ impl Strategy for PaulCot {
             };
         }
         let tp1 = match side {
-            Side::Buy => entry + sl_dist * 1.5,
-            Side::Sell => entry - sl_dist * 1.5,
+            Side::Buy => entry + sl_dist * self.tp1_rr,
+            Side::Sell => entry - sl_dist * self.tp1_rr,
         };
         let rr = (tp1 - entry).abs() / sl_dist;
         let confidence = 45.0
@@ -119,7 +162,7 @@ impl Strategy for PaulCot {
             Side::Buy => sl < entry && entry < tp1,
             Side::Sell => tp1 < entry && entry < sl,
         };
-        if !geometry_ok || confidence < MIN_CONFIDENCE {
+        if !geometry_ok || confidence < self.min_confidence {
             return Signal::hold(confidence);
         }
 
