@@ -366,6 +366,7 @@ class ValidationEngine:
                     ValidationEngine._progress["done"] += 1
             current.pop(lane, None)
 
+        check = False   # a run that ended by itself is then checked against the other engine
         try:
             from database.repositories.validation_repository import ValidationRepository
             repo = ValidationRepository(db) if db is not None else None
@@ -401,46 +402,7 @@ class ValidationEngine:
                 if not strategies and not symbols and not resume_from:
                     await run_state.save(db, LAST_RUN_KEY, {"started_at": started_at,
                                                             "ended_at": datetime.now(timezone.utc).isoformat()})
-                if mode == "shadow" and all_combos:
-                    for runner in self._runners:
-                        runner.stop()   # their loaded bars, before botcore's processes start
-                    checked = [0]
-
-                    def _tick() -> None:
-                        checked[0] += 1
-                        ValidationEngine._progress["current"] = f"Rust shadow {checked[0]}/{len(all_combos)}"
-                    try:   # information only: it never changes what the bot uses
-                        await rust_shadow.shadow_pass(db, all_combos, n_trials, started_at, _tick)
-                    except Exception as exc:
-                        logger.error(f"[Engine] Rust shadow failed: {exc!r}")
-                elif mode == "rust" and all_combos:
-                    picked = rust_shadow.sample(all_combos)
-                    checker = _ValidationProcess()
-                    self._runners.append(checker)   # stopped with the others below, a shutdown included
-                    checked = [0]
-
-                    def _tick() -> None:
-                        checked[0] += 1
-                        ValidationEngine._progress["current"] = f"Python check {checked[0]}/{len(picked)}"
-
-                    async def _python(name: str, symbol: str) -> Dict[str, Any]:
-                        slow = StrategyFactory.base_name(name) in SLOW_STRATEGIES
-                        return await checker.run(name, symbol, SLOW_TEST_TIMEOUT if slow else PER_TEST_TIMEOUT)
-                    try:   # information only: the stored results stay Rust's
-                        await rust_shadow.python_check(db, picked, started_at, _python, _tick)
-                    except Exception as exc:
-                        logger.error(f"[Engine] Python check failed: {exc!r}")
-                    try:   # the Backtest page's Rust results of the day
-                        ValidationEngine._progress["current"] = "Python check of the Rust backtests"
-                        await rust_shadow.backtest_check(db)
-                    except Exception as exc:
-                        logger.error(f"[Engine] backtest check failed: {exc!r}")
-                    try:   # the validation page's Rust reports
-                        ValidationEngine._progress["current"] = "Python check of the Rust reports"
-                        from strategy_validation import rust_reports
-                        await rust_reports.python_check(db)
-                    except Exception as exc:
-                        logger.error(f"[Engine] reports check failed: {exc!r}")
+                check = mode in ("shadow", "rust") and bool(all_combos)
 
         finally:
             ValidationEngine._progress["running"] = False
@@ -453,7 +415,41 @@ class ValidationEngine:
             f"{len(results)}/{len(combos)} successful, "
             f"{len(ValidationEngine._progress['errors'])} errors"
         )
+        if check:   # after the run, not in it: the page shows it ended (12-16: "Running" an hour more) and may start another
+            await self._check_other_engine(db, mode, all_combos, n_trials, started_at)
         return results
+
+    @staticmethod
+    async def _check_other_engine(db, mode: str, combos: List[tuple], n_trials: int, started_at: str) -> None:
+        """Information only, it never changes what the bot uses: the shadow mode's botcore pass, or the rust mode's
+        Python check of a sample, the Backtest page's Rust results and the page's Rust reports. Results to Telegram."""
+        if mode == "shadow":
+            try:
+                await rust_shadow.shadow_pass(db, combos, n_trials, started_at)
+            except Exception as exc:
+                logger.error(f"[Engine] Rust shadow failed: {exc!r}")
+            return
+        checker = _ValidationProcess()   # its own process (daemon: ends with the backend), not a lane of a next run
+
+        async def _python(name: str, symbol: str) -> Dict[str, Any]:
+            slow = StrategyFactory.base_name(name) in SLOW_STRATEGIES
+            return await checker.run(name, symbol, SLOW_TEST_TIMEOUT if slow else PER_TEST_TIMEOUT)
+        try:
+            try:
+                await rust_shadow.python_check(db, rust_shadow.sample(combos), started_at, _python)
+            except Exception as exc:
+                logger.error(f"[Engine] Python check failed: {exc!r}")
+            try:   # the Backtest page's Rust results of the day
+                await rust_shadow.backtest_check(db)
+            except Exception as exc:
+                logger.error(f"[Engine] backtest check failed: {exc!r}")
+            try:   # the validation page's Rust reports
+                from strategy_validation import rust_reports
+                await rust_reports.python_check(db)
+            except Exception as exc:
+                logger.error(f"[Engine] reports check failed: {exc!r}")
+        finally:
+            checker.stop()
 
     async def run_single(
         self,

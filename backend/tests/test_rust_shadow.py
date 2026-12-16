@@ -214,7 +214,15 @@ def test_run_all_in_rust_mode_falls_back_to_python(shadow, monkeypatch):
     ve = _engine(monkeypatch, ran)
     db = _Db()
     db.user_settings.docs = [{"key": rust_shadow.ENGINE_KEY, "value": {"mode": "rust"}}]
+    flags, check = [], rust_shadow.python_check
+
+    async def spy(*a, **k):
+        flags.append(ve.ValidationEngine.get_progress()["running"])
+        return await check(*a, **k)
+
+    monkeypatch.setattr(rust_shadow, "python_check", spy)
     asyncio.run(ve.ValidationEngine().run_all(db, ["A", "BAD"], ["EURUSD"]))
+    assert flags == [False]   # the run has ended when its check starts: the page no longer shows it running
     # botcore did A, BAD fell back to the Python lane; then the night's Python check of A (BAD is Python's already)
     assert ran == [("BAD", "EURUSD"), ("A", "EURUSD")]
     saved = {d["strategy_name"]: d for d in db.strategy_validations.docs}
