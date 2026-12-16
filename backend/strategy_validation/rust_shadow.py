@@ -44,7 +44,9 @@ MODES = ("python", "shadow", "rust")
 DEFAULT_MODE = "rust"
 PARALLEL = 4        # 2026-12-15, Linux build: at most 344 MB and 20 s a pair, the 396 pairs in 4 min 42 s on 4 cores
 PAIR_TIMEOUT = 300  # seconds
-SKIP = {"validated_at", "leaderboard_rank"}   # the clock, and the rank the leaderboard sets after the run
+# The clock, the rank the leaderboard sets after the run, and a field no engine writes any more (since 2026-11-28) that
+# stays in the documents saved before.
+SKIP = {"validated_at", "leaderboard_rank", "excluded_period"}
 MAX_LISTED = 20
 
 

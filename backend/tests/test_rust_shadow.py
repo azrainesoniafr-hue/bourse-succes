@@ -105,7 +105,7 @@ def test_differences_follow_the_compare_rules():
 
     rust = {"tests": {"approved": True, "in_sample_sharpe": 1.0, "shuffled_prices_p_value": 0.2},
             "controls": {"shuffled_prices_p_value": 0.2}, "optimizer": {"verdict": "kept"}, "validated_at": "a",
-            "weekly_returns": {"2020-01": 1.0}, "n": True}
+            "weekly_returns": {"2020-01": 1.0}, "n": True, "excluded_period": ["2023-02-20", "2023-07-29"]}   # a stale field
     python = {"tests": {"approved": False, "backtest_approved": True, "in_sample_sharpe": 1.0,
                         "shuffled_prices_p_value": None, "leaderboard_rank": 3},
               "controls": {"shuffled_prices_p_value": None}, "optimizer": {"verdict": "not_run"}, "validated_at": "b",
