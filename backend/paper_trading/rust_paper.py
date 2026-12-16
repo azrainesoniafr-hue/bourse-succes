@@ -78,8 +78,11 @@ async def compare(db, since: str, until: str) -> Dict[str, Any]:
                     and abs((p.get("profit") or 0) - (r.get("profit") or 0)) <= 0.01 + 0.001 * abs(p.get("profit") or 0))
     log_fields = {"_id": 0, "account_id": 1, "symbol": 1, "signal": 1, "strategy_name": 1, "executed": 1, "timestamp": 1,
                   "reason": 1}
-    logs = [await db[p + "paper_signal_logs"].find({"timestamp": window, "signal": {"$in": ["BUY", "SELL"]}},
-                                                    log_fields).to_list(None) for p in ("", PREFIX)]
+    # Through the account_id+timestamp index: Python's logs (2.5 M on 2026-12-16) have none on timestamp alone, and a
+    # scan of them took 1.4 s to over the client's 2 s timeout; this takes 0.07 s. None: also a log without account.
+    logs = [await db[c].find({"account_id": {"$in": [*await db[c].distinct("account_id"), None]}, "timestamp": window,
+                              "signal": {"$in": ["BUY", "SELL"]}}, log_fields).to_list(None)
+            for c in ("paper_signal_logs", PREFIX + "paper_signal_logs")]
     s_pairs, s_py, s_rs = match(*logs, lambda d: (d.get("account_id"), d.get("symbol"), d.get("signal"),
                                                    d.get("strategy_name"), bool(d.get("executed"))),
                                 lambda d: _t(d.get("timestamp")))
