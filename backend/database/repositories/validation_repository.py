@@ -94,43 +94,26 @@ class ValidationRepository:
 
     async def get_leaderboard(self, limit: int = 5) -> List[Dict[str, Any]]:
         """
-        Top *limit* strategies by walk-forward Sharpe, aggregated across symbols.
-        Returns one entry per strategy (avg WF Sharpe, pass rate, approved symbol count).
+        Top *limit* strategy × symbol pairs by their own walk-forward Sharpe, one row a pair: a symbol is ranked on
+        its own figures, never on an average with the strategy's other symbols (owner, 2026-12-16).
         """
         try:
             pipeline = [
                 # Exclude no-data / error results (they have error != null or 0 trades)
-                {
-                    "$match": {
-                        "error": None,
-                        "tests.in_sample_trades": {"$gt": 0},
-                    }
-                },
-                {
-                    "$group": {
-                        "_id":            "$strategy_name",
-                        "wf_sharpe_avg":  {"$avg": "$tests.walk_forward_sharpe"},
-                        "pass_rate_avg":  {"$avg": "$tests.walk_forward_pass_rate"},
-                        "is_sharpe_avg":  {"$avg": "$tests.in_sample_sharpe"},
-                        "symbols_ok":     {"$sum": {"$cond": ["$tests.approved", 1, 0]}},
-                        "symbols_total":  {"$sum": 1},
-                        "max_dd_avg":     {"$avg": "$tests.max_drawdown"},
-                        "last_validated": {"$max": "$validated_at"},
-                    }
-                },
-                {"$sort": {"wf_sharpe_avg": -1}},
+                {"$match": {"error": None, "tests.in_sample_trades": {"$gt": 0}}},
+                {"$sort": {"tests.walk_forward_sharpe": -1, "strategy_name": 1, "symbol": 1}},
                 {"$limit": limit},
                 {
                     "$project": {
                         "_id":            0,
-                        "strategy_name":  "$_id",
-                        "wf_sharpe":      {"$round": ["$wf_sharpe_avg", 3]},
-                        "pass_rate":      {"$round": ["$pass_rate_avg", 3]},
-                        "is_sharpe":      {"$round": ["$is_sharpe_avg", 3]},
-                        "symbols_ok":     1,
-                        "symbols_total":  1,
-                        "max_drawdown":   {"$round": ["$max_dd_avg", 2]},
-                        "last_validated": 1,
+                        "strategy_name":  1,
+                        "symbol":         1,
+                        "wf_sharpe":      {"$round": ["$tests.walk_forward_sharpe", 3]},
+                        "pass_rate":      {"$round": ["$tests.walk_forward_pass_rate", 3]},
+                        "is_sharpe":      {"$round": ["$tests.in_sample_sharpe", 3]},
+                        "max_drawdown":   {"$round": ["$tests.max_drawdown", 2]},
+                        "approved":       {"$eq": ["$tests.approved", True]},
+                        "last_validated": "$validated_at",
                     }
                 },
             ]
@@ -247,19 +230,15 @@ class ValidationRepository:
 
     async def update_leaderboard_ranks(self) -> None:
         """
-        Recompute leaderboard_rank field for all strategies
-        based on walk_forward_sharpe aggregated across symbols.
+        Recompute leaderboard_rank of every pair: its place by its own walk_forward_sharpe (get_leaderboard).
         """
         try:
-            leaderboard = await self.get_leaderboard(limit=100)
-            rank_map = {
-                entry["strategy_name"]: idx + 1
-                for idx, entry in enumerate(leaderboard)
-            }
-            for strat, rank in rank_map.items():
-                await self.collection.update_many(
-                    {"strategy_name": strat},
-                    {"$set": {"tests.leaderboard_rank": rank}},
+            leaderboard = await self.get_leaderboard(limit=100_000)
+            await self.collection.update_many({}, {"$set": {"tests.leaderboard_rank": None}})
+            for idx, entry in enumerate(leaderboard):
+                await self.collection.update_one(
+                    {"strategy_name": entry["strategy_name"], "symbol": entry["symbol"]},
+                    {"$set": {"tests.leaderboard_rank": idx + 1}},
                 )
         except Exception as e:
             logger.error(f"[ValidationRepo] update_leaderboard_ranks error: {e}")

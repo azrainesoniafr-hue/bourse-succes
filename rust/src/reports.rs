@@ -268,6 +268,7 @@ const SPRT_ALPHA: f64 = 0.05;
 const SPRT_BETA: f64 = 0.20;
 const SPRT_HAIRCUT: f64 = 0.5;
 const SPRT_MIN_TRADES: usize = 30;
+const SOLO_GATES: [&str; 3] = ["taken", "position_rule", "position_open"];
 
 /// Paper accounts that take every strategy's signals (best strategy a symbol): their trades would count twice.
 fn mixed_accounts(accounts: &[Value]) -> HashSet<&str> {
@@ -344,7 +345,7 @@ pub fn pair_forward(returns: &[f64], modified: bool, reference: Option<&Value>) 
     let mean = if n > 0 { py_sum(returns.iter().copied()) / n as f64 } else { 0.0 };
     let sd = if n > 1 { (py_sum(returns.iter().map(|&r| (r - mean) * (r - mean))) / (n - 1) as f64).sqrt() } else { 0.0 };
     let t = if sd > 0.0 { mean / sd * (n as f64).sqrt() } else { 0.0 };
-    let mut out = json!({"trades": n, "mean_pct": round(mean, 4), "t": round(t, 2), "modified": modified});
+    let mut out = json!({"trades": n, "mean_r": round(mean, 4), "t": round(t, 2), "modified": modified});
     let test = sprt(returns, reference);
     let passed = !modified && test["verdict"] == "approved";
     for (k, v) in test.as_object().unwrap() {
@@ -355,30 +356,50 @@ pub fn pair_forward(returns: &[f64], modified: bool, reference: Option<&Value>) 
 }
 
 /// `forward_gate` (audit P8): the validation result with `tests.approved` also needing the pair's forward verdict,
-/// the backtest's own verdict kept in `tests.backtest_approved`. `trades`: paper trades opened since FORWARD_START,
-/// as the query returns them; `accounts`: every paper account.
+/// the backtest's own verdict kept in `tests.backtest_approved`. `signals`: followed paper signals
+/// (paper_signal_outcomes), as the query returns them; `accounts`: every paper account.
 /// shortcut: a stored value Python would turn into `forward = {"passed": False, "error": ...}` stops here instead.
-pub fn forward_gate(result: &mut Value, accounts: &[Value], trades: &[Value], reg: &Registry) {
+pub fn forward_gate(result: &mut Value, accounts: &[Value], signals: &[Value], reg: &Registry) {
     if !truthy(result.get("tests")) || truthy(result.get("error")) {
         return;
     }
     let backtest = truthy(result["tests"].get("approved"));
     result["tests"]["backtest_approved"] = json!(backtest);
     let strategy = result["strategy_name"].as_str().expect("strategy_name");
-    let reference = result.get("controls").and_then(|c| c.get("return_per_trade")).cloned();
+    let reference = result.get("controls").and_then(|c| c.get("r_per_trade")).cloned();
     let forward =
-        pair_forward_of(strategy, result["symbol"].as_str().expect("symbol"), accounts, trades, reg, reference.as_ref());
+        pair_forward_of(strategy, result["symbol"].as_str().expect("symbol"), accounts, signals, reg, reference.as_ref());
     let passed = forward["passed"] == json!(true);
     result["forward"] = forward;
     result["tests"]["approved"] = json!(backtest && passed);
 }
 
-/// The pair's paper trades under all the strategy's names, without the mixed accounts, judged by `pair_forward`.
+/// `solo_r`: R of each trade the pair would have made alone, from its followed signals sorted by opening: one taken
+/// when none of its own is open, net of commission, over what one lot loses at its stop.
+pub fn solo_r(symbol: &str, signals: &[&Value]) -> Vec<f64> {
+    let mut returns = Vec::new();
+    let mut free_at = String::new();
+    for s in signals {
+        let Some(r) = s.get("r").and_then(Value::as_f64) else { continue };
+        let opened = s["opened_at"].as_str().expect("opened_at");
+        if opened < free_at.as_str() {
+            continue;
+        }
+        free_at = s["closed_at"].as_str().expect("closed_at").to_string();
+        let (stop, commission) =
+            validation::stop_value_per_lot(symbol, num(s, "entry_price", f64::NAN), num(s, "initial_stop", f64::NAN));
+        returns.push((r * stop - commission) / (stop + commission));
+    }
+    returns
+}
+
+/// The pair's followed signals under all the strategy's names (forward_gate's query: SOLO_GATES, closed, opened
+/// since FORWARD_START), without the mixed accounts, traded alone (`solo_r`) and judged by `pair_forward`.
 fn pair_forward_of(
     strategy_name: &str,
     symbol: &str,
     accounts: &[Value],
-    trades: &[Value],
+    signals: &[Value],
     reg: &Registry,
     reference: Option<&Value>,
 ) -> Value {
@@ -386,26 +407,22 @@ fn pair_forward_of(
     let mut names: HashSet<&str> = [strategy_name, canonical].into();
     names.extend(ALIASES.iter().filter(|(_, target)| *target == canonical).map(|(alias, _)| *alias));
     let mixed = mixed_accounts(accounts);
-    let initial: HashMap<&str, f64> =
-        accounts.iter().map(|a| (name(a, "account_id"), num(a, "initial_balance", 10_000.0))).collect();
-    let mut pair: Vec<&Value> = trades
+    let mut pair: Vec<&Value> = signals
         .iter()
         .filter(|t| names.contains(name(t, "strategy")) && t.get("symbol").and_then(Value::as_str) == Some(symbol))
+        .filter(|t| SOLO_GATES.contains(&name(t, "gate")) && t.get("closed_at").is_some_and(|c| !c.is_null()))
+        .filter(|t| name(t, "opened_at") >= FORWARD_START)
         .filter(|t| !mixed.contains(name(t, "account_id")))
         .collect();
-    // the order they closed, then _id, as forward_gate sorts them (stable: the input order for the rest)
+    // the order they opened, then _id, as forward_gate sorts them (stable: the input order for the rest)
     let id = |t: &Value| match t.get("_id") {
         Some(Value::String(s)) => s.clone(),
         Some(v) => v.get("$oid").and_then(Value::as_str).unwrap_or("").to_string(),
         None => String::new(),
     };
-    let closed = |t: &Value| t.get("closed_at").and_then(Value::as_str).unwrap_or("").to_string(); // str(... or "")
-    pair.sort_by(|a, b| (closed(a), id(a)).cmp(&(closed(b), id(b))));
-    let returns: Vec<f64> = pair
-        .iter()
-        .map(|t| num(t, "profit", 0.0) / initial.get(name(t, "account_id")).copied().unwrap_or(10_000.0) * 100.0)
-        .collect();
-    pair_forward(&returns, reg.modified_gate(canonical), reference)
+    let opened = |t: &Value| t.get("opened_at").and_then(Value::as_str).unwrap_or("").to_string(); // str(... or "")
+    pair.sort_by(|a, b| (opened(a), id(a)).cmp(&(opened(b), id(b))));
+    pair_forward(&solo_r(symbol, &pair), reg.modified_gate(canonical), reference)
 }
 
 /// `drift`: paper trades against what the backtest of the same pairs expects (`reference`: symbol -> mean and sd of
@@ -874,6 +891,27 @@ pub fn load_best_per_symbol(validations: &[Value], reg: &Registry) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solo_r_as_python_gives_it() {
+        // forward_test.solo_r on the same signals (2026-12-17): a signal opened while the last taken is open is
+        // skipped, one without R too; commission in R (EURUSD 6 $ a lot, BTC a share of the price, US500 none)
+        let sig = |o: &str, c: &str, r: Value, e: f64, s: f64| {
+            json!({"opened_at": o, "closed_at": c, "r": r, "entry_price": e, "initial_stop": s})
+        };
+        let eur = [
+            sig("a1", "a3", json!(1.0), 1.1, 1.099),
+            sig("a2", "a4", json!(5.0), 1.1, 1.099),
+            sig("a3", "a5", json!(-1.0), 1.1, 1.099),
+            sig("a6", "a7", Value::Null, 1.1, 1.099),
+            sig("a8", "a9", json!(0.5), 1.1, 1.099),
+        ];
+        assert_eq!(solo_r("EURUSD", &eur.iter().collect::<Vec<_>>()), vec![0.8867924528302006, -1.0, 0.41509433962265047]);
+        let btc = sig("a1", "a2", json!(2.0), 90000.0, 89400.0);
+        assert_eq!(solo_r("BTCUSD", &[&btc]), vec![1.7334851936218678]);
+        let us500 = sig("a1", "a2", json!(1.5), 6000.0, 5990.0);
+        assert_eq!(solo_r("US500.cash", &[&us500]), vec![1.5]);
+    }
 
     #[test]
     fn sprt_verdicts_as_python_gives_them() {

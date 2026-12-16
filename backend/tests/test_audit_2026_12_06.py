@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from correlation_manager import correlation_manager
@@ -183,6 +184,9 @@ class _Coll:
                 elif isinstance(want, dict) and "$gte" in want:
                     if not d.get(key, "") >= want["$gte"]:
                         return False
+                elif isinstance(want, dict) and "$ne" in want:
+                    if d.get(key) == want["$ne"]:
+                        return False
                 elif d.get(key) != want:
                     return False
             return True
@@ -192,43 +196,58 @@ class _Coll:
         return SimpleNamespace(to_list=to_list)
 
 
-def test_p8_forward_gate_is_wald_sequential_test_against_half_the_backtest_gain(monkeypatch):
+def test_p8_forward_gate_is_wald_sequential_test_on_the_pair_traded_alone(monkeypatch):
     from strategy_validation import forward_test
 
     name = "RSI"
     canonical = forward_test.StrategyFactory.resolve_name(name)
     monkeypatch.setattr(forward_test, "load_manifest", lambda: {canonical: "frozen"})
     monkeypatch.setattr(forward_test, "strategy_fingerprint", lambda n: "frozen")
-    db = {"paper_accounts": _Coll([{"account_id": "A", "initial_balance": 10_000.0},
-                                   {"account_id": "BEST", "assignments": {"EURUSD": [canonical]}}])}
+    db = {"paper_accounts": _Coll([{"account_id": "A"}, {"account_id": "BEST", "assignments": {"US500.cash": [canonical]}}])}
 
-    def trades(profits, account="A"):   # closed one minute apart, stored newest first: the gate sorts them back
-        return [{"strategy": canonical, "symbol": "EURUSD", "opened_at": "2026-11-20", "account_id": account,
-                 "profit": p, "closed_at": f"2026-11-20T{k // 60:02d}:{k % 60:02d}:00+00:00"}
-                for k, p in enumerate(profits)][::-1]
+    def signals(rs, gates=("taken", "position_rule"), account="A", day=27):
+        """One followed signal a minute, closed 30 s later, stored newest first: the gate sorts them back. US500 has
+        no commission: R is the replay's r."""
+        return [{"strategy": canonical, "symbol": "US500.cash", "account_id": account, "gate": gates[k % len(gates)],
+                 "opened_at": f"2026-11-{day}T{k // 60:02d}:{k % 60:02d}:00+00:00",
+                 "closed_at": f"2026-11-{day}T{k // 60:02d}:{k % 60:02d}:30+00:00",
+                 "r": r, "entry_price": 6000.0, "initial_stop": 5990.0} for k, r in enumerate(rs)][::-1]
 
-    def result(reference=(300, 0.4, 0.8)):   # backtest: 0.4 % of the capital a trade, sd 0.8: H1 is 0.2 a trade
-        return {"strategy_name": name, "symbol": "EURUSD", "error": None, "tests": {"approved": True},
-                "controls": {"return_per_trade": list(reference) if reference else None}}
+    def result(reference=(300, 0.4, 0.8)):   # backtest: 0.4 R a trade, sd 0.8: H1 is 0.2 R a trade
+        return {"strategy_name": name, "symbol": "US500.cash", "error": None, "tests": {"approved": True},
+                "controls": {"r_per_trade": list(reference) if reference else None,
+                             "return_per_trade": [300, 9.0, 0.1]}}   # % of the capital: not read any more
 
-    # +1 % / -0.6 % in turn: 0.2 a trade, H1 itself; the best-per-symbol account's copies are not counted
-    db["paper_trades"] = _Coll(trades([100.0, -60.0] * 50) + trades([-500.0] * 50, account="BEST"))
+    # +1 R / -0.6 R in turn, taken or refused only for the account's other symbols: 0.2 R a trade, H1 itself.
+    # Not counted: the best-per-symbol account's copies, a signal still open (its own position open), a cost refusal.
+    noise = signals([-5.0] * 50, account="BEST") + signals([-5.0] * 10, gates=("cost",), day=28)
+    still_open = [{**signals([-5.0])[0], "opened_at": "2026-11-28T00:00:00+00:00", "closed_at": None}]
+    db["paper_signal_outcomes"] = _Coll(signals([1.0, -0.6] * 50) + noise + still_open)
     out = run(forward_test.forward_gate(db, result()))
     assert out["forward"]["verdict"] == "approved" and out["forward"]["decided_at_trade"] == 83
     assert out["forward"]["trades"] == 100 and out["forward"]["expected_trades"] == 62
     assert out["tests"]["approved"] is True and out["tests"]["backtest_approved"] is True
 
-    db["paper_trades"] = _Coll(trades([100.0, -60.0] * 40))                         # 80 trades: no bound yet
+    # alone, a signal opened while the pair's own last one is still open is not taken
+    overlap = sorted(signals([-0.6, 1.0] * 50), key=lambda s: s["opened_at"])
+    for k, s in enumerate(overlap):   # each one open until just after the next one opens: every second one taken
+        s["closed_at"] = f"2026-11-27T{(k + 1) // 60:02d}:{(k + 1) % 60:02d}:00.5+00:00"
+        s["gate"] = "position_open" if k % 2 else s["gate"]
+    db["paper_signal_outcomes"] = _Coll(overlap)
+    alone = run(forward_test.forward_gate(db, result()))["forward"]
+    assert alone["trades"] == 50 and alone["mean_r"] == -0.6 and alone["verdict"] == "rejected"
+
+    db["paper_signal_outcomes"] = _Coll(signals([1.0, -0.6] * 40))                  # 80 trades: no bound yet
     waiting = run(forward_test.forward_gate(db, result()))
     assert waiting["forward"]["verdict"] == "waiting" and waiting["tests"]["approved"] is False
-    db["paper_trades"] = _Coll(trades([50.0, -90.0] * 50))                          # losing: rejected at 30
+    db["paper_signal_outcomes"] = _Coll(signals([0.5, -0.9] * 50))                  # losing: rejected at 30
     rejected = run(forward_test.forward_gate(db, result()))["forward"]
     assert (rejected["verdict"], rejected["decided_at_trade"], rejected["passed"]) == ("rejected", 30, False)
     # a verdict is for good: the gain after the rejection does not bring the pair back
-    db["paper_trades"] = _Coll(trades([50.0, -90.0] * 15 + [300.0] * 200))
+    db["paper_signal_outcomes"] = _Coll(signals([0.5, -0.9] * 15 + [3.0] * 200))
     assert run(forward_test.forward_gate(db, result()))["forward"]["verdict"] == "rejected"
 
-    db["paper_trades"] = _Coll(trades([100.0, -60.0] * 50))
+    db["paper_signal_outcomes"] = _Coll(signals([1.0, -0.6] * 50))
     for reference in ((300, -0.1, 0.8), None):                                       # nothing to confirm
         assert run(forward_test.forward_gate(db, result(reference)))["forward"]["verdict"] == "no_backtest"
         assert run(forward_test.forward_gate(db, result(reference)))["tests"]["approved"] is False
@@ -239,6 +258,21 @@ def test_p8_forward_gate_is_wald_sequential_test_against_half_the_backtest_gain(
     failed["tests"]["approved"] = False
     assert run(forward_test.forward_gate(db, failed))["tests"]["approved"] is False
     assert run(forward_test.forward_gate({}, result()))["tests"]["approved"] is False   # no database: fails closed
+
+
+def test_p8_solo_r_charges_commission_in_the_validators_r():
+    from strategy_validation.forward_test import solo_r
+    from strategy_validation.validator import StrategyValidator
+
+    # EURUSD, 10 pips of stop: 100 $ a lot, commission 6 $ a lot: 1 R = 106 $
+    s = {"opened_at": "a", "closed_at": "b", "entry_price": 1.1, "initial_stop": 1.099}
+    target, stop = solo_r("EURUSD", [{**s, "r": 1.0}, {**s, "opened_at": "c", "closed_at": "d", "r": -1.0}])
+    assert target == pytest.approx(94 / 106) and stop == pytest.approx(-1.0)
+    # the validator's R of the same trade, 2 lots: its P&L over what it lost at the stop
+    trade = {"pnl": 188.0, "lot_size": 2.0, "symbol": "EURUSD", "entry_price": 1.1, "initial_stop": 1.099,
+             "return_pct": 1.88, "entry_time": pd.Timestamp("2024-01-02 10:00")}
+    controls = StrategyValidator._trade_controls([trade, {**trade, "pnl": -212.0, "return_pct": -2.12}], None, "EURUSD")
+    assert controls["r_per_trade"] == [2, round((94 / 106 - 1) / 2, 4), round(float(np.std([94 / 106, -1.0], ddof=1)), 4)]
 
 
 def test_p8_sprt_keeps_false_approvals_near_alpha_when_read_after_every_trade():

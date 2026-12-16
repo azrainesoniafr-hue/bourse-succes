@@ -4,7 +4,7 @@
  * Layout:
  *   - Header: title + "Run All Validations" button
  *   - Progress bar (polls /status every 2s when running)
- *   - ValidationLeaderboard: top 5 strategies
+ *   - ValidationLeaderboard: top 10 strategy × symbol pairs
  *   - Filters: strategy, symbol, approved status
  *   - Results table: all validation results
  *   - Modal: ValidationChart for selected row
@@ -164,7 +164,7 @@ export default function StrategyValidation() {
 
   const fetchLeaderboard = useCallback(async () => {
     try {
-      const res = await getLeaderboard(5);
+      const res = await getLeaderboard(10);
       setLeaderboard(res.data.leaderboard ?? []);
     } catch {
       /* silently ignore */

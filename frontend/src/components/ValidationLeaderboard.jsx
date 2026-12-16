@@ -1,5 +1,5 @@
 /**
- * ValidationLeaderboard — Top 5 strategies ranked by walk-forward Sharpe.
+ * ValidationLeaderboard — top strategy × symbol pairs, each ranked on its own walk-forward Sharpe.
  */
 import React from "react";
 import {
@@ -17,7 +17,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Trophy, TrendingUp } from "lucide-react";
+import { Trophy } from "lucide-react";
 
 const RANK_COLORS = [
   "text-yellow-400",
@@ -27,26 +27,11 @@ const RANK_COLORS = [
   "text-slate-400",
 ];
 
-function ApprovedBadge({ symbolsOk, symbolsTotal }) {
-  if (symbolsTotal === 0) return <Badge variant="secondary">—</Badge>;
-  const pct = symbolsOk / symbolsTotal;
-  if (pct >= 0.7)
-    return (
-      <Badge className="bg-emerald-600 text-white">
-        ✅ {symbolsOk}/{symbolsTotal}
-      </Badge>
-    );
-  if (pct >= 0.3)
-    return (
-      <Badge className="bg-yellow-600 text-white">
-        ⚠️ {symbolsOk}/{symbolsTotal}
-      </Badge>
-    );
-  return (
-    <Badge className="bg-red-700 text-white">
-      ❌ {symbolsOk}/{symbolsTotal}
-    </Badge>
-  );
+function ApprovedBadge({ approved }) {
+  if (approved == null) return <Badge variant="secondary">—</Badge>;   // backend not restarted yet
+  return approved
+    ? <Badge className="bg-emerald-600 text-white">✅</Badge>
+    : <Badge className="bg-red-700 text-white">❌</Badge>;
 }
 
 function fmt(val, digits = 2) {
@@ -60,9 +45,9 @@ export default function ValidationLeaderboard({ leaderboard = [], loading = fals
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-slate-100">
           <Trophy className="w-5 h-5 text-yellow-400" />
-          Strategy Leaderboard
+          Pair Leaderboard
           <span className="text-sm font-normal text-slate-400 ml-1">
-            (top 5 by Walk-Forward Sharpe)
+            (top 10 strategy × symbol by their own Walk-Forward Sharpe)
           </span>
         </CardTitle>
       </CardHeader>
@@ -81,7 +66,7 @@ export default function ValidationLeaderboard({ leaderboard = [], loading = fals
             <TableHeader>
               <TableRow className="border-slate-700">
                 <TableHead className="text-slate-400 w-10">#</TableHead>
-                <TableHead className="text-slate-400">Strategy</TableHead>
+                <TableHead className="text-slate-400">Strategy × Symbol</TableHead>
                 <TableHead className="text-slate-400 text-right">WF Sharpe</TableHead>
                 <TableHead className="text-slate-400 text-right">Pass Rate</TableHead>
                 <TableHead className="text-slate-400 text-right">IS Sharpe</TableHead>
@@ -92,7 +77,7 @@ export default function ValidationLeaderboard({ leaderboard = [], loading = fals
             <TableBody>
               {leaderboard.map((entry, idx) => (
                 <TableRow
-                  key={entry.strategy_name}
+                  key={`${entry.strategy_name}|${entry.symbol}`}
                   className="border-slate-700 hover:bg-slate-800 transition-colors"
                 >
                   <TableCell>
@@ -101,7 +86,7 @@ export default function ValidationLeaderboard({ leaderboard = [], loading = fals
                     </span>
                   </TableCell>
                   <TableCell className="font-mono text-slate-100 font-medium">
-                    {entry.strategy_name}
+                    {entry.strategy_name}{entry.symbol && <span className="text-slate-400"> × {entry.symbol}</span>}
                   </TableCell>
                   <TableCell className="text-right">
                     <span
@@ -128,10 +113,7 @@ export default function ValidationLeaderboard({ leaderboard = [], loading = fals
                     {fmt(entry.max_drawdown)}%
                   </TableCell>
                   <TableCell className="text-center">
-                    <ApprovedBadge
-                      symbolsOk={entry.symbols_ok ?? 0}
-                      symbolsTotal={entry.symbols_total ?? 0}
-                    />
+                    <ApprovedBadge approved={entry.approved} />
                   </TableCell>
                 </TableRow>
               ))}

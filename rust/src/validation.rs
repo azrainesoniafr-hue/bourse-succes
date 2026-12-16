@@ -322,14 +322,30 @@ pub(crate) fn finite(x: f64) -> Option<f64> {
     x.is_finite().then(|| round(x, 4))
 }
 
-/// The part of `_trade_controls` read from the trades alone: return per trade and `year_controls`.
+/// `stop_value_per_lot`: (what the stop distance is worth on one lot, its round-trip commission); 1 R is their sum.
+pub fn stop_value_per_lot(symbol: &str, entry: f64, stop: f64) -> (f64, f64) {
+    let e = costs::execution(symbol);
+    ((entry - stop).abs() / e.pip_size * e.pip_value_per_lot, costs::commission_per_lot(symbol, entry))
+}
+
+/// The part of `_trade_controls` read from the trades alone: return per trade, R per trade and `year_controls`.
 pub fn trade_controls_base(trades: &[Trade]) -> serde_json::Value {
     let returns: Vec<f64> = trades.iter().map(|t| t.return_pct).collect();
+    let rs: Vec<f64> = trades
+        .iter()
+        .map(|t| {
+            let (stop, commission) = stop_value_per_lot(&t.symbol, t.entry_price, t.initial_stop);
+            t.pnl / (t.lot_size * (stop + commission))
+        })
+        .collect();
     let rows: Vec<(i32, f64, f64)> = trades.iter().map(|t| (parse_time(&t.entry_time).year(), t.return_pct, t.pnl)).collect();
     let mut out = year_controls(&rows);
     out["return_per_trade"] = serde_json::json!([returns.len(),
                                                  if returns.is_empty() { None } else { finite(np_mean(&returns)) },
                                                  if returns.len() > 1 { finite(np_std(&returns, 1)) } else { None }]);
+    out["r_per_trade"] = serde_json::json!([rs.len(),
+                                            if rs.is_empty() { None } else { finite(np_mean(&rs)) },
+                                            if rs.len() > 1 { finite(np_std(&rs, 1)) } else { None }]);
     out
 }
 

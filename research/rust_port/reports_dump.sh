@@ -16,7 +16,9 @@ q bh_rows strategy_validations '{"optimizer.p_value": {"$type": "number"}}' stra
 q results strategy_validations '{}' strategy_name,symbol,optimizer '{"tests.walk_forward_sharpe": -1}' 5000
 q accounts paper_accounts '{}' strategy,initial_balance,account_id,assignments
 q fwd_trades paper_trades "{\"opened_at\": {\"\$gte\": $FWD}}" strategy,symbol,profit,closed_at,account_id '{"closed_at": 1}'
-q rpt strategy_validations '{"controls.return_per_trade": {"$exists": true}}' strategy_name,symbol,validated_at,controls.return_per_trade,tests
+q rpt strategy_validations '{"controls.return_per_trade": {"$exists": true}}' strategy_name,symbol,validated_at,controls.return_per_trade,controls.r_per_trade,tests
+# forward_gate's query for every pair at once: only py_reports.py and bin/reports read it (the gate runs in Python)
+q solo_signals paper_signal_outcomes "{\"gate\": {\"\$in\": [\"taken\", \"position_rule\", \"position_open\"]}, \"opened_at\": {\"\$gte\": $FWD}, \"closed_at\": {\"\$ne\": null}}" strategy,symbol,gate,account_id,opened_at,closed_at,r,entry_price,initial_stop '{"opened_at": 1, "_id": 1}'
 q outcomes paper_signal_outcomes '{}' gate,closed_at,r
 q excursions trade_excursions '{}' source,strategy,mae_r,mfe_r,r,account_id
 q portfolio strategy_validations '{"portfolio_trades": {"$exists": true}, "error": null}' strategy_name,symbol,validated_at,data_range,portfolio_trades

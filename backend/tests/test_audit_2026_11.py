@@ -2141,7 +2141,7 @@ def _validate_with_trades(trades, end="2024-08-01"):
     validator._load_runtime_context = lambda *a, **kw: {}
     # The fields the controls read; stop on the entry: not replayed.
     full = [{"entry_time": t["exit_time"], "entry_price": 1.1, "direction": "buy", "stop_loss": 1.1, "take_profit": 1.2,
-             **t} for t in trades]
+             "symbol": "EURUSD", "initial_stop": 1.1, "lot_size": 0.1, **t} for t in trades]
     validator._simulate = lambda **kw: list(full)
     return validator.validate("RSI", "EURUSD")
 
@@ -3141,7 +3141,8 @@ def _trades_at(df, bars, direction):
         d = 1 if direction(i) == "buy" else -1
         out.append({"entry_time": df.index[i], "exit_time": df.index[i + 8], "entry_price": entry, "pnl": 1.0,
                     "return_pct": 0.01, "direction": direction(i), "stop_loss": entry - d * 0.002,
-                    "take_profit": entry + d * 0.002})
+                    "take_profit": entry + d * 0.002, "symbol": "EURUSD", "initial_stop": entry - d * 0.002,
+                    "lot_size": 0.1})
     return out
 
 
@@ -3161,7 +3162,8 @@ def test_years_and_best_five_trades():
     def trade(year, ret):
         t = pd.Timestamp(f"{year}-03-01", tz="UTC")
         return {"entry_time": t, "exit_time": t, "return_pct": ret, "pnl": ret * 100, "entry_price": 1.1,
-                "stop_loss": 1.1, "take_profit": 1.2, "direction": "buy"}
+                "stop_loss": 1.1, "take_profit": 1.2, "direction": "buy", "symbol": "EURUSD", "initial_stop": 1.1,
+                "lot_size": 0.1}
 
     trades = [trade(2022, 0.1)] * 12 + [trade(2023, -0.1)] * 12 + [trade(2024, 0.2)] * 12 + [trade(2025, 5.0)] * 3
     out = StrategyValidator._trade_controls(trades, _random_walk(days=10), "EURUSD")
@@ -3271,7 +3273,8 @@ def test_walk_forward_counts_only_the_months_with_two_trades_and_needs_twelve():
 def test_validation_keeps_the_return_a_trade_for_the_drift_check():
     t = pd.Timestamp("2024-03-01", tz="UTC")
     trades = [{"entry_time": t, "exit_time": t, "return_pct": r, "pnl": r * 100, "entry_price": 1.1,
-               "stop_loss": 1.1, "take_profit": 1.2, "direction": "buy"} for r in (1.0, -1.0, 2.0)]
+               "stop_loss": 1.1, "take_profit": 1.2, "direction": "buy", "symbol": "EURUSD", "initial_stop": 1.1,
+               "lot_size": 0.1} for r in (1.0, -1.0, 2.0)]
     n, mean, sd = StrategyValidator._trade_controls(trades, _random_walk(days=10), "EURUSD")["return_per_trade"]
     assert (n, mean, sd) == (3, pytest.approx(2 / 3, abs=1e-4), pytest.approx(np.std([1, -1, 2], ddof=1), abs=1e-4))
 

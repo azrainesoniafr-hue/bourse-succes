@@ -79,6 +79,14 @@ def _to_spec(e: Dict[str, float]) -> Dict[str, float]:
 _SYMBOL_SPECS: Dict[str, Dict[str, float]] = {_sym: _to_spec(_e) for _sym, _e in SYMBOL_EXECUTION.items()}
 _DEFAULT_SPEC = _to_spec(DEFAULT_EXECUTION)
 
+
+def stop_value_per_lot(symbol: str, entry: float, stop: float) -> Tuple[float, float]:
+    """(what the stop distance is worth on one lot, its round-trip commission): 1 R is their sum, what a trade loses
+    at its stop. Criterion 13 holds the forward against the backtest in R (owner, 2026-12-16): the lot, which the
+    regime filter and the drawdown cut in the backtest, drops out."""
+    spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
+    return abs(entry - stop) / spec["pip"] * spec["pip_val"], commission_per_lot(symbol, entry)
+
 # Approval thresholds
 THRESHOLD_IS_SHARPE = 0.5     # In-sample Sharpe must exceed this
 THRESHOLD_IS_PVALUE = 0.05    # IS bootstrap p-value (full period → high power)
@@ -1173,10 +1181,14 @@ class StrategyValidator:
         sides of each comparison are simulated alike. Random entries: each trade moved by the same random number of
         whole weeks, so it keeps its weekday, clock time, direction, stop and target; 200 draws."""
         returns = np.array([float(trade["return_pct"]) for trade in trades])
+        r = np.array([float(trade["pnl"]) / (float(trade["lot_size"]) * sum(stop_value_per_lot(
+            trade["symbol"], float(trade["entry_price"]), float(trade["initial_stop"])))) for trade in trades])
         out: Dict[str, Any] = {
             # What the forward trades are held against (forward_test.drift): % of the capital a trade, live's lot.
             "return_per_trade": [len(returns), _finite(returns.mean()) if len(returns) else None,
                                  _finite(returns.std(ddof=1)) if len(returns) > 1 else None],
+            # Criterion 13's reference (forward_test.sprt): R a trade, the P&L over what the trade lost at its stop.
+            "r_per_trade": [len(r), _finite(r.mean()) if len(r) else None, _finite(r.std(ddof=1)) if len(r) > 1 else None],
             **year_controls(trades),
             "random_entries_p_value": 1.0,
             "exits_20pct_positive_share": 0.0,

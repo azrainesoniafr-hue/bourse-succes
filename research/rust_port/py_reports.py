@@ -59,10 +59,12 @@ class Collection:
         self.db, self.name = db, name
 
     def find(self, query, _fields=None):
-        if self.name == "paper_trades" and "strategy" in query:   # forward_gate: one pair of the forward trades
+        if self.name == "paper_signal_outcomes" and "strategy" in query:   # forward_gate: one pair's followed signals
             names = set(query["strategy"]["$in"])
-            docs = [t for t in self.db.files["fwd_trades"] if t.get("strategy") in names and t.get("symbol") == query["symbol"]]
-            assert query["opened_at"] == {"$gte": self.db.forward_start}
+            docs = [t for t in self.db.files["solo_signals"] if t.get("strategy") in names
+                    and t.get("symbol") == query["symbol"]]
+            assert query["opened_at"] == {"$gte": self.db.forward_start} and query["closed_at"] == {"$ne": None}
+            assert query["gate"] == {"$in": ["taken", "position_rule", "position_open"]}
             return Cursor(docs)
         return Cursor(self.db.files[self.db.queries[key(self.name, query)]])
 

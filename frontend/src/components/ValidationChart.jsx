@@ -148,9 +148,9 @@ export default function ValidationChart({ chartData, loading = false }) {
           unit="%"
           good={Number(t.walk_forward_pass_rate) >= 0.5 && Number(t.walk_forward_windows_traded) >= 12}
         />
-        {/* criterion 13 since 2026-12-16: Wald's SPRT on the pair's paper trades (forward_test.sprt) */}
+        {/* criterion 13 since 2026-12-16: Wald's SPRT on the pair traded alone, in R (forward_test.solo_r, sprt) */}
         <MetricBox
-          label={`Forward paper (SPRT)${chartData.forward?.expected_trades ? ` · ~${chartData.forward.expected_trades} trades expected` : ""}`}
+          label={`Forward, pair alone (SPRT)${chartData.forward?.expected_trades ? ` · ~${chartData.forward.expected_trades} trades expected` : ""}`}
           value={!chartData.forward ? "—"
             : chartData.forward.modified ? "modified"
             : !chartData.forward.verdict ? `${chartData.forward.trades ?? 0} trades`   // stored before the SPRT

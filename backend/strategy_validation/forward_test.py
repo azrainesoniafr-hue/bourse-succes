@@ -106,10 +106,14 @@ def strategy_report(name: str, trades: List[Dict[str, Any]], initial: float, n_t
 # Audit P8 (owner, 2026-12-06): the validator's walk-forward retrains nothing on data the strategy was built on, so a
 # pair is approved only if its paper trades since FORWARD_START, which no backtest saw, gain too. Per pair, unlike the
 # per-strategy rule above, which stays as it was written.
-# Since 2026-12-16 (owner chose it): Wald's sequential probability ratio test on the pair's paper trades, in the order
-# they closed. H0: no gain a trade. H1: SPRT_HAIRCUT of the backtest's gain a trade (controls.return_per_trade, % of
-# the capital at live's lot, the unit of these returns). Sigma: the larger of the backtest's standard deviation and
-# the forward trades' so far. From the SPRT_MIN_TRADES-th trade on, the first bound crossed is the verdict for good
+# Since 2026-12-16 (owner chose it): Wald's sequential probability ratio test on the pair's forward trades in R.
+# The pair is judged alone (owner, 2026-12-16): a strategy's paper account holds its 18 symbols under the 3-position
+# and correlation rule, which refused about 2 signals for each one taken, so a symbol's trades depended on the others'.
+# Its forward trades are therefore its followed signals (paper_monitor._follow_signal, since 2026-11-26), taken or
+# refused only for the account's positions (SOLO_GATES), replayed on M1 bars, and taken whenever the pair's own last
+# one has closed (solo_r). Replay: spread paid, commission charged here, a rule's own exit not replayed.
+# H0: no gain a trade. H1: SPRT_HAIRCUT of the backtest's R a trade (controls.r_per_trade). Sigma: the larger of the
+# backtest's standard deviation and the forward trades' so far. From the SPRT_MIN_TRADES-th trade on, the first bound crossed is the verdict for good
 # (approved or rejected): the path up to a trade never changes, so every night's re-reading finds the same one.
 # The rule it replaces (any night with 100 trades and t > 2) approved about 12 % of simulated pairs without an edge,
 # as the nightly re-reading looks again and again; this one 3-5 %, confirms a backtest-sized edge in about 58 trades
@@ -120,6 +124,7 @@ SPRT_HAIRCUT = 0.5
 SPRT_MIN_TRADES = 30
 SPRT_UPPER = math.log((1 - SPRT_BETA) / SPRT_ALPHA)
 SPRT_LOWER = math.log(SPRT_BETA / (1 - SPRT_ALPHA))
+SOLO_GATES = ["taken", "position_rule", "position_open"]   # a pair alone would have had these to decide on itself
 
 
 def sprt(returns: List[float], reference) -> Dict[str, Any]:
@@ -146,17 +151,31 @@ def sprt(returns: List[float], reference) -> Dict[str, Any]:
     return {"verdict": "waiting", "decided_at_trade": None, "llr": round(llr, 4), "expected_trades": expected}
 
 
-def pair_forward(trades: List[Dict[str, Any]], initial: Dict[str, float], modified: bool,
-                 reference=None) -> Dict[str, Any]:
-    """Forward verdict of one strategy on one symbol. trades: its closed paper trades since FORWARD_START, oldest
-    first; reference: its backtest's [trades, mean, sd] of the return a trade."""
-    returns = [float(t.get("profit", 0.0)) / initial.get(t.get("account_id"), 10_000.0) * 100.0 for t in trades]
+def solo_r(symbol: str, signals: List[Dict[str, Any]]) -> List[float]:
+    """R of each trade the pair would have made alone: its followed signals (SOLO_GATES, closed), sorted by opening,
+    taken when none of its own is open. R as the validator's (validator.stop_value_per_lot): the replay's R on the
+    initial stop, net of commission, over what one lot loses at that stop."""
+    from strategy_validation.validator import stop_value_per_lot
+
+    returns, free_at = [], ""
+    for s in signals:
+        if s.get("r") is None or str(s["opened_at"]) < free_at:
+            continue
+        free_at = str(s["closed_at"])
+        stop, commission = stop_value_per_lot(symbol, float(s["entry_price"]), float(s["initial_stop"]))
+        returns.append((float(s["r"]) * stop - commission) / (stop + commission))
+    return returns
+
+
+def pair_forward(returns: List[float], modified: bool, reference=None) -> Dict[str, Any]:
+    """Forward verdict of one strategy on one symbol. returns: R of its solo trades since FORWARD_START, oldest first
+    (solo_r); reference: its backtest's [trades, mean, sd] of R a trade (controls.r_per_trade)."""
     n = len(returns)
     mean = sum(returns) / n if n else 0.0
     sd = math.sqrt(sum((r - mean) ** 2 for r in returns) / (n - 1)) if n > 1 else 0.0
     t = mean / sd * math.sqrt(n) if sd > 0 else 0.0
     test = sprt(returns, reference)
-    return {"trades": n, "mean_pct": round(mean, 4), "t": round(t, 2), "modified": modified, **test,
+    return {"trades": n, "mean_r": round(mean, 4), "t": round(t, 2), "modified": modified, **test,
             "passed": not modified and test["verdict"] == "approved"}
 
 
@@ -171,17 +190,17 @@ async def forward_gate(db, result: Dict[str, Any]) -> Dict[str, Any]:
         canonical = StrategyFactory.resolve_name(result["strategy_name"])
         names = {result["strategy_name"], canonical} | {
             alias for alias, target in StrategyFactory._ALIASES.items() if target == canonical}
-        accounts = await db["paper_accounts"].find({}, {"account_id": 1, "initial_balance": 1, "assignments": 1,
-                                                        "_id": 0}).to_list(None)
+        accounts = await db["paper_accounts"].find({}, {"account_id": 1, "assignments": 1, "_id": 0}).to_list(None)
         mixed = {a.get("account_id") for a in accounts if a.get("assignments")}   # same signals, counted twice
-        trades = [t for t in await db["paper_trades"].find(
-            {"strategy": {"$in": sorted(names)}, "symbol": result["symbol"], "opened_at": {"$gte": FORWARD_START}},
-            {"profit": 1, "account_id": 1, "closed_at": 1}).to_list(None) if t.get("account_id") not in mixed]
-        trades.sort(key=lambda t: (str(t.get("closed_at") or ""), str(t.get("_id") or "")))   # the order they closed
+        signals = [s for s in await db["paper_signal_outcomes"].find(
+            {"strategy": {"$in": sorted(names)}, "symbol": result["symbol"], "gate": {"$in": SOLO_GATES},
+             "opened_at": {"$gte": FORWARD_START}, "closed_at": {"$ne": None}},
+            {"account_id": 1, "opened_at": 1, "closed_at": 1, "r": 1, "entry_price": 1, "initial_stop": 1}).to_list(None)
+            if s.get("account_id") not in mixed]
+        signals.sort(key=lambda s: (str(s.get("opened_at") or ""), str(s.get("_id") or "")))   # the order they opened
         modified = load_manifest().get(canonical) != strategy_fingerprint(canonical)
-        result["forward"] = pair_forward(trades, {a.get("account_id"): a.get("initial_balance", 10_000.0)
-                                                  for a in accounts}, modified,
-                                         (result.get("controls") or {}).get("return_per_trade"))
+        result["forward"] = pair_forward(solo_r(result["symbol"], signals), modified,
+                                         (result.get("controls") or {}).get("r_per_trade"))
     except Exception as exc:
         result["forward"] = {"passed": False, "error": repr(exc)[:200]}
     tests["approved"] = backtest and result["forward"]["passed"]

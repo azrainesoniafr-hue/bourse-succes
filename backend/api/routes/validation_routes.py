@@ -5,7 +5,7 @@ Endpoints:
   POST /strategy-validation/run              — launch all validations (background)
   GET  /strategy-validation/status           — progress of current/last run
   GET  /strategy-validation/results          — all results from DB (filterable)
-  GET  /strategy-validation/leaderboard      — top 5 by WF Sharpe
+  GET  /strategy-validation/leaderboard      — top pairs by their own WF Sharpe
   GET  /strategy-validation/charts/{strategy}/{symbol} — chart data
 """
 import asyncio
@@ -194,12 +194,12 @@ async def get_results(
 
 # ── GET /leaderboard ─────────────────────────────────────────────────────────
 
-@router.get("/leaderboard", summary="Top strategies by walk-forward Sharpe")
+@router.get("/leaderboard", summary="Top strategy × symbol pairs by their own walk-forward Sharpe")
 async def get_leaderboard(
-    limit: int = Query(5, ge=1, le=20, description="Number of strategies to return"),
+    limit: int = Query(5, ge=1, le=20, description="Number of pairs to return"),
     db: Optional[AsyncIOMotorDatabase] = Depends(get_database),
 ):
-    """Return top strategies ranked by average walk-forward Sharpe ratio."""
+    """Return the top pairs, each ranked on its own walk-forward Sharpe ratio."""
     if db is None:
         raise HTTPException(status_code=503, detail="Database not available")
 

@@ -46,10 +46,11 @@ fn main() {
     };
     let now = reports::epoch_micros(context["now"].as_str().unwrap());
     let started = Instant::now();
-    let names = ["weekly", "bh_rows", "results", "accounts", "fwd_trades", "rpt", "outcomes", "excursions", "portfolio"];
+    let names = ["weekly", "bh_rows", "results", "accounts", "fwd_trades", "rpt", "outcomes", "excursions", "portfolio", "solo_signals"];
     let files: Map<String, Value> = names.iter().map(|n| (n.to_string(), Value::Array(load(dir, n)))).collect();
     let mut out = reports::page(&files, &reg, now);
     let (accounts, trades, rpt) = (load(dir, "accounts"), load(dir, "fwd_trades"), load(dir, "rpt"));
+    let solo_signals = load(dir, "solo_signals");
     let mut approved = rpt.clone();
     for v in approved.iter_mut() {
         if !v.get("tests").is_some_and(Value::is_object) {
@@ -65,7 +66,7 @@ fn main() {
         .map(|(k, v)| {
             let mut result = json!({"strategy_name": v["strategy_name"], "symbol": v["symbol"], "tests": {"approved": k % 2 == 0},
                                     "controls": v.get("controls").cloned().unwrap_or(Value::Null)});
-            reports::forward_gate(&mut result, &accounts, &trades, &reg);
+            reports::forward_gate(&mut result, &accounts, &solo_signals, &reg);
             result
         })
         .collect();
