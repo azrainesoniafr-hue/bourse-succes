@@ -106,19 +106,58 @@ def strategy_report(name: str, trades: List[Dict[str, Any]], initial: float, n_t
 # Audit P8 (owner, 2026-12-06): the validator's walk-forward retrains nothing on data the strategy was built on, so a
 # pair is approved only if its paper trades since FORWARD_START, which no backtest saw, gain too. Per pair, unlike the
 # per-strategy rule above, which stays as it was written.
-PAIR_MIN_TRADES = 100
-PAIR_MIN_T = 2.0
+# Since 2026-12-16 (owner chose it): Wald's sequential probability ratio test on the pair's paper trades, in the order
+# they closed. H0: no gain a trade. H1: SPRT_HAIRCUT of the backtest's gain a trade (controls.return_per_trade, % of
+# the capital at live's lot, the unit of these returns). Sigma: the larger of the backtest's standard deviation and
+# the forward trades' so far. From the SPRT_MIN_TRADES-th trade on, the first bound crossed is the verdict for good
+# (approved or rejected): the path up to a trade never changes, so every night's re-reading finds the same one.
+# The rule it replaces (any night with 100 trades and t > 2) approved about 12 % of simulated pairs without an edge,
+# as the nightly re-reading looks again and again; this one 3-5 %, confirms a backtest-sized edge in about 58 trades
+# instead of 100 (backtest of 300 trades) and rejects losing pairs in about 60 (Obsidian, 2026-12-16).
+SPRT_ALPHA = 0.05
+SPRT_BETA = 0.20
+SPRT_HAIRCUT = 0.5
+SPRT_MIN_TRADES = 30
+SPRT_UPPER = math.log((1 - SPRT_BETA) / SPRT_ALPHA)
+SPRT_LOWER = math.log(SPRT_BETA / (1 - SPRT_ALPHA))
 
 
-def pair_forward(trades: List[Dict[str, Any]], initial: Dict[str, float], modified: bool) -> Dict[str, Any]:
-    """Forward verdict of one strategy on one symbol. trades: its closed paper trades since FORWARD_START."""
+def sprt(returns: List[float], reference) -> Dict[str, Any]:
+    """The SPRT verdict of returns (oldest first) against the backtest's [trades, mean, sd] a trade."""
+    n_bt, mean_bt, sd_bt = (list(reference or []) + [None, None, None])[:3]
+    if not n_bt or mean_bt is None or not sd_bt or mean_bt <= 0:   # no gain to look for: never approved
+        return {"verdict": "no_backtest", "decided_at_trade": None, "llr": None, "expected_trades": None}
+    mu1 = SPRT_HAIRCUT * mean_bt
+    theta = mu1 / sd_bt
+    expected = max(SPRT_MIN_TRADES, math.ceil(((1 - SPRT_BETA) * SPRT_UPPER + SPRT_BETA * SPRT_LOWER)
+                                              / (theta * theta / 2)))   # trades to a verdict if H1 holds
+    total = squares = llr = 0.0
+    for n, r in enumerate(returns, 1):
+        total += r
+        squares += r * r
+        mean = total / n
+        var = max((squares - n * mean * mean) / (n - 1), 0.0) if n > 1 else 0.0
+        sigma = max(sd_bt, math.sqrt(var))
+        sigma2 = sigma * sigma
+        llr = mu1 / sigma2 * total - n * mu1 * mu1 / (2 * sigma2)
+        if n >= SPRT_MIN_TRADES and (llr >= SPRT_UPPER or llr <= SPRT_LOWER):
+            return {"verdict": "approved" if llr >= SPRT_UPPER else "rejected", "decided_at_trade": n,
+                    "llr": round(llr, 4), "expected_trades": expected}
+    return {"verdict": "waiting", "decided_at_trade": None, "llr": round(llr, 4), "expected_trades": expected}
+
+
+def pair_forward(trades: List[Dict[str, Any]], initial: Dict[str, float], modified: bool,
+                 reference=None) -> Dict[str, Any]:
+    """Forward verdict of one strategy on one symbol. trades: its closed paper trades since FORWARD_START, oldest
+    first; reference: its backtest's [trades, mean, sd] of the return a trade."""
     returns = [float(t.get("profit", 0.0)) / initial.get(t.get("account_id"), 10_000.0) * 100.0 for t in trades]
     n = len(returns)
     mean = sum(returns) / n if n else 0.0
     sd = math.sqrt(sum((r - mean) ** 2 for r in returns) / (n - 1)) if n > 1 else 0.0
     t = mean / sd * math.sqrt(n) if sd > 0 else 0.0
-    return {"trades": n, "mean_pct": round(mean, 4), "t": round(t, 2), "modified": modified,
-            "passed": not modified and n >= PAIR_MIN_TRADES and mean > 0 and t > PAIR_MIN_T}
+    test = sprt(returns, reference)
+    return {"trades": n, "mean_pct": round(mean, 4), "t": round(t, 2), "modified": modified, **test,
+            "passed": not modified and test["verdict"] == "approved"}
 
 
 async def forward_gate(db, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -137,10 +176,12 @@ async def forward_gate(db, result: Dict[str, Any]) -> Dict[str, Any]:
         mixed = {a.get("account_id") for a in accounts if a.get("assignments")}   # same signals, counted twice
         trades = [t for t in await db["paper_trades"].find(
             {"strategy": {"$in": sorted(names)}, "symbol": result["symbol"], "opened_at": {"$gte": FORWARD_START}},
-            {"profit": 1, "account_id": 1, "_id": 0}).to_list(None) if t.get("account_id") not in mixed]
+            {"profit": 1, "account_id": 1, "closed_at": 1}).to_list(None) if t.get("account_id") not in mixed]
+        trades.sort(key=lambda t: (str(t.get("closed_at") or ""), str(t.get("_id") or "")))   # the order they closed
         modified = load_manifest().get(canonical) != strategy_fingerprint(canonical)
         result["forward"] = pair_forward(trades, {a.get("account_id"): a.get("initial_balance", 10_000.0)
-                                                  for a in accounts}, modified)
+                                                  for a in accounts}, modified,
+                                         (result.get("controls") or {}).get("return_per_trade"))
     except Exception as exc:
         result["forward"] = {"passed": False, "error": repr(exc)[:200]}
     tests["approved"] = backtest and result["forward"]["passed"]

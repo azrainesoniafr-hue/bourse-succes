@@ -118,6 +118,7 @@ async def reference(dump: Path, out: Path) -> None:
     gates = []   # every stored pair through the gate, half of them approved by their backtest
     for k, v in enumerate(db.files["rpt"]):
         gates.append(await fwd.forward_gate(db, {"strategy_name": v["strategy_name"], "symbol": v["symbol"],
+                                                 "controls": v.get("controls"),
                                                  "tests": {"approved": k % 2 == 0}}))
     result["pair_forward"] = gates
 

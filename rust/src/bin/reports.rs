@@ -63,7 +63,8 @@ fn main() {
         .iter()
         .enumerate()
         .map(|(k, v)| {
-            let mut result = json!({"strategy_name": v["strategy_name"], "symbol": v["symbol"], "tests": {"approved": k % 2 == 0}});
+            let mut result = json!({"strategy_name": v["strategy_name"], "symbol": v["symbol"], "tests": {"approved": k % 2 == 0},
+                                    "controls": v.get("controls").cloned().unwrap_or(Value::Null)});
             reports::forward_gate(&mut result, &accounts, &trades, &reg);
             result
         })

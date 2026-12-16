@@ -192,36 +192,66 @@ class _Coll:
         return SimpleNamespace(to_list=to_list)
 
 
-def test_p8_approval_needs_100_forward_trades_with_t_over_2(monkeypatch):
+def test_p8_forward_gate_is_wald_sequential_test_against_half_the_backtest_gain(monkeypatch):
     from strategy_validation import forward_test
 
     name = "RSI"
     canonical = forward_test.StrategyFactory.resolve_name(name)
     monkeypatch.setattr(forward_test, "load_manifest", lambda: {canonical: "frozen"})
     monkeypatch.setattr(forward_test, "strategy_fingerprint", lambda n: "frozen")
-    win = {"strategy": canonical, "symbol": "EURUSD", "opened_at": "2026-11-20", "account_id": "A", "profit": 100.0}
-    loss = dict(win, profit=-60.0)
-    best = dict(win, account_id="BEST")   # the best-per-symbol account's copy is not counted
     db = {"paper_accounts": _Coll([{"account_id": "A", "initial_balance": 10_000.0},
                                    {"account_id": "BEST", "assignments": {"EURUSD": [canonical]}}])}
 
-    def result():
-        return {"strategy_name": name, "symbol": "EURUSD", "error": None, "tests": {"approved": True}}
+    def trades(profits, account="A"):   # closed one minute apart, stored newest first: the gate sorts them back
+        return [{"strategy": canonical, "symbol": "EURUSD", "opened_at": "2026-11-20", "account_id": account,
+                 "profit": p, "closed_at": f"2026-11-20T{k // 60:02d}:{k % 60:02d}:00+00:00"}
+                for k, p in enumerate(profits)][::-1]
 
-    db["paper_trades"] = _Coll([win, loss] * 50 + [best] * 50)
+    def result(reference=(300, 0.4, 0.8)):   # backtest: 0.4 % of the capital a trade, sd 0.8: H1 is 0.2 a trade
+        return {"strategy_name": name, "symbol": "EURUSD", "error": None, "tests": {"approved": True},
+                "controls": {"return_per_trade": list(reference) if reference else None}}
+
+    # +1 % / -0.6 % in turn: 0.2 a trade, H1 itself; the best-per-symbol account's copies are not counted
+    db["paper_trades"] = _Coll(trades([100.0, -60.0] * 50) + trades([-500.0] * 50, account="BEST"))
     out = run(forward_test.forward_gate(db, result()))
-    assert out["forward"]["trades"] == 100 and out["forward"]["t"] > 2
+    assert out["forward"]["verdict"] == "approved" and out["forward"]["decided_at_trade"] == 83
+    assert out["forward"]["trades"] == 100 and out["forward"]["expected_trades"] == 62
     assert out["tests"]["approved"] is True and out["tests"]["backtest_approved"] is True
 
-    db["paper_trades"] = _Coll([win, loss] * 49)                                    # 98 trades
-    assert run(forward_test.forward_gate(db, result()))["tests"]["approved"] is False
+    db["paper_trades"] = _Coll(trades([100.0, -60.0] * 40))                         # 80 trades: no bound yet
+    waiting = run(forward_test.forward_gate(db, result()))
+    assert waiting["forward"]["verdict"] == "waiting" and waiting["tests"]["approved"] is False
+    db["paper_trades"] = _Coll(trades([50.0, -90.0] * 50))                          # losing: rejected at 30
+    rejected = run(forward_test.forward_gate(db, result()))["forward"]
+    assert (rejected["verdict"], rejected["decided_at_trade"], rejected["passed"]) == ("rejected", 30, False)
+    # a verdict is for good: the gain after the rejection does not bring the pair back
+    db["paper_trades"] = _Coll(trades([50.0, -90.0] * 15 + [300.0] * 200))
+    assert run(forward_test.forward_gate(db, result()))["forward"]["verdict"] == "rejected"
+
+    db["paper_trades"] = _Coll(trades([100.0, -60.0] * 50))
+    for reference in ((300, -0.1, 0.8), None):                                       # nothing to confirm
+        assert run(forward_test.forward_gate(db, result(reference)))["forward"]["verdict"] == "no_backtest"
+        assert run(forward_test.forward_gate(db, result(reference)))["tests"]["approved"] is False
     monkeypatch.setattr(forward_test, "strategy_fingerprint", lambda n: "changed")  # code changed since the freeze
-    db["paper_trades"] = _Coll([win, loss] * 50)
     assert run(forward_test.forward_gate(db, result()))["tests"]["approved"] is False
+    monkeypatch.setattr(forward_test, "strategy_fingerprint", lambda n: "frozen")
     failed = result()
     failed["tests"]["approved"] = False
     assert run(forward_test.forward_gate(db, failed))["tests"]["approved"] is False
     assert run(forward_test.forward_gate({}, result()))["tests"]["approved"] is False   # no database: fails closed
+
+
+def test_p8_sprt_keeps_false_approvals_near_alpha_when_read_after_every_trade():
+    import numpy as np
+
+    from strategy_validation.forward_test import SPRT_ALPHA, sprt
+
+    rng = np.random.default_rng(5)
+    approved = 0
+    for _ in range(400):   # no edge: 40 % wins at +2, losses at -1, minus 0.2 (mean 0), backtest promised 0.5
+        returns = list(np.where(rng.random(400) < 0.4, 2.0, -1.0) - 0.2)
+        approved += sprt(returns, [300, 0.5, 1.47])["verdict"] == "approved"
+    assert approved / 400 <= SPRT_ALPHA + 0.02
 
 
 def test_p10_smc_validation_without_its_engine_is_an_error(monkeypatch):

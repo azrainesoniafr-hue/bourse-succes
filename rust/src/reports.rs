@@ -263,8 +263,11 @@ const MAX_P_VALUE: f64 = 0.05;
 const MIN_DEFLATED_SHARPE: f64 = 0.95;
 const DRIFT_MIN_TRADES: usize = 25;
 const DRIFT_Z: f64 = 1.96;
-const PAIR_MIN_TRADES: usize = 100;
-const PAIR_MIN_T: f64 = 2.0;
+// Criterion 13 since 2026-12-16 (forward_test.py): Wald's SPRT, H0 no gain a trade, H1 SPRT_HAIRCUT of the backtest's.
+const SPRT_ALPHA: f64 = 0.05;
+const SPRT_BETA: f64 = 0.20;
+const SPRT_HAIRCUT: f64 = 0.5;
+const SPRT_MIN_TRADES: usize = 30;
 
 /// Paper accounts that take every strategy's signals (best strategy a symbol): their trades would count twice.
 fn mixed_accounts(accounts: &[Value]) -> HashSet<&str> {
@@ -302,14 +305,53 @@ fn strategy_report(strategy: &str, trades: &[&Value], initial: f64, n_trials: us
     })
 }
 
-/// `pair_forward`: forward verdict of one strategy on one symbol from its paper returns (% of the account).
-pub fn pair_forward(returns: &[f64], modified: bool) -> Value {
+/// `sprt`: the verdict of `returns` (oldest first) against the backtest's [trades, mean, sd] a trade
+/// (`controls.return_per_trade`): the first bound crossed from the SPRT_MIN_TRADES-th trade on, for good.
+pub fn sprt(returns: &[f64], reference: Option<&Value>) -> Value {
+    let at = |k: usize| reference.and_then(|r| r.get(k)).and_then(Value::as_f64);
+    let (n_bt, mean_bt, sd_bt) = (at(0).unwrap_or(0.0), at(1), at(2).unwrap_or(0.0));
+    let (mean_bt, sd_bt) = match mean_bt {
+        Some(m) if n_bt != 0.0 && sd_bt != 0.0 && m > 0.0 => (m, sd_bt),
+        _ => return json!({"verdict": "no_backtest", "decided_at_trade": null, "llr": null, "expected_trades": null}),
+    };
+    let (upper, lower) = (((1.0 - SPRT_BETA) / SPRT_ALPHA).ln(), (SPRT_BETA / (1.0 - SPRT_ALPHA)).ln());
+    let mu1 = SPRT_HAIRCUT * mean_bt;
+    let theta = mu1 / sd_bt;
+    let expected =
+        (((1.0 - SPRT_BETA) * upper + SPRT_BETA * lower) / (theta * theta / 2.0)).ceil().max(SPRT_MIN_TRADES as f64) as i64;
+    let (mut total, mut squares, mut llr) = (0.0f64, 0.0f64, 0.0f64);
+    for (k, &r) in returns.iter().enumerate() {
+        let n = k + 1;
+        total += r;
+        squares += r * r;
+        let mean = total / n as f64;
+        let var = if n > 1 { pyfloat::max((squares - n as f64 * mean * mean) / (n - 1) as f64, 0.0) } else { 0.0 };
+        let sigma = pyfloat::max(sd_bt, var.sqrt());
+        let sigma2 = sigma * sigma;
+        llr = mu1 / sigma2 * total - n as f64 * mu1 * mu1 / (2.0 * sigma2);
+        if n >= SPRT_MIN_TRADES && (llr >= upper || llr <= lower) {
+            let verdict = if llr >= upper { "approved" } else { "rejected" };
+            return json!({"verdict": verdict, "decided_at_trade": n, "llr": round(llr, 4), "expected_trades": expected});
+        }
+    }
+    json!({"verdict": "waiting", "decided_at_trade": null, "llr": round(llr, 4), "expected_trades": expected})
+}
+
+/// `pair_forward`: forward verdict of one strategy on one symbol from its paper returns (% of the account), oldest
+/// first, judged by `sprt` against the backtest's `reference`.
+pub fn pair_forward(returns: &[f64], modified: bool, reference: Option<&Value>) -> Value {
     let n = returns.len();
     let mean = if n > 0 { py_sum(returns.iter().copied()) / n as f64 } else { 0.0 };
     let sd = if n > 1 { (py_sum(returns.iter().map(|&r| (r - mean) * (r - mean))) / (n - 1) as f64).sqrt() } else { 0.0 };
     let t = if sd > 0.0 { mean / sd * (n as f64).sqrt() } else { 0.0 };
-    json!({"trades": n, "mean_pct": round(mean, 4), "t": round(t, 2), "modified": modified,
-           "passed": !modified && n >= PAIR_MIN_TRADES && mean > 0.0 && t > PAIR_MIN_T})
+    let mut out = json!({"trades": n, "mean_pct": round(mean, 4), "t": round(t, 2), "modified": modified});
+    let test = sprt(returns, reference);
+    let passed = !modified && test["verdict"] == "approved";
+    for (k, v) in test.as_object().unwrap() {
+        out[k] = v.clone();
+    }
+    out["passed"] = json!(passed);
+    out
 }
 
 /// `forward_gate` (audit P8): the validation result with `tests.approved` also needing the pair's forward verdict,
@@ -323,27 +365,47 @@ pub fn forward_gate(result: &mut Value, accounts: &[Value], trades: &[Value], re
     let backtest = truthy(result["tests"].get("approved"));
     result["tests"]["backtest_approved"] = json!(backtest);
     let strategy = result["strategy_name"].as_str().expect("strategy_name");
-    let forward = pair_forward_of(strategy, result["symbol"].as_str().expect("symbol"), accounts, trades, reg);
+    let reference = result.get("controls").and_then(|c| c.get("return_per_trade")).cloned();
+    let forward =
+        pair_forward_of(strategy, result["symbol"].as_str().expect("symbol"), accounts, trades, reg, reference.as_ref());
     let passed = forward["passed"] == json!(true);
     result["forward"] = forward;
     result["tests"]["approved"] = json!(backtest && passed);
 }
 
 /// The pair's paper trades under all the strategy's names, without the mixed accounts, judged by `pair_forward`.
-fn pair_forward_of(strategy_name: &str, symbol: &str, accounts: &[Value], trades: &[Value], reg: &Registry) -> Value {
+fn pair_forward_of(
+    strategy_name: &str,
+    symbol: &str,
+    accounts: &[Value],
+    trades: &[Value],
+    reg: &Registry,
+    reference: Option<&Value>,
+) -> Value {
     let canonical = resolve_name(strategy_name);
     let mut names: HashSet<&str> = [strategy_name, canonical].into();
     names.extend(ALIASES.iter().filter(|(_, target)| *target == canonical).map(|(alias, _)| *alias));
     let mixed = mixed_accounts(accounts);
     let initial: HashMap<&str, f64> =
         accounts.iter().map(|a| (name(a, "account_id"), num(a, "initial_balance", 10_000.0))).collect();
-    let returns: Vec<f64> = trades
+    let mut pair: Vec<&Value> = trades
         .iter()
         .filter(|t| names.contains(name(t, "strategy")) && t.get("symbol").and_then(Value::as_str) == Some(symbol))
         .filter(|t| !mixed.contains(name(t, "account_id")))
+        .collect();
+    // the order they closed, then _id, as forward_gate sorts them (stable: the input order for the rest)
+    let id = |t: &Value| match t.get("_id") {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => v.get("$oid").and_then(Value::as_str).unwrap_or("").to_string(),
+        None => String::new(),
+    };
+    let closed = |t: &Value| t.get("closed_at").and_then(Value::as_str).unwrap_or("").to_string(); // str(... or "")
+    pair.sort_by(|a, b| (closed(a), id(a)).cmp(&(closed(b), id(b))));
+    let returns: Vec<f64> = pair
+        .iter()
         .map(|t| num(t, "profit", 0.0) / initial.get(name(t, "account_id")).copied().unwrap_or(10_000.0) * 100.0)
         .collect();
-    pair_forward(&returns, reg.modified_gate(canonical))
+    pair_forward(&returns, reg.modified_gate(canonical), reference)
 }
 
 /// `drift`: paper trades against what the backtest of the same pairs expects (`reference`: symbol -> mean and sd of
@@ -812,6 +874,26 @@ pub fn load_best_per_symbol(validations: &[Value], reg: &Registry) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sprt_verdicts_as_python_gives_them() {
+        // values from forward_test.sprt on the same streams (2026-12-16)
+        let bt = json!([300, 0.4, 0.8]);
+        let alt: Vec<f64> = (0..100).map(|k| if k % 2 == 0 { 1.0 } else { -0.6 }).collect();
+        let v = sprt(&alt, Some(&bt));
+        assert_eq!(v, json!({"verdict": "approved", "decided_at_trade": 83, "llr": 2.8099, "expected_trades": 62}));
+        assert_eq!(sprt(&alt[..28], Some(&bt))["verdict"], "waiting");
+        assert_eq!(sprt(&alt[..28], Some(&bt))["llr"], json!(0.8438));
+        let losing: Vec<f64> = (0..100).map(|k| if k % 2 == 0 { 0.5 } else { -0.9 }).collect();
+        assert_eq!(sprt(&losing, Some(&bt)), json!({"verdict": "rejected", "decided_at_trade": 30, "llr": -2.8125, "expected_trades": 62}));
+        let wide: Vec<f64> = (0..120).map(|k| if k % 2 == 0 { 3.0 } else { -2.4 }).collect();
+        assert_eq!(sprt(&wide, Some(&bt))["llr"], json!(0.6529)); // the forward's sd, larger, slows it down
+        for none in [Some(json!([300, -0.1, 0.8])), Some(json!([0, null, null])), None] {
+            assert_eq!(sprt(&alt, none.as_ref())["verdict"], "no_backtest");
+        }
+        let gate = pair_forward(&alt, true, Some(&bt)); // approved by the test, but the code changed since the freeze
+        assert_eq!((gate["verdict"].as_str(), gate["passed"].as_bool()), (Some("approved"), Some(false)));
+    }
 
     #[test]
     fn correlation_reads_the_table_both_ways() {
