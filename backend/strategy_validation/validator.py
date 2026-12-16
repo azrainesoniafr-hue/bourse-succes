@@ -106,16 +106,22 @@ def validation_trials() -> int:
 
 
 N_VALIDATION_TRIALS = validation_trials()
-THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of OOS windows must be profitable
+THRESHOLD_WF_PASS_RATE = 0.50 # ≥50% of the OOS windows that traded must be profitable
+# A window counts when it holds 2 trades or more (owner, 2026-12-16): months with 0 or 1 trade have no Sharpe and
+# counted as losing ones, so 223 of 396 pairs could not reach 50 % whatever their edge. Approval also needs 12 of them.
+WF_MIN_WINDOW_TRADES = 2
+WF_MIN_TRADED_WINDOWS = 12
 # Controls of research/chalom/PLAN.md stage 1, with its thresholds (point 3 of the Discord list, 2026-11-26).
 THRESHOLD_YEARS_POSITIVE = 0.6    # share of the years with 10 trades or more whose mean trade is positive
 THRESHOLD_RANDOM_P = 0.05         # random entries: same clock time, direction, stop, target and costs
 THRESHOLD_EXITS_POSITIVE = 0.75   # stop and target 20 % nearer or further: 3 replays of 4 still positive
 THRESHOLD_SHUFFLED_P = 0.05       # on shuffled prices the strategy must not gain significantly (a look-ahead would)
 # FTMO Monte Carlo (optimization.monte_carlo.ftmo_risk_paths, live sizing, +10 % target), audit 2026-12-06 §3, owner
-# 2026-12-06: the challenge fails in under 5 % of the paths and the 99th-percentile drawdown stays under 8 %.
+# 2026-12-06: the challenge fails in under 5 % of the paths and the 99th-percentile loss stays under 8 %. The loss is
+# measured from the starting balance, as FTMO's max loss is (owner, 2026-12-16): from the peak, a path at +8 % back
+# to -2 % failed, and a 0.45 R a trade strategy that never broke an account was refused (p99 9.9 %).
 THRESHOLD_FTMO_BREACH = 0.05
-THRESHOLD_FTMO_DD_P99 = 8.0
+THRESHOLD_FTMO_LOSS_P99 = 8.0
 FTMO_PATHS = 2_000                # 5 000 in the audit; 2 000 keeps the draw table small in a lane (RAM is the limit)
 RANDOM_DRAWS = 200
 SHUFFLED_YEARS = 2                # simulated after one year of shuffled warm-up
@@ -289,6 +295,7 @@ class StrategyValidator:
             is_metrics["sharpe"] >= THRESHOLD_IS_SHARPE
             and is_perm["p_value"] < THRESHOLD_IS_PVALUE
             and wf_result["pass_rate"] >= THRESHOLD_WF_PASS_RATE
+            and wf_result["windows_traded"] >= WF_MIN_TRADED_WINDOWS
             and wf_perm_pvalue < THRESHOLD_WF_PVALUE
             and dsr >= THRESHOLD_DEFLATED_SHARPE
             and controls["years_positive_share"] >= THRESHOLD_YEARS_POSITIVE
@@ -297,7 +304,7 @@ class StrategyValidator:
             and controls["exits_20pct_positive_share"] >= THRESHOLD_EXITS_POSITIVE
             # under 20 trading days, or an error, gives no p_breach: not approved
             and ftmo_paths.get("p_breach", 1.0) < THRESHOLD_FTMO_BREACH
-            and (ftmo_paths.get("max_dd_pct") or {}).get("p99", 100.0) < THRESHOLD_FTMO_DD_P99
+            and (ftmo_paths.get("loss_from_start_pct") or {}).get("p99", 100.0) < THRESHOLD_FTMO_LOSS_P99
         )
         # A whole simulation more: only for a pair nothing else rejects, as it cannot change any other verdict.
         controls["shuffled_prices_p_value"] = None
@@ -336,6 +343,7 @@ class StrategyValidator:
                 "in_sample_trades": is_metrics["total_trades"],
                 "walk_forward_sharpe": wf_result["wf_sharpe"],
                 "walk_forward_pass_rate": wf_result["pass_rate"],
+                "walk_forward_windows_traded": wf_result["windows_traded"],
                 "walk_forward_p_value": wf_perm_pvalue,
                 "deflated_sharpe": dsr,
                 "max_drawdown": is_metrics["max_drawdown"],
@@ -1328,6 +1336,7 @@ class StrategyValidator:
             return {
                 "wf_sharpe": 0.0,
                 "pass_rate": 0.0,
+                "windows_traded": 0,
                 "n_windows": 0,
                 "window_sharpes": [],
                 "oos_returns_list": [],
@@ -1341,6 +1350,7 @@ class StrategyValidator:
             return {
                 "wf_sharpe": 0.0,
                 "pass_rate": 0.0,
+                "windows_traded": 0,
                 "n_windows": 0,
                 "window_sharpes": [],
                 "oos_returns_list": [],
@@ -1406,12 +1416,12 @@ class StrategyValidator:
             return {
                 "wf_sharpe": 0.0,
                 "pass_rate": 0.0,
+                "windows_traded": 0,
                 "n_windows": 0,
                 "window_sharpes": [],
                 "oos_returns_list": [],
             }
 
-        arr = np.array(window_sharpes)
         # Pooled over all OOS trades: a mean of per-window Sharpes explodes on windows of
         # 2-3 near-identical trades (std close to 0 gave values like -448).
         oos_returns = [r for window in oos_returns_list for r in window]
@@ -1420,11 +1430,14 @@ class StrategyValidator:
             compute_sharpe(np.array(oos_returns), len(oos_returns) / oos_years)
             if len(oos_returns) >= MIN_TRADES_FOR_SHARPE else 0.0
         )
-        pass_rate = float((arr > 0).mean())
+        # A month is profitable when its trades sum above zero; only months with WF_MIN_WINDOW_TRADES trades count.
+        traded = [sum(returns) > 0 for returns in oos_returns_list if len(returns) >= WF_MIN_WINDOW_TRADES]
+        pass_rate = float(np.mean(traded)) if traded else 0.0
 
         return {
             "wf_sharpe": round(wf_sharpe, 4),
             "pass_rate": round(pass_rate, 4),
+            "windows_traded": len(traded),
             "n_windows": n_windows,
             "window_sharpes": [round(s, 4) for s in window_sharpes],
             "oos_returns_list": oos_returns_list,
@@ -1463,6 +1476,7 @@ class StrategyValidator:
                 "in_sample_trades": 0,
                 "walk_forward_sharpe": 0.0,
                 "walk_forward_pass_rate": 0.0,
+                "walk_forward_windows_traded": 0,
                 "walk_forward_p_value": 1.0,
                 "deflated_sharpe": 0.0,
                 "max_drawdown": 0.0,

@@ -30,11 +30,15 @@ pub(crate) const THRESHOLD_IS_PVALUE: f64 = 0.05;
 const THRESHOLD_WF_PVALUE: f64 = 0.05;
 pub(crate) const THRESHOLD_DEFLATED_SHARPE: f64 = 0.95;
 const THRESHOLD_WF_PASS_RATE: f64 = 0.50;
+// Criterion 3 counts only the windows with 2 trades or more, and needs 12 of them (owner, 2026-12-16).
+const WF_MIN_WINDOW_TRADES: usize = 2;
+const WF_MIN_TRADED_WINDOWS: usize = 12;
 pub(crate) const THRESHOLD_YEARS_POSITIVE: f64 = 0.6;
 const THRESHOLD_RANDOM_P: f64 = 0.05;
 const THRESHOLD_EXITS_POSITIVE: f64 = 0.75;
 const THRESHOLD_FTMO_BREACH: f64 = 0.05;
-const THRESHOLD_FTMO_DD_P99: f64 = 8.0;
+// p99 of the loss from the starting balance, as FTMO counts its max loss (owner, 2026-12-16), not from the peak.
+const THRESHOLD_FTMO_LOSS_P99: f64 = 8.0;
 
 /// numpy's pairwise sum (`DOUBLE_pairwise_sum`), plus the 0.0 identity add.reduce starts from.
 pub fn np_sum(a: &[f64]) -> f64 {
@@ -500,9 +504,10 @@ pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64) -> s
     let mut rng = Generator::new(0);
     let starts: Vec<usize> = (0..n_paths * cols).map(|_| rng.integers(0, n as i64) as usize).collect();
     let (mut bal_all, mut dd_all) = (Vec::with_capacity(n_paths), Vec::with_capacity(n_paths));
+    let mut loss_all = Vec::with_capacity(n_paths);
     let (mut daily_n, mut total_n, mut breach_n, mut passed_n) = (0usize, 0usize, 0usize, 0usize);
     for p in 0..n_paths {
-        let (mut bal, mut peak, mut max_dd) = (1.0f64, 1.0f64, 0.0f64);
+        let (mut bal, mut peak, mut max_dd, mut worst) = (1.0f64, 1.0f64, 0.0f64, 1.0f64);
         let mut alive = true;
         let (mut daily_hit, mut total_hit, mut passed) = (false, false, false);
         for d in 0..horizon {
@@ -518,6 +523,7 @@ pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64) -> s
                 low = pyfloat::min(low, bal);
                 peak = pyfloat::max(peak, bal);
                 max_dd = pyfloat::max(max_dd, peak - bal);
+                worst = pyfloat::min(worst, bal);
             }
             let day_breach = alive && start - low >= daily_loss_pct / 100.0;
             let total_breach = alive && low <= 1.0 - max_loss_pct / 100.0;
@@ -530,6 +536,7 @@ pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64) -> s
         }
         bal_all.push(bal - 1.0);
         dd_all.push(max_dd);
+        loss_all.push(1.0 - worst);
         daily_n += daily_hit as usize;
         total_n += total_hit as usize;
         breach_n += (daily_hit || total_hit) as usize;
@@ -537,6 +544,7 @@ pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64) -> s
     }
     bal_all.sort_by(|a, b| a.partial_cmp(b).unwrap());
     dd_all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    loss_all.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let pct_of = |a: &[f64], q: f64| round(percentile(a, q) * 100.0, 2);
     let rate = |k: usize| round(k as f64 / n_paths as f64, 4);
     serde_json::json!({
@@ -544,6 +552,7 @@ pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64) -> s
         "days": horizon,
         "block_days": block,
         "max_dd_pct": {"p50": pct_of(&dd_all, 50.0), "p95": pct_of(&dd_all, 95.0), "p99": pct_of(&dd_all, 99.0)},
+        "loss_from_start_pct": {"p50": pct_of(&loss_all, 50.0), "p95": pct_of(&loss_all, 95.0), "p99": pct_of(&loss_all, 99.0)},
         "p_daily_limit": rate(daily_n),
         "p_total_limit": rate(total_n),
         "p_breach": rate(breach_n),
@@ -968,6 +977,7 @@ pub fn wf_windows(t: &[i64]) -> Vec<(usize, usize)> {
 pub struct WalkForward {
     pub wf_sharpe: f64,
     pub pass_rate: f64,
+    pub windows_traded: usize,
     pub window_sharpes: Vec<f64>,
     pub oos_returns: Vec<f64>,
 }
@@ -976,14 +986,18 @@ pub fn walk_forward(windows: &[Vec<Trade>]) -> WalkForward {
     let period = WF_TEST_MONTHS as f64 / 12.0;
     let mut window_sharpes = Vec::new();
     let mut oos_returns = Vec::new();
+    let mut traded = Vec::new(); // a window with enough trades: profitable when its trades sum above zero
     for trades in windows {
         let m = trade_metrics(trades, Some(period));
         window_sharpes.push(m.sharpe);
+        if m.trade_returns.len() >= WF_MIN_WINDOW_TRADES {
+            traded.push(m.trade_returns.iter().fold(0.0, |a, &r| a + r) > 0.0); // Python's sum(), left to right
+        }
         oos_returns.extend(m.trade_returns);
     }
     let n = windows.len();
     if n == 0 {
-        return WalkForward { wf_sharpe: 0.0, pass_rate: 0.0, window_sharpes, oos_returns };
+        return WalkForward { wf_sharpe: 0.0, pass_rate: 0.0, windows_traded: 0, window_sharpes, oos_returns };
     }
     let oos_years = (n as i64 * WF_TEST_MONTHS as i64) as f64 / 12.0;
     let wf_sharpe = if oos_returns.len() >= MIN_TRADES_FOR_SHARPE {
@@ -993,7 +1007,8 @@ pub fn walk_forward(windows: &[Vec<Trade>]) -> WalkForward {
     };
     WalkForward {
         wf_sharpe: round(wf_sharpe, 4),
-        pass_rate: round(share(window_sharpes.iter().map(|&s| s > 0.0)), 4),
+        pass_rate: if traded.is_empty() { 0.0 } else { round(share(traded.iter().copied()), 4) },
+        windows_traded: traded.len(),
         window_sharpes: window_sharpes.iter().map(|&s| round(s, 4)).collect(),
         oos_returns,
     }
@@ -1022,6 +1037,7 @@ pub fn validate(market: &Market, strategy: &mut dyn Strategy, n_trials: u64) -> 
     let approved_before_shuffle = is.sharpe >= THRESHOLD_IS_SHARPE
         && perm.p_value < THRESHOLD_IS_PVALUE
         && wf.pass_rate >= THRESHOLD_WF_PASS_RATE
+        && wf.windows_traded >= WF_MIN_TRADED_WINDOWS
         && wf_p < THRESHOLD_WF_PVALUE
         && dsr >= THRESHOLD_DEFLATED_SHARPE
         && f(&controls["years_positive_share"]) >= THRESHOLD_YEARS_POSITIVE
@@ -1029,7 +1045,7 @@ pub fn validate(market: &Market, strategy: &mut dyn Strategy, n_trials: u64) -> 
         && f(&controls["random_entries_p_value"]) < THRESHOLD_RANDOM_P
         && f(&controls["exits_20pct_positive_share"]) >= THRESHOLD_EXITS_POSITIVE
         && ftmo.get("p_breach").map_or(1.0, f) < THRESHOLD_FTMO_BREACH
-        && ftmo.get("max_dd_pct").and_then(|m| m.get("p99")).map_or(100.0, f) < THRESHOLD_FTMO_DD_P99;
+        && ftmo.get("loss_from_start_pct").and_then(|m| m.get("p99")).map_or(100.0, f) < THRESHOLD_FTMO_LOSS_P99;
     // the shuffled-prices control runs after this, for a pair nothing else rejects: `finish_with_shuffled`
     controls["shuffled_prices_p_value"] = serde_json::Value::Null;
     let step = is.equity_curve.len().div_ceil(500).max(1);
@@ -1044,6 +1060,7 @@ pub fn validate(market: &Market, strategy: &mut dyn Strategy, n_trials: u64) -> 
             "in_sample_trades": is.total_trades,
             "walk_forward_sharpe": wf.wf_sharpe,
             "walk_forward_pass_rate": wf.pass_rate,
+            "walk_forward_windows_traded": wf.windows_traded,
             "walk_forward_p_value": wf_p,
             "deflated_sharpe": dsr,
             "max_drawdown": is.max_drawdown,
@@ -1092,6 +1109,36 @@ mod tests {
         assert_eq!(add_months(t, 1), NaiveDate::from_ymd_opt(2020, 2, 29).unwrap().and_hms_opt(5, 0, 0).unwrap());
         assert_eq!(add_months(t, 11), NaiveDate::from_ymd_opt(2020, 12, 31).unwrap().and_hms_opt(5, 0, 0).unwrap());
         assert_eq!(add_months(t, 13), NaiveDate::from_ymd_opt(2021, 2, 28).unwrap().and_hms_opt(5, 0, 0).unwrap());
+    }
+
+    fn trade(ret: f64) -> Trade {
+        let t = String::from("2024-01-02T10:00:00+00:00");
+        Trade {
+            entry_time: t.clone(), exit_time: t, entry_price: 1.1, exit_price: 1.1, pnl: ret * 100.0, return_pct: ret,
+            exit_reason: "tp", lot_size: 0.1, symbol: "EURUSD".into(), direction: "buy", stop_loss: 1.0,
+            initial_stop: 1.0, take_profit: 1.2, spread: 0.0,
+        }
+    }
+
+    #[test]
+    fn walk_forward_counts_only_months_with_two_trades() {
+        // 10 months with one winning trade (left out), 4 losing months, 7 winning ones: 7 / 11
+        let mut windows: Vec<Vec<Trade>> = (0..10).map(|_| vec![trade(1.0)]).collect();
+        windows.extend((0..4).map(|_| vec![trade(-1.0), trade(0.5)]));
+        windows.extend((0..7).map(|_| vec![trade(1.0), trade(1.0)])); // identical: Sharpe 0, still profitable
+        windows.push(vec![]);
+        let wf = walk_forward(&windows);
+        assert_eq!((wf.windows_traded, wf.pass_rate), (11, 0.6364));
+        assert_eq!(walk_forward(&[vec![trade(1.0)]]).pass_rate, 0.0); // no month counted
+    }
+
+    #[test]
+    fn ftmo_loss_counts_from_the_start_not_the_peak() {
+        // +2 % then -1 % (risk on min(balance, capital)) every day: 1 % below the peak each day, never below the start
+        let up = ftmo_risk_paths(&vec![vec![2.0, -1.0]; 40], 100, 10.0);
+        assert_eq!((up["max_dd_pct"]["p99"].as_f64(), up["loss_from_start_pct"]["p99"].as_f64()), (Some(1.0), Some(0.0)));
+        let down = ftmo_risk_paths(&vec![vec![-1.0]; 40], 50, 10.0);
+        assert_eq!(down["loss_from_start_pct"], down["max_dd_pct"]); // the peak is the start
     }
 
     #[test]

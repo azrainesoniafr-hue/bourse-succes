@@ -2132,8 +2132,8 @@ def test_validation_never_reads_the_forward_period():
 
 # -- Validation page -----------------------------------------------------------
 
-def _validate_with_trades(trades):
-    index = pd.date_range("2024-01-01", "2024-08-01", freq="15min", tz="UTC")
+def _validate_with_trades(trades, end="2024-08-01"):
+    index = pd.date_range("2024-01-01", end, freq="15min", tz="UTC")
     price = 1.1 + 0.001 * np.sin(np.arange(len(index)) / 50)
     df = pd.DataFrame({"open": price, "high": price + 0.001, "low": price - 0.001, "close": price,
                        "volume": 100.0}, index=index)
@@ -3230,7 +3230,7 @@ def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothin
     calls = []
     passing = {"years_positive_share": 1.0, "without_best5_pnl": 1.0, "random_entries_p_value": 0.01,
                "exits_20pct_positive_share": 1.0}
-    safe = {"p_breach": 0.01, "max_dd_pct": {"p99": 5.0}}
+    safe = {"p_breach": 0.01, "loss_from_start_pct": {"p99": 5.0}, "max_dd_pct": {"p99": 9.0}}   # from the peak: shown only
 
     def run_with(controls, shuffled, ftmo=safe):
         with pytest.MonkeyPatch.context() as mp:
@@ -3238,7 +3238,7 @@ def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothin
                 mp.setattr(StrategyValidator, "_trade_controls", staticmethod(lambda *a: dict(controls)))
             mp.setattr(StrategyValidator, "_shuffled_prices", lambda self, *a: calls.append(a) or shuffled)
             mp.setattr(StrategyValidator, "_ftmo_paths", staticmethod(lambda *a: dict(ftmo)))
-            return _validate_with_trades(strong)["tests"]
+            return _validate_with_trades(strong, end="2025-06-01")["tests"]   # 14 walk-forward months
 
     alone = run_with(None, 0.5)   # stops on the entry: no replay, so random entries cannot pass
     assert alone["deflated_sharpe"] >= 0.95 and alone["random_entries_p_value"] == 1.0
@@ -3247,12 +3247,25 @@ def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothin
     assert run_with(passing, 0.5)["approved"] and len(calls) == 1
     # the FTMO Monte Carlo: breaks the account too often, too deep a drawdown, or not computed
     assert not run_with(passing, 0.5, {**safe, "p_breach": 0.05})["approved"]
-    assert not run_with(passing, 0.5, {**safe, "max_dd_pct": {"p99": 8.0}})["approved"]
+    assert not run_with(passing, 0.5, {**safe, "loss_from_start_pct": {"p99": 8.0}})["approved"]
     assert not run_with(passing, 0.5, {"paths": 0, "days": 12})["approved"]
     assert len(calls) == 1                                  # refused before the shuffled prices
     assert not run_with(passing, 0.01)["approved"]          # gains on shuffled prices: something looks ahead
     assert run_with(passing, None)["shuffled_prices_p_value"] is None
     assert not run_with(passing, None)["approved"]          # not run: not approved
+
+
+def test_walk_forward_counts_only_the_months_with_two_trades_and_needs_twelve():
+    index = pd.date_range("2023-01-01", "2025-01-01", freq="15min", tz="UTC")   # 21 months tested: Apr 2023 - Dec 2024
+    df = pd.DataFrame({"open": 1.1, "high": 1.101, "low": 1.099, "close": 1.1, "volume": 100.0}, index=index)
+    validator = StrategyValidator(data_loader=SimpleNamespace(load=lambda *a, **kw: df))
+    month = lambda trade_returns: [{"pnl": r * 100, "return_pct": r} for r in trade_returns]
+    # 10 months with one winning trade (left out), 4 losing months, 7 winning ones (Sharpe 0: identical trades)
+    plan = [month([1.0])] * 10 + [month([-1.0, 0.5])] * 4 + [month([1.0, 1.0])] * 7
+    validator._simulate = lambda **kw: plan.pop(0) if plan else []
+    wf = validator._walk_forward("RSI", df, {}, "EURUSD")
+    assert wf["n_windows"] == 21 and wf["windows_traded"] == 11 and wf["pass_rate"] == 0.6364
+    assert sorted(set(wf["window_sharpes"][14:])) == [0.0]   # what counted every one of them as a losing month
 
 
 def test_validation_keeps_the_return_a_trade_for_the_drift_check():

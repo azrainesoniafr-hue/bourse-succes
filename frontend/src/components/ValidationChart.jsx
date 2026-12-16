@@ -139,13 +139,20 @@ export default function ValidationChart({ chartData, loading = false }) {
           value={fmt(t.walk_forward_sharpe)}
           good={Number(t.walk_forward_sharpe) >= 0}
         />
+        {/* months with 2 trades or more only; approval needs 12 of them (2026-12-16) */}
         <MetricBox
-          label="WF Pass Rate"
+          label={`WF Pass Rate${t.walk_forward_windows_traded != null ? ` (${t.walk_forward_windows_traded} months traded)` : ""}`}
           value={t.walk_forward_pass_rate != null
             ? `${(t.walk_forward_pass_rate * 100).toFixed(0)}`
             : "—"}
           unit="%"
-          good={Number(t.walk_forward_pass_rate) >= 0.5}
+          good={Number(t.walk_forward_pass_rate) >= 0.5 && Number(t.walk_forward_windows_traded) >= 12}
+        />
+        <MetricBox
+          label="FTMO loss from start, p99"
+          value={fmt(chartData.ftmo_risk_paths?.loss_from_start_pct?.p99, 1)}
+          unit="%"
+          good={Number(chartData.ftmo_risk_paths?.loss_from_start_pct?.p99 ?? 100) < 8}
         />
         <MetricBox
           label="Deflated Sharpe"

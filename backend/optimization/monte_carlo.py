@@ -47,6 +47,7 @@ def ftmo_risk_paths(
     pick = ((starts[:, :, None] + np.arange(block)) % n).reshape(n_paths, -1)[:, :horizon]
 
     bal, peak, max_dd = np.ones(n_paths), np.ones(n_paths), np.zeros(n_paths)
+    worst = np.ones(n_paths)   # lowest balance: FTMO's max loss counts from the start, not from the peak
     alive = np.ones(n_paths, dtype=bool)
     daily_hit, total_hit, passed = (np.zeros(n_paths, dtype=bool) for _ in range(3))
     for d in range(horizon):
@@ -59,6 +60,7 @@ def ftmo_risk_paths(
             low = np.minimum(low, bal)
             peak = np.maximum(peak, bal)
             max_dd = np.maximum(max_dd, peak - bal)
+            worst = np.minimum(worst, bal)
         day_breach = alive & (start - low >= daily_loss_pct / 100.0)
         total_breach = alive & (low <= 1.0 - max_loss_pct / 100.0)
         daily_hit |= day_breach
@@ -77,6 +79,8 @@ def ftmo_risk_paths(
         "days": horizon,
         "block_days": block,
         "max_dd_pct": {"p50": pct_of(max_dd, 50), "p95": pct_of(max_dd, 95), "p99": pct_of(max_dd, 99)},
+        "loss_from_start_pct": {"p50": pct_of(1.0 - worst, 50), "p95": pct_of(1.0 - worst, 95),
+                                "p99": pct_of(1.0 - worst, 99)},
         "p_daily_limit": round(float(daily_hit.mean()), 4),
         "p_total_limit": round(float(total_hit.mean()), 4),
         "p_breach": round(float((daily_hit | total_hit).mean()), 4),

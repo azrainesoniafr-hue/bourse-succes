@@ -13,6 +13,13 @@ def test_losses_switch_to_half_risk_and_end_at_the_total_limit():
     # 1 % first, then 0.5 % of the balance: 0.99 * 0.995 ** 20 = 0.8956 is the first balance under 0.90
     assert res["p_total_limit"] == 1.0 and res["p_daily_limit"] == 0.0
     assert abs(res["max_dd_pct"]["p50"] - (1 - 0.99 * 0.995 ** 20) * 100) < 0.01
+    assert res["loss_from_start_pct"] == res["max_dd_pct"]   # the peak is the start
+
+
+def test_loss_counts_from_the_start_as_ftmo_does_not_from_the_peak():
+    # +2 % then -1 % (risk on min(balance, capital)) each day: 1 % below the peak, never below the start
+    res = ftmo_risk_paths([[2.0, -1.0]] * 40, n_paths=100, target_pct=10.0)
+    assert res["max_dd_pct"]["p99"] == 1.0 and res["loss_from_start_pct"]["p99"] == 0.0
 
 
 def test_one_gap_day_breaks_the_daily_limit_and_the_kill_switch_stops_the_day():
