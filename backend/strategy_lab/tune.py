@@ -53,6 +53,7 @@ from . import param_search, registry, rust_rows
 logger = logging.getLogger("strategy_lab.tune")
 
 PARAMS_FILE = Path(__file__).with_name("tune_params.json")
+MARKETS_FILE = Path(__file__).with_name("tune_markets.json")   # each symbol's own market (owner, 2026-12-16)
 STORE_DIR = registry.TUNE_DIR
 RUNS_DIR = param_search.RUNS_DIR / "tune"   # trades of each setting and symbol, so a stopped search resumes
 IMPL_DIR = Path(_impls.__file__).parent
@@ -151,10 +152,49 @@ def params(name: str) -> tuple:
     return tuple((k, spec) for k, spec in table()[name]["params"].items() if k not in bad)
 
 
-def axes(name: str) -> Dict[str, List[float]]:
-    """Each parameter's values in order, the file's own value included."""
+@lru_cache(maxsize=None)
+def markets() -> Dict[str, Any]:
+    return json.loads(MARKETS_FILE.read_text(encoding="utf-8"))
+
+
+def market_values(name: str, symbol: Optional[str]) -> Dict[str, List[float]]:
+    """The parameters whose values move on the symbol's own market (tune_markets.json), with those values. Hours
+    ("session": start or end) move together by the market's offset, clipped to the day ("max" if lower); if a start
+    would keep a single value (its window would begin the day before), none moves. An end held at midnight or at its
+    "max" is kept: the window runs to there. Pips ("scale": "atr") are scaled by
+    the symbol's volatility, whole numbers from 1."""
+    if symbol is None:
+        return {}
+    m, out = markets(), {}
+    session = m["symbols"].get(symbol)
+    if session:
+        offset = m["sessions"][session]["offset"]
+        for k, spec in params(name):
+            if "session" in spec:
+                unit = 60 if spec.get("minutes") else 1
+                lo, hi = (0, 24 * unit - 1) if spec["session"] == "start" else (unit, 24 * unit)
+                hi = min(hi, spec.get("max", hi))
+                out[k] = sorted({min(max(v + offset * unit, lo), hi) for v in spec["values"]})
+        kinds = dict(params(name))
+        if any(len(v) < 2 for k, v in out.items() if kinds[k]["session"] == "start"):
+            out = {}
+    scale = m["pip_scale"].get(symbol)
+    for k, spec in params(name):
+        if spec.get("scale") == "atr" and scale and scale != 1:
+            out[k] = sorted({max(1, round(v * scale)) for v in spec["values"]})
+    return out
+
+
+def axes(name: str, symbol: Optional[str] = None) -> Dict[str, List[float]]:
+    """Each parameter's values in order, the file's own value included; on the symbol's own market if given."""
     text = source(name).read_text(encoding="utf-8")
-    return {k: sorted({float(v) for v in spec["values"]} | {current(name, spec, text)}) for k, spec in params(name)}
+    moved = market_values(name, symbol)
+    return {k: sorted({float(v) for v in moved.get(k, spec["values"])} | {current(name, spec, text)})
+            for k, spec in params(name)}
+
+
+def axes_digest(name: str, symbol: Optional[str] = None) -> str:
+    return registry.fingerprint(axes(name, symbol))[:12]
 
 
 def own_setting(name: str) -> Dict[str, float]:
@@ -300,7 +340,12 @@ def load_store(name: str) -> Dict[str, Any]:
 
 
 def done(name: str, symbol: str) -> bool:
-    return load_store(name)["symbols"].get(symbol, {}).get("status") in DONE
+    """Judged on the symbol's axes of today: a verdict on other values (the table's, before the symbol had its own
+    market's) leaves the unit to search again; the trials it made stay counted (registry.trials_total)."""
+    entry = load_store(name)["symbols"].get(symbol, {})
+    if entry.get("status") not in DONE:
+        return False
+    return entry.get("axes", axes_digest(name)) == axes_digest(name, symbol)   # no digest: judged on the table's
 
 
 def _save(name: str, symbol: str, entry: Dict[str, Any], trials: int) -> None:
@@ -363,10 +408,10 @@ def import_copy(copy: str, path: Optional[Path] = None) -> None:
 def run_unit(name: str, symbol: str, family: List[float]) -> Dict[str, Any]:
     """Search, judge and record one strategy on one symbol. family: the p of the pairs best_per_symbol picks from."""
     entry = load_store(name)["symbols"].get(symbol, {})
-    if entry.get("status") in DONE:
+    if done(name, symbol):
         return entry
     validator = StrategyValidator(param_search.CutLoader(param_search.HOLDOUT_START))
-    ax, own = axes(name), own_setting(name)
+    ax, own = axes(name, symbol), own_setting(name)
     seen: Dict[str, Dict[str, float]] = {}
 
     def evaluate(setting: Dict[str, float]) -> pd.DataFrame:
@@ -459,7 +504,7 @@ def run_unit(name: str, symbol: str, family: List[float]) -> Dict[str, Any]:
             details["copy"] = write_copy(name, symbol, final)
             status, text = "copied", f"{key(final)} beat the file's own setting: copy {details['copy']}"
     entry = {"status": status, "reason": text, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-             "setting": key(final), "own": key(own), "trials": len(seen),
+             "setting": key(final), "own": key(own), "trials": len(seen), "axes": axes_digest(name, symbol),
              "copy": details.get("copy"), "details": json.loads(json.dumps(details, default=lambda o: o.item()))}
     _save(name, symbol, entry, len(seen))
     logger.info(f"[Lab] tune {name} x {symbol}: {status} — {text}")

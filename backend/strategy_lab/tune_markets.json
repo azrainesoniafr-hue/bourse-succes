@@ -1,0 +1,54 @@
+{
+ "why": "Owner, 2026-12-16: each symbol tuned on its own market. The hour grids of tune_params.json were written around London's open (10:00 on the server clock, New York + 7 h): on a symbol whose market opens elsewhere, every 'session' parameter of a strategy moves by that market's offset, so the strategy keeps the same place relative to the market's own open. Pip grids written for EURUSD are scaled by the symbol's volatility. Symbols on London keep the grids already searched.",
+ "sessions": {
+  "tokyo": {
+   "offset": -8,
+   "why": "Tokyo opens 09:00 JST = 00:00 UTC = 02:00 server in winter (03:00 in summer)."
+  },
+  "new_york": {
+   "offset": 6,
+   "why": "NYSE cash open 09:30 NY = 16:30 server; NYMEX crude 09:00 NY = 16:00; CME bitcoin futures 08:30 CT = 16:30 server."
+  },
+  "new_york_fx": {
+   "offset": 5,
+   "why": "New York FX and COMEX metals: 08:00-08:30 NY data and the 08:20 COMEX gold open = 15:00-15:30 server."
+  }
+ },
+ "symbols": {
+  "USDJPY": "tokyo",
+  "EURJPY": "tokyo",
+  "GBPJPY": "tokyo",
+  "AUDJPY": "tokyo",
+  "AUDUSD": "tokyo",
+  "NZDUSD": "tokyo",
+  "US30.cash": "new_york",
+  "US100.cash": "new_york",
+  "US500.cash": "new_york",
+  "USOIL.cash": "new_york",
+  "UKOIL.cash": "new_york",
+  "BTCUSD": "new_york",
+  "USDCAD": "new_york_fx",
+  "XAUUSD": "new_york_fx",
+  "XAGUSD": "new_york_fx"
+ },
+ "pip_scale_why": "Median M15 ATR(14) of the symbol in the strategy's own pips (CHOON_SCALP _pip_size) over EURUSD's, on FTMO bars from 2020 (2021 for some) to the lab's holdout (2025-11-07), measured 2026-12-17: prices only, no trade result.",
+ "pip_scale": {
+  "GBPUSD": 1.345,
+  "USDJPY": 1.332,
+  "EURJPY": 1.594,
+  "GBPJPY": 2.12,
+  "XAUUSD": 3.964,
+  "XAGUSD": 0.954,
+  "US30.cash": 5.836,
+  "US100.cash": 3.614,
+  "AUDUSD": 0.947,
+  "NZDUSD": 0.887,
+  "US500.cash": 8023.529,
+  "USDCAD": 1.098,
+  "USDCHF": 0.881,
+  "AUDJPY": 1.324,
+  "BTCUSD": 260357.647,
+  "USOIL.cash": 307.412,
+  "UKOIL.cash": 333.176
+ }
+}

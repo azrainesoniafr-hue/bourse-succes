@@ -33,7 +33,8 @@
      2,
      3
     ],
-    "why": "First server hour of the Asian range."
+    "why": "First server hour of the Asian range.",
+    "session": "start"
    },
    "asian_end_hour": {
     "line": "(df.index.hour < 9)",
@@ -44,7 +45,8 @@
      9,
      10
     ],
-    "why": "Server hour the Asian range stops (exclusive)."
+    "why": "Server hour the Asian range stops (exclusive).",
+    "session": "end"
    },
    "window_start_hour": {
     "line": "if not (8 * 60 + 45",
@@ -55,7 +57,8 @@
      9,
      10
     ],
-    "why": "Hour of the entry window start (minute stays 45)."
+    "why": "Hour of the entry window start (minute stays 45).",
+    "session": "start"
    },
    "window_end_hour": {
     "line": "<= 12 * 60 + 0",
@@ -67,7 +70,8 @@
      14,
      16
     ],
-    "why": "Hour the entry window closes."
+    "why": "Hour the entry window closes.",
+    "session": "end"
    },
    "breakout_buf_atr": {
     "line": "buf = atr_val * 0.15",
@@ -208,7 +212,8 @@
      20,
      25
     ],
-    "why": "Fixed stop distance in pips."
+    "why": "Fixed stop distance in pips.",
+    "scale": "atr"
    },
    "tp_pips": {
     "const": "TP_PIPS",
@@ -220,7 +225,8 @@
      20,
      25
     ],
-    "why": "Fixed target distance in pips."
+    "why": "Fixed target distance in pips.",
+    "scale": "atr"
    },
    "sr_tol_pips": {
     "const": "SR_TOL_PIPS",
@@ -230,7 +236,8 @@
      8,
      12
     ],
-    "why": "Distance to a support/resistance level for a trade."
+    "why": "Distance to a support/resistance level for a trade.",
+    "scale": "atr"
    },
    "max_daily_trades": {
     "const": "MAX_DAILY_TRADES",
@@ -322,7 +329,8 @@
      9,
      10
     ],
-    "why": "First server hour entries are allowed."
+    "why": "First server hour entries are allowed.",
+    "session": "start"
    },
    "session_end_hour": {
     "line": "<= hour < 21)",
@@ -333,7 +341,8 @@
      21,
      23
     ],
-    "why": "Server hour entries stop (exclusive)."
+    "why": "Server hour entries stop (exclusive).",
+    "session": "end"
    },
    "sl_atr_mult": {
     "line": "sl_buf = atr_h4 * 1.5",
@@ -943,7 +952,8 @@
      10,
      12
     ],
-    "why": "First server hour entries are allowed."
+    "why": "First server hour entries are allowed.",
+    "session": "start"
    },
    "session_end_hour": {
     "line": "<= hour < 22)",
@@ -955,7 +965,8 @@
      22,
      23
     ],
-    "why": "Server hour entries stop (exclusive)."
+    "why": "Server hour entries stop (exclusive).",
+    "session": "end"
    },
    "sl_buf_atr": {
     "line": "sl_buf  = max(atr_val * 0.15",
@@ -1033,7 +1044,8 @@
      3,
      4
     ],
-    "why": "Server hour the pre-London range starts."
+    "why": "Server hour the pre-London range starts.",
+    "session": "start"
    },
    "entry_start_hour": {
     "const": "ENTRY_START_HOUR",
@@ -1043,7 +1055,8 @@
      10,
      11
     ],
-    "why": "Range end and first entry hour (server)."
+    "why": "Range end and first entry hour (server).",
+    "session": "start"
    },
    "entry_end_hour": {
     "const": "ENTRY_END_HOUR",
@@ -1053,7 +1066,9 @@
      19,
      21
     ],
-    "why": "Server hour entries stop; keep <= 21 (forced exit 21:15)."
+    "why": "Server hour entries stop; keep <= 21 (forced exit 21:15).",
+    "session": "end",
+    "max": 21
    },
    "min_range_pct": {
     "const": "MIN_RANGE_PCT",
@@ -1278,7 +1293,8 @@
      10,
      12
     ],
-    "why": "First server hour allowed for entries."
+    "why": "First server hour allowed for entries.",
+    "session": "start"
    },
    "session_end": {
     "line": "<= hour < 21):",
@@ -1289,7 +1305,8 @@
      21,
      23
     ],
-    "why": "Server hour at which entries stop (exclusive)."
+    "why": "Server hour at which entries stop (exclusive).",
+    "session": "end"
    }
   },
   "note": "SMA20/SMA50 and ATR(14) come from columns precomputed by the data loader: their periods are not tunable here. MAX_DAILY=3 left out."
@@ -1344,7 +1361,8 @@
      7,
      8
     ],
-    "why": "Server hour the opening range starts; the entry window start moves with it."
+    "why": "Server hour the opening range starts; the entry window start moves with it.",
+    "session": "start"
    },
    "range_end_minute": {
     "line": "minute=15)",
@@ -1366,7 +1384,8 @@
      12,
      13
     ],
-    "why": "Server hour the entry window closes."
+    "why": "Server hour the entry window closes.",
+    "session": "end"
    },
    "sl_floor_mult": {
     "line": "cfg[\"pip\"] * 0.6",
@@ -1509,7 +1528,9 @@
      660,
      720
     ],
-    "why": "Start of the trading window in server-clock minutes (615 = 10:15)."
+    "why": "Start of the trading window in server-clock minutes (615 = 10:15).",
+    "session": "start",
+    "minutes": true
    },
    "h4_bos_swing_lb": {
     "line": "highs, lows = _swing_points(sub, lb=4)",
@@ -1663,7 +1684,8 @@
      10,
      12
     ],
-    "why": "First server hour allowed for entries."
+    "why": "First server hour allowed for entries.",
+    "session": "start"
    },
    "session_end": {
     "line": "<= hour < 21):",
@@ -1674,7 +1696,8 @@
      21,
      23
     ],
-    "why": "Server hour at which entries stop (exclusive)."
+    "why": "Server hour at which entries stop (exclusive).",
+    "session": "end"
    },
    "h4_ema_span": {
     "line": "close.ewm(span=50, adjust=False)",
@@ -1908,7 +1931,8 @@
      11,
      12
     ],
-    "why": "First server hour of trading."
+    "why": "First server hour of trading.",
+    "session": "start"
    },
    "session_end_hour": {
     "line": "_NY_END        = 15, 23",
@@ -1920,7 +1944,8 @@
      22,
      23
     ],
-    "why": "Server hour trading stops (exclusive)."
+    "why": "Server hour trading stops (exclusive).",
+    "session": "end"
    },
    "min_rr": {
     "line": [
@@ -2220,7 +2245,8 @@
      9,
      10
     ],
-    "why": "First server hour allowed for entries."
+    "why": "First server hour allowed for entries.",
+    "session": "start"
    }
   },
   "note": "RSI(14) and ATR(14) come from precomputed columns. MAX_DAILY=3, the 0.20 body filter and the 20:00 session end left out."
@@ -2394,7 +2420,8 @@
      10,
      12
     ],
-    "why": "First server hour allowed for entries."
+    "why": "First server hour allowed for entries.",
+    "session": "start"
    },
    "session_end": {
     "line": "<= hour < 21):",
@@ -2405,7 +2432,8 @@
      21,
      23
     ],
-    "why": "Server hour at which entries stop (exclusive)."
+    "why": "Server hour at which entries stop (exclusive).",
+    "session": "end"
    }
   },
   "note": "Class constants SIGMA_ENTRY/SIGMA_SL are dead code: the bands are the inline literals. The H4 EMA50 bias reads a precomputed column. VWAP and rejection candle on M5."
@@ -2481,7 +2509,8 @@
      9,
      10
     ],
-    "why": "First server hour entries are allowed."
+    "why": "First server hour entries are allowed.",
+    "session": "start"
    },
    "session_end_hour": {
     "line": "<= hour < 21)",
@@ -2492,7 +2521,8 @@
      21,
      23
     ],
-    "why": "Server hour entries stop (exclusive)."
+    "why": "Server hour entries stop (exclusive).",
+    "session": "end"
    },
    "min_rr": {
     "line": [

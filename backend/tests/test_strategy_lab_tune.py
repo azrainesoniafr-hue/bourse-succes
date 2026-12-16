@@ -129,3 +129,29 @@ def test_a_rejected_search_leaves_the_final_period_unused(lab):
     entry = tune.run_unit("RSI", "USDJPY", [])
     assert entry["status"] == "rejected" and "costs x1.5" in entry["reason"]
     assert "holdout" not in entry["details"] and not list((tmp / "impl").glob("*.py"))
+
+
+def test_each_symbol_is_searched_on_its_own_markets_hours_and_pips(lab):
+    state, tmp = lab
+    # US500 opens in New York, 6 hours after London: RSI's hours move with it; EURUSD keeps the table's grid
+    own, table = tune.own_setting("RSI"), {k: spec["values"] for k, spec in tune.params("RSI")}
+    eur, us = tune.axes("RSI", "EURUSD"), tune.axes("RSI", "US500.cash")
+    assert eur == tune.axes("RSI")
+    assert us["session_start"] == sorted({float(v + 6) for v in table["session_start"]} | {own["session_start"]})
+    assert us["session_end"] == sorted({float(min(v + 6, 24)) for v in table["session_end"]} | {own["session_end"]})
+    assert us["oversold"] == eur["oversold"]   # not an hour
+    # Tokyo: a range that would begin the day before moves nothing; a start clipped at midnight keeps its others
+    assert tune.market_values("ASIAN_RANGE_BREAKOUT", "USDJPY") == {}
+    assert tune.market_values("RSI", "USDJPY")["session_start"][0] == 0
+    # pips written for EURUSD, scaled by the symbol's volatility, whole numbers
+    scale = tune.markets()["pip_scale"]["US500.cash"]
+    assert tune.market_values("CHOON_SCALP", "US500.cash")["sl_pips"][0] == round(6 * scale) > 6
+
+    # verdicts on the table's grid (no digest): they stand where the grid did not move, the rest is searched again
+    for symbol in ("EURUSD", "US500.cash"):
+        tune._save("RSI", symbol, {"status": "kept", "reason": "the table's grid", "at": "2026-12-03"}, 3)
+    assert tune.done("RSI", "EURUSD") and not tune.done("RSI", "US500.cash")
+    state["edge"] = lambda s: 0.3
+    entry = tune.run_unit("RSI", "US500.cash", [])
+    assert entry["axes"] == tune.axes_digest("RSI", "US500.cash") and tune.done("RSI", "US500.cash")
+    assert registry.trials_total() == 3 + 3 + entry["trials"]   # the first search's trials stay counted

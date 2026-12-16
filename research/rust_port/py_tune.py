@@ -19,7 +19,7 @@ Read-only for the bot: the trades the tuning saved are copied first, and run_uni
 
 Tuned settings simulated (a strategy whose stored trades are all older than the validator of 2026-12-09):
        python /scratch/py_tune.py sample /scratch NAME SYM,SYM
-   each parameter at its lowest and highest value, the others at the file's own, simulated by tune.trades into
+   each parameter at its lowest and highest value on the symbol's market, the others at the file's own, simulated by tune.trades into
    <dir>/sample_runs/NAME, with sample.json (units.json's layout) and sample_fresh.txt for rust's tune_rows.
 """
 import json
@@ -95,7 +95,7 @@ def run(root, synthetic=None):
             if not synthetic:
                 raise Missing(fp)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(synth_rows(name, setting, symbol, kinds[name, symbol], tune.axes(name))))
+            path.write_text(json.dumps(synth_rows(name, setting, symbol, kinds[name, symbol], tune.axes(name, symbol))))
         return real_trades(validator, name, setting, symbol)
 
     tune.trades = trades
@@ -115,7 +115,7 @@ def run(root, synthetic=None):
                 for symbol in sorted(json.loads(path.read_text(encoding="utf-8"))["symbols"])]
     for name, symbol in todo:
         # pairs, not objects: the order is the search's (serde_json would sort an object's keys)
-        unit = {"name": name, "symbol": symbol, "axes": list(tune.axes(name).items()),
+        unit = {"name": name, "symbol": symbol, "axes": list(tune.axes(name, symbol).items()),
                 "own": list(tune.own_setting(name).items())}
         tune._frames.clear()
         asked.clear()
@@ -171,10 +171,10 @@ def sample(root, name, symbols):
 
     tune.RUNS_DIR = root / "sample_runs"
     own = tune.own_setting(name)
-    settings = [own] + [{**own, p: v} for p, values in tune.axes(name).items()
-                        for v in (min(values), max(values)) if v != own[p]]
     units, files = [], []
     for symbol in symbols.split(","):
+        settings = [own] + [{**own, p: v} for p, values in tune.axes(name, symbol).items()   # the symbol's market's
+                            for v in (min(values), max(values)) if v != own[p]]
         validator = StrategyValidator(param_search.CutLoader(param_search.HOLDOUT_START))
         asked = {}
         for setting in settings:
