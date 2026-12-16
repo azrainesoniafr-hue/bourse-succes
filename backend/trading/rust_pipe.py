@@ -86,7 +86,11 @@ class Pipe:
             await self._send(self.header)
             while True:
                 line = await proc.stdout.readline()
-                if not line:
+                if not line:   # botcore ends: its exit code first, kill() would reap it and asyncio report 255
+                    try:
+                        await asyncio.wait_for(proc.wait(), 10)
+                    except asyncio.TimeoutError:
+                        failure = "botcore closed its output and did not end"
                     break
                 m = json.loads(line)
                 self.questions += 1

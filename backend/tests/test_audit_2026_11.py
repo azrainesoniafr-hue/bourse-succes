@@ -904,11 +904,11 @@ def test_paper_applies_the_exits_a_signal_asks_for():
         mp.setattr(paper_engine, "get_all_open_positions", positions)
         mp.setattr(paper_engine, "update_unrealized_pnl", record)
         mp.setattr(paper_engine, "move_stop", record)
-        mp.setattr(monitor, "_time_exit_due", staticmethod(lambda p: False))
+        mp.setattr(monitor, "_time_exit_due", staticmethod(lambda p, now: False))
         run(self._check_all_positions())
         assert (self._db, 7, 100.0) in calls and not any("TIME_EXIT" in c for c in calls)
         calls.clear()
-        mp.setattr(monitor, "_time_exit_due", staticmethod(lambda p: True))
+        mp.setattr(monitor, "_time_exit_due", staticmethod(lambda p, now: True))
         run(self._check_all_positions())
         assert any("TIME_EXIT" in c for c in calls)
 
@@ -2579,7 +2579,7 @@ def test_paper_knows_the_market_is_closed(symbol, when, closed):
 def test_paper_refuses_entries_while_the_market_is_closed():
     import inspect
     from paper_trading.paper_monitor import PaperPositionMonitor as M
-    assert "_market_closed(symbol)" in inspect.getsource(M._check_signals)
+    assert "_market_closed(symbol, now)" in inspect.getsource(M._check_signals)
 
 
 # ── Paper routes and sentiment: second review, 2026-11-05 ─────────────────────

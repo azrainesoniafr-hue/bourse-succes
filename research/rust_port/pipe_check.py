@@ -58,7 +58,9 @@ def main() -> int:
         m = json.loads(line)
         k = m["k"]
         counts[k] += 1
-        if k == "call":
+        if k == "call" and m["fn"] == "clock":   # a tape's clock moves between two cycles only: botcore keeps its own
+            proc.stdin.write(json.dumps({"res": True}) + "\n")
+        elif k == "call":
             j = head()
             e = events[j] if j < len(events) else None
             if not (e and e["k"] == "call" and e["fn"] == m["fn"] and e["args"] == m["args"]):

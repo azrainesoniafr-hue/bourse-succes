@@ -149,6 +149,13 @@ def _rust_seen(key: tuple, answer: Any) -> None:
         pass
 
 
+def _clock(*step) -> datetime:
+    """Now, noted for the Rust shadow: it decides this step of the same cycle at the same instant."""
+    now = datetime.now(timezone.utc)
+    _rust_seen(("clock", *step), now)
+    return now
+
+
 def _load_module(name: str, filepath: str):
     try:
         spec = importlib.util.spec_from_file_location(name, filepath)
@@ -323,6 +330,11 @@ class PaperPositionMonitor:
         logger.info("[PAPER] Monitor loop running")
         while self._running:
             started = time.time()
+            try:   # the same cycle again in Rust, as a shadow on its own collections (paper_trading/rust_paper.py)
+                from paper_trading.rust_paper import shadow as rust_shadow
+                await asyncio.wait_for(rust_shadow.cycle_start(self, started), 20)   # reads Mongo once a day
+            except Exception as e:
+                logger.warning(f"[PAPER] Rust shadow not started: {e!r}")
             try:
                 await self._check_all_positions()
                 await self._resolve_followed(self._db)
@@ -332,13 +344,13 @@ class PaperPositionMonitor:
                 now = time.monotonic()
                 if now - self._last_signal_check >= self.SIGNAL_INTERVAL:
                     self._last_signal_check = now
+                    _clock("signals")
                     await self._check_signals()
 
             except Exception as e:
                 logger.error(f"[PAPER] Monitor loop error: {e}")
-            try:   # the same cycle again in Rust, as a shadow on its own collections (paper_trading/rust_paper.py)
-                from paper_trading.rust_paper import shadow as rust_shadow
-                rust_shadow.cycle_done(self, started)
+            try:
+                rust_shadow.cycle_done(started)
             except Exception as e:
                 logger.debug(f"[PAPER] Rust shadow not told: {e!r}")
             await asyncio.sleep(self.POLL_INTERVAL)
@@ -532,7 +544,7 @@ class PaperPositionMonitor:
         from strategies.strategy_factory import StrategyFactory
 
         runtime_spec = StrategyFactory.get_runtime_spec(strategy_name)
-        extra_kwargs: Dict[str, Any] = {"wall_clock_utc": datetime.now(timezone.utc)}
+        extra_kwargs: Dict[str, Any] = {"wall_clock_utc": _clock("scan", account_id, symbol)}
 
         for kwarg_name, timeframe_name in runtime_spec.get("timeframes", {}).items():
             df_extra = await self._get_cached_candles_for_runtime(symbol, timeframe_name, candle_cache)
@@ -603,6 +615,7 @@ class PaperPositionMonitor:
         except Exception as _db_err:
             logger.error(f"[PAPER] Cannot load accounts: {_db_err}", exc_info=True)
             return
+        _rust_seen(("accounts",), accounts)
 
         running = [a for a in accounts if a.get("is_running")]
         if not running:
@@ -632,7 +645,7 @@ class PaperPositionMonitor:
             import time as _time
             _FF_URL   = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
             _LOCAL_URL = "http://127.0.0.1:8000/api/economic-calendar/events"
-            _now_t    = _time.time()
+            _now_t    = _clock("news").timestamp()
             if not hasattr(self, "_news_cache"):
                 self._news_cache = {"events": [], "fetched_at": 0.0, "retry_after": 0.0}
             _cache = self._news_cache
@@ -677,6 +690,7 @@ class PaperPositionMonitor:
         except Exception as _nws_err:
             logger.debug(f"[PAPER] News fetch error: {_nws_err}")
             _news_events = getattr(self, "_news_cache", {}).get("events", [])
+        _rust_seen(("news",), dict(getattr(self, "_news_cache", {})))
 
         normalized_news_events = self._normalize_news_events_for_strategies(_news_events)
         try:   # a broken research module must not stop the 31 other strategies
@@ -828,6 +842,7 @@ class PaperPositionMonitor:
                         )
                         continue
 
+                    now = _clock("gates", account_id, symbol)
                     if not strategy.validate_signal(signal):   # same check as live before any order
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
@@ -837,7 +852,7 @@ class PaperPositionMonitor:
                         )
                         continue
 
-                    if _market_closed(symbol):
+                    if _market_closed(symbol, now):
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, entry_price, False,
@@ -846,7 +861,7 @@ class PaperPositionMonitor:
                         )
                         continue
 
-                    entry_block = _ftmo_entry_block(symbol, normalized_news_events)
+                    entry_block = _ftmo_entry_block(symbol, normalized_news_events, now)
                     if entry_block:
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
@@ -854,18 +869,18 @@ class PaperPositionMonitor:
                             f"Rejected: {entry_block}", reasons,
                             timeframes=sig_timeframes,
                         )
-                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "news")
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "news", now=now)
                         continue
 
                     # ── BUY / SELL: duplicates as live (signal_validator.duplicate_window): the same strategy,
                     # symbol and side are refused for 15 min after an execution.
                     sig_key = (account_id, strategy_name, symbol, sig_value)
                     done_at = self._executed_at.get(sig_key)
-                    if done_at and (datetime.now(timezone.utc) - done_at).total_seconds() < self.DUPLICATE_WINDOW:
+                    if done_at and (now - done_at).total_seconds() < self.DUPLICATE_WINDOW:
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
                             sig_value, confidence, entry_price,
-                            False, f"Duplicate signal: executed {int((datetime.now(timezone.utc) - done_at).total_seconds())} s ago "
+                            False, f"Duplicate signal: executed {int((now - done_at).total_seconds())} s ago "
                                    f"(live waits {self.DUPLICATE_WINDOW} s)", reasons,
                             timeframes=sig_timeframes,
                         )
@@ -879,7 +894,7 @@ class PaperPositionMonitor:
                             False, f"Position already open on {symbol} (DB check)", reasons,
                             timeframes=sig_timeframes,
                         )
-                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "position_open")
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "position_open", now=now)
                         continue
                     # The live rule, applied to each account on its own (owner, 2026-11-11): at most
                     # 3 positions open, 2 JPY pairs, 1 GBP pair, no symbol correlated above 0.70.
@@ -891,7 +906,7 @@ class PaperPositionMonitor:
                             False, f"Rejected by the position rule: {rule['reason']}", reasons,
                             timeframes=sig_timeframes,
                         )
-                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "position_rule")
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "position_rule", now=now)
                         continue
 
 
@@ -961,6 +976,7 @@ class PaperPositionMonitor:
                             direction=sig_value,
                             strategy_name=strategy_name,
                         )
+                        _rust_seen(("sentiment", symbol, sig_value, strategy_name), sentiment)
                         if sentiment["decision"] == "BLOCK":
                             await self._log_paper_signal(
                                 db, account_id, strategy_name, symbol,
@@ -970,7 +986,7 @@ class PaperPositionMonitor:
                                 reasons,
                                 timeframes=sig_timeframes,
                             )
-                            await self._follow_signal(db, account_id, strategy_name, symbol, signal, "sentiment", tick)
+                            await self._follow_signal(db, account_id, strategy_name, symbol, signal, "sentiment", tick, now)
                             continue
                         volume_multiplier = sentiment["volume_multiplier"]
                     except Exception as e:
@@ -982,7 +998,7 @@ class PaperPositionMonitor:
                         real_stop = abs(actual_entry - sl_price)
                         spread = max(float(tick["ask"]) - float(tick["bid"]), 0.0)
                         share = cost_share_of_stop(symbol, actual_entry, sl_price,
-                                                   server_time(datetime.now(timezone.utc)).hour)
+                                                   server_time(now).hour)
                         if spread > MAX_SPREAD_SHARE_OF_STOP * real_stop or share > MAX_COST_SHARE_OF_STOP:
                             await self._log_paper_signal(
                                 db, account_id, strategy_name, symbol,
@@ -992,7 +1008,7 @@ class PaperPositionMonitor:
                                 reasons,
                                 timeframes=sig_timeframes,
                             )
-                            await self._follow_signal(db, account_id, strategy_name, symbol, signal, "cost", tick)
+                            await self._follow_signal(db, account_id, strategy_name, symbol, signal, "cost", tick, now)
                             continue
 
                     volume   = self._calc_volume(account, signal, extra_kwargs.get("df_h4"), current_symbol=symbol, actual_entry=actual_entry)
@@ -1032,8 +1048,10 @@ class PaperPositionMonitor:
 
                     position = await paper_engine.open_position(db, account_id, sig_data)
                     if position:
-                        self._executed_at[sig_key] = datetime.now(timezone.utc)
-                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "taken", tick)
+                        opened_at = datetime.fromisoformat(position["opened_at"])
+                        _rust_seen(("clock", "opened", account_id, symbol), opened_at)
+                        self._executed_at[sig_key] = opened_at
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "taken", tick, opened_at)
                         position.pop("_id", None)
                         acc_data = await paper_engine.get_account(db, account_id)
                         balance  = acc_data.get("balance", 0) if acc_data else 0
@@ -1242,9 +1260,9 @@ class PaperPositionMonitor:
                         rates = await mt5_mod.copy_rates_from_pos(symbol, timeframe, start_pos, count)
                     else:
                         rates = mt5_mod.copy_rates_from_pos(symbol, timeframe, start_pos, count)
-                    _rust_seen(("copy_rates_from_pos", symbol, timeframe, start_pos, count), rates)
                 except Exception as e:
                     logger.warning(f"[PAPER] MT5 candle fetch error {symbol}/tf={timeframe}: {e}")
+                _rust_seen(("copy_rates_from_pos", symbol, timeframe, start_pos, count), rates)
 
         # ── Path 2: direct HTTP to bridge, only without a connection manager ──
         # With one it is the same bridge: asking again right after its timeout only queued more work on it.
@@ -1428,15 +1446,17 @@ class PaperPositionMonitor:
                 mark_price = bid if pos.get("action", "BUY").upper() == "BUY" else ask
                 acct_id = pos.get("account_id", "")
 
+                # The check's instant, for all of it: Rust's shadow decides this position at the same one.
+                now = _clock("position", pos.get("account_id"), sym)
                 # Bars closed since the last check first: touches between two checks, or the PC was off.
-                replay = await self._replay_bars(session, db, pos, bid, ask, m1_cache)
+                replay = await self._replay_bars(session, db, pos, bid, ask, m1_cache, now)
                 if replay == "closed":
                     continue
                 if replay == "unknown" and self._gap_tries.get(pos["ticket"]):
                     continue   # a gap whose bars are not readable yet: checked_at kept, next cycle
 
                 await paper_engine.update_unrealized_pnl(
-                    db, pos["ticket"], mark_price, account_id=acct_id
+                    db, pos["ticket"], mark_price, account_id=acct_id, now=now
                 )
 
                 close_reason = self._check_sl_tp(pos, bid, ask)
@@ -1447,7 +1467,7 @@ class PaperPositionMonitor:
                     if rsi4_exit:
                         close_reason = "RSI4_ABOVE_60"
 
-                if close_reason is None and self._time_exit_due(pos):
+                if close_reason is None and self._time_exit_due(pos, now):
                     close_reason = "TIME_EXIT"
 
                 if close_reason is None and pos.get("strategy") == "ICHIMOKU_XAU_H1" and await self._ichimoku_exit_due(pos):
@@ -1464,10 +1484,10 @@ class PaperPositionMonitor:
                     exit_price = bid if pos["action"] == "BUY" else ask
                     # A stop or a target is an order at the broker: filled at its level, unless the market
                     # has just reopened beyond it (gap: filled at the first price).
-                    if close_reason in ("SL", "TP") and self._bars_fresh(m1_cache, sym):
+                    if close_reason in ("SL", "TP") and self._bars_fresh(m1_cache, sym, now):
                         exit_price = pos["stop_loss"] if close_reason == "SL" else pos["take_profit"]
                     await self._close_and_notify(
-                        session, db, pos, exit_price, close_reason, bid, ask
+                        session, db, pos, exit_price, close_reason, bid, ask, closed_at=now
                     )
 
     # Owner, 2026-11-11: 3 positions per paper account. Not settings.max_positions: backend/.env sets it to 5,
@@ -1583,7 +1603,8 @@ class PaperPositionMonitor:
 
     CATCH_UP_AFTER = 180   # seconds since the last price check: beyond, the monitor was off
 
-    async def _replay_bars(self, session, db, pos: Dict, bid: float, ask: float, m1_cache: Dict[str, Any]) -> str:
+    async def _replay_bars(self, session, db, pos: Dict, bid: float, ask: float, m1_cache: Dict[str, Any],
+                           now: datetime) -> str:
         """Stops, targets and time exits on the M1 bars closed since the position's last price check, filled as
         the broker fills them: at the level, or at the open of a bar that gapped through it. Covers the touches
         between two checks of 15 s and any time the monitor was off (PC off, restart).
@@ -1594,7 +1615,6 @@ class PaperPositionMonitor:
         except (TypeError, ValueError):
             return "none"
         opened, since = (x if x.tzinfo else x.replace(tzinfo=timezone.utc) for x in (opened, since))
-        now = datetime.now(timezone.utc)
         symbol = pos["symbol"]
         # shortcut: MT5 keeps about 70 days of M1; a longer gap is replayed from what is left
         count = min(int((now - since).total_seconds() // 60) + 3, 99_000)
@@ -1627,14 +1647,14 @@ class PaperPositionMonitor:
         return "closed"
 
     async def _follow_signal(self, db, account_id: str, strategy_name: str, symbol: str, signal, gate: str,
-                             tick: Optional[Dict[str, float]] = None) -> None:
+                             tick: Optional[Dict[str, float]] = None, now: Optional[datetime] = None) -> None:
         """Follow a BUY/SELL to its exit, taken or refused by a gate (news, position open, position rule, sentiment),
         so the refused ones can be held against the taken ones (forward_test.signal_outcomes). Filled at the price of
         the moment like a paper order; its exit is found later on M1 bars (_resolve_followed). Never stops the scan."""
         try:
             side = signal.signal.value
             key = (account_id, strategy_name, symbol, side, gate)
-            now = datetime.now(timezone.utc)
+            now = now or datetime.now(timezone.utc)   # the gate's instant, the opening's when taken: Rust's too
             last = self._followed_at.get(key)
             if last and (now - last).total_seconds() < self.DUPLICATE_WINDOW:
                 return   # an M1 rule repeats a refused signal every minute: one trade, not fifteen
@@ -1701,12 +1721,13 @@ class PaperPositionMonitor:
         if db is None or time.monotonic() - self._followed_checked < self.FOLLOW_EVERY:
             return
         self._followed_checked = time.monotonic()
+        at = _clock("followed")
         try:
             col = db[self.SIGNAL_OUTCOMES_COL]
             by_symbol: Dict[str, List[Dict]] = {}
             for d in await col.find({"closed_at": None}).to_list(None):
                 by_symbol.setdefault(d["symbol"], []).append(d)
-            now = pd.Timestamp(server_time(datetime.now(timezone.utc)))
+            now = pd.Timestamp(server_time(at))
             for symbol, docs in by_symbol.items():
                 first = min(pd.Timestamp(d["next_bar"]) for d in docs)
                 # shortcut: MT5 keeps about 70 days of M1; a signal open longer is replayed from what is left
@@ -1773,6 +1794,7 @@ class PaperPositionMonitor:
         if db is None or time.monotonic() - self._excursions_checked < self.FOLLOW_EVERY:
             return
         self._excursions_checked = time.monotonic()
+        at = _clock("excursions")
         try:
             col = db[self.EXCURSIONS_COL]
             done = {(d["source"], d["account_id"], d["ticket"])
@@ -1792,7 +1814,7 @@ class PaperPositionMonitor:
             by_symbol: Dict[str, List[Dict]] = {}
             for t in pending:
                 by_symbol.setdefault(t["symbol"], []).append(t)
-            now = pd.Timestamp(server_time(datetime.now(timezone.utc)))
+            now = pd.Timestamp(server_time(at))
             waiting = sorted(by_symbol.items(), key=lambda kv: min(t["opened_at"] for t in kv[1]))
             for symbol, trades in waiting[:self.EXCURSION_SYMBOLS]:
                 first = min(pd.Timestamp(server_time(datetime.fromisoformat(t["opened_at"]))) for t in trades)
@@ -1808,12 +1830,12 @@ class PaperPositionMonitor:
             logger.warning(f"[PAPER] Excursions not recorded: {e}")
 
     @staticmethod
-    def _bars_fresh(m1_cache: Dict[str, Any], symbol: str) -> bool:
-        """Did the symbol's last M1 bar close in the last 10 minutes? Otherwise the market has just reopened."""
+    def _bars_fresh(m1_cache: Dict[str, Any], symbol: str, now: datetime) -> bool:
+        """Did the symbol's last M1 bar close in the 10 minutes before `now`? Otherwise the market has just reopened."""
         df = (m1_cache.get(symbol) or (0, None))[1]
         if df is None or df.empty:
             return False
-        return server_time(datetime.now(timezone.utc)) - df.index[-1].tz_localize(None).to_pydatetime() <= pd.Timedelta(minutes=10)
+        return server_time(now) - df.index[-1].tz_localize(None).to_pydatetime() <= pd.Timedelta(minutes=10)
 
     async def _check_triple_rsi_exit(self, pos: Dict) -> bool:
         """

@@ -31,15 +31,17 @@ use std::rc::Rc;
 
 type R<T> = Result<T, String>;
 
-const SIGNAL_INTERVAL: i64 = 60;
-const DUPLICATE_WINDOW: i64 = 900;
-const FOLLOW_EVERY: i64 = 300;
+/// Microseconds, as Python's datetimes: the monitor's clock and its delays.
+const SEC: i64 = 1_000_000;
+const SIGNAL_INTERVAL: i64 = 60 * SEC;
+const DUPLICATE_WINDOW: i64 = 900 * SEC;
+const FOLLOW_EVERY: i64 = 300 * SEC;
 const EXCURSION_SYMBOLS: usize = 3;
-const PURGE_EVERY: i64 = 86_400;
+const PURGE_EVERY: i64 = 86_400 * SEC;
 const HOLD_LOG_DAYS: i64 = 7;
-const CATCH_UP_AFTER: i64 = 180;
+const CATCH_UP_AFTER: i64 = 180 * SEC;
 const BRIDGE_MAX_BARS: i64 = 5000;
-const NEWS_TTL: i64 = 1800;
+const NEWS_TTL: i64 = 1800 * SEC;
 const TICKET_OFFSET: i64 = 900_000;
 const FF_URL: &str = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
 const LOCAL_URL: &str = "http://127.0.0.1:8000/api/economic-calendar/events";
@@ -47,11 +49,7 @@ const NO_SETUP: &str = "No setup detected";
 
 /// `server_time(now)` in server seconds.
 fn server(now: i64) -> i64 {
-    clock::server_time_us(now * 1_000_000).div_euclid(1_000_000)
-}
-
-fn iso(t: i64) -> String {
-    paper::iso_us(t * 1_000_000)
+    clock::server_time_us(now).div_euclid(SEC)
 }
 
 /// MT5's timeframe constant, bar length and `_RUNTIME_BAR_COUNTS` (None: M15).
@@ -236,11 +234,11 @@ pub struct Engine<'c> {
 impl<'c> Engine<'c> {
     pub fn new(tape: Tape, data_dir: &Path, costs: &'c CostData) -> R<Engine<'c>> {
         let h = tape.header.clone();
-        let t = |k: &str| paper::parse_iso(h[k].as_str().unwrap_or("")).map(|x| x.0.div_euclid(1_000_000)).ok_or(format!("header {k}"));
+        let t = |k: &str| paper::parse_iso(h[k].as_str().unwrap_or("")).map(|x| x.0).ok_or(format!("header {k}"));
         if h["telegram"] != json!(true) {
             return Err("the replay sends Telegram messages: record with telegram on".into());
         }
-        Ok(Engine {
+        let mut engine = Engine {
             costs,
             data_dir: data_dir.to_path_buf(),
             series: HashMap::new(),
@@ -265,11 +263,29 @@ impl<'c> Engine<'c> {
             strategies: HashMap::new(),
             shared: HashMap::new(),
             tape,
-        })
+        };
+        engine.join(&h)?;
+        Ok(engine)
+    }
+
+    /// Pipe mode: the database is Python's again (paper_trading/rust_paper.py `_restore`), and so is what the monitor
+    /// remembers of it: [account, strategy, symbol, bar] and [account, strategy, symbol, side, when]. The daily caps
+    /// stay Rust's own.
+    fn join(&mut self, m: &Value) -> R<()> {
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let rows = |k: &str| m[k].as_array().cloned().unwrap_or_default();
+        let bar = |x: &Value| Some(((text(&x[0]), text(&x[1]), text(&x[2])), x[3].as_i64()?));
+        self.last_analyzed_bar = rows("analyzed").iter().map(bar).collect::<Option<_>>().ok_or("analyzed")?;
+        let done = |x: &Value| Some(((text(&x[0]), text(&x[1]), text(&x[2]), text(&x[3])), x[4].as_i64()?));
+        self.executed_at = rows("executed").iter().map(done).collect::<Option<_>>().ok_or("executed")?;
+        self.ticket_counter = None;
+        self.research_exit_seen.clear();
+        self.gap_tries.clear();
+        Ok(())
     }
 
     pub fn now(&self) -> String {
-        iso(self.now)
+        paper::iso_us(self.now)
     }
 
     pub fn events_read(&self) -> u64 {
@@ -291,7 +307,13 @@ impl<'c> Engine<'c> {
             if e["k"] != "sleep" || e["asked"].as_i64() != Some(self.poll) {
                 return Err(format!("Rust sleeps {} s, the tape has {e}", self.poll));
             }
-            self.now += e["s"].as_i64().ok_or("sleep without s")?;
+            self.now = match e["at"].as_i64() {
+                Some(at) => at, // pipe mode: the start of Python's next cycle
+                None => self.now + e["s"].as_i64().ok_or("sleep without s")? * SEC,
+            };
+            if e.get("analyzed").is_some() {
+                self.join(&e)?;
+            }
             if self.now > self.end {
                 break;
             }
@@ -310,11 +332,32 @@ impl<'c> Engine<'c> {
         self.resolve_followed()?;
         self.record_excursions()?;
         self.purge_hold_logs()?;
-        if self.now - self.last_signal_check >= SIGNAL_INTERVAL {
+        if self.due("signals", self.last_signal_check, SIGNAL_INTERVAL)? {
             self.last_signal_check = self.now;
             self.check_signals()?;
         }
         Ok(true)
+    }
+
+    /// Pipe mode: the time Python read at this step of the same cycle (paper_monitor's `_clock`), so that both decide
+    /// at the same instant. Its answer: that time, null when Python did not go through this step in its cycle, or
+    /// true: keep this clock (a tape's clock only moves between two cycles).
+    fn clock(&mut self, step: Value) -> R<Value> {
+        if !self.tape.is_pipe() {
+            return Ok(json!(true));
+        }
+        let at = self.tape.call("clock", step)?;
+        self.now = at.as_i64().unwrap_or(self.now);
+        Ok(at)
+    }
+
+    /// A step done every `every`; in pipe mode, in the cycles where Python did it.
+    fn due(&mut self, step: &str, last: i64, every: i64) -> R<bool> {
+        Ok(match self.clock(json!([step]))? {
+            Value::Null => false,
+            Value::Bool(_) => self.now - last >= every,
+            _ => true,
+        })
     }
 
     fn telegram(&mut self, text: String) -> R<()> {
@@ -473,7 +516,7 @@ impl<'c> Engine<'c> {
         let mut doc = json!({
             "account_id": a.account_id, "strategy_name": a.name, "symbol": a.symbol, "signal": signal,
             "confidence": num(pyfloat::round(confidence, 2)), "entry_price": num(entry), "executed": executed,
-            "reason": reason, "reasons": [], "timestamp": iso(self.now), "is_paper": true,
+            "reason": reason, "reasons": [], "timestamp": paper::iso_us(self.now), "is_paper": true,
             "stop_loss": 0, "take_profit": 0, "rr_ratio": 0, "volume": 0, "timeframe": "M15", "timeframes": a.timeframes,
         });
         if let Some(o) = opened {
@@ -541,6 +584,7 @@ impl<'c> Engine<'c> {
             let mark = if s(pos, "action", "BUY").to_uppercase() == "BUY" { bid } else { ask };
             let acct = s(pos, "account_id", "").to_string();
             let ticket = pos["ticket"].clone();
+            self.clock(json!(["position", pos["account_id"], sym]))?; // the check's instant, for all of it
             let replay = self.replay_bars(pos, bid, ask, &mut m1_cache)?;
             if replay == Replay::Closed {
                 continue;
@@ -554,7 +598,7 @@ impl<'c> Engine<'c> {
             if reason.is_none() && name == "TRIPLE_RSI_MEAN_REVERSION" && self.triple_rsi_exit(pos)? {
                 reason = Some("RSI4_ABOVE_60");
             }
-            if reason.is_none() && paper::time_exit_due(pos, self.now * 1_000_000) {
+            if reason.is_none() && paper::time_exit_due(pos, self.now) {
                 reason = Some("TIME_EXIT");
             }
             if reason.is_none() && name == "ICHIMOKU_XAU_H1" && self.ichimoku_exit(pos)? {
@@ -568,7 +612,7 @@ impl<'c> Engine<'c> {
             }
             if let Some(reason) = reason {
                 let mut exit = if pos["action"] == "BUY" { bid } else { ask };
-                let fresh = m1_cache.get(&sym).and_then(|h| h.1.as_ref()).is_some_and(|b| paper::bars_fresh(*b.t.last().unwrap(), self.now * 1_000_000));
+                let fresh = m1_cache.get(&sym).and_then(|h| h.1.as_ref()).is_some_and(|b| paper::bars_fresh(*b.t.last().unwrap(), self.now));
                 if matches!(reason, "SL" | "TP") && fresh {
                     exit = f(pos, if reason == "SL" { "stop_loss" } else { "take_profit" });
                 }
@@ -584,8 +628,8 @@ impl<'c> Engine<'c> {
         if pos.is_null() {
             return Ok(());
         }
-        let upnl = paper::unrealized_pnl(self.costs, &pos, price, self.now * 1_000_000, self.usdjpy);
-        self.update_one("paper_positions", q, json!({"unrealized_pnl": num(upnl), "current_price": num(price), "checked_at": iso(self.now)}), false)
+        let upnl = paper::unrealized_pnl(self.costs, &pos, price, self.now, self.usdjpy);
+        self.update_one("paper_positions", q, json!({"unrealized_pnl": num(upnl), "current_price": num(price), "checked_at": paper::iso_us(self.now)}), false)
     }
 
     /// `_replay_bars`: the M1 bars closed since the position's last check.
@@ -597,8 +641,8 @@ impl<'c> Engine<'c> {
             None => read("opened_at"),
         };
         let Some(since) = since else { return Ok(Replay::None) };
-        let now_us = self.now * 1_000_000;
         let symbol = s(pos, "symbol", "").to_string();
+        let now_us = self.now;
         let count = ((now_us - since).div_euclid(60_000_000) + 3).min(99_000);
         if m1_cache.get(&symbol).is_none_or(|h| h.0 < count) {
             let df = self.candles_long(&symbol, 1, count)?;
@@ -607,7 +651,7 @@ impl<'c> Engine<'c> {
         let elapsed = now_us - since;
         let ticket = ticket_key(&pos["ticket"]);
         let Some(df) = m1_cache[&symbol].1.as_ref() else {
-            if elapsed < CATCH_UP_AFTER * 1_000_000 {
+            if elapsed < CATCH_UP_AFTER {
                 return Ok(Replay::Unknown);
             }
             let tries = self.gap_tries.entry(ticket).or_insert(0);
@@ -619,7 +663,7 @@ impl<'c> Engine<'c> {
         let Some((reason, price, at)) = paper::replay_exit(pos, df, from..df.len(), pyfloat::max(ask - bid, 0.0)) else {
             return Ok(Replay::None);
         };
-        let late = elapsed >= CATCH_UP_AFTER * 1_000_000;
+        let late = elapsed >= CATCH_UP_AFTER;
         let reason = if late { format!("{reason}_GAP") } else { reason.to_string() };
         self.counts.gap_closed += 1;
         self.close_and_notify(pos, price, &reason, Some(clock::utc_from_server(at)))?;
@@ -700,7 +744,7 @@ impl<'c> Engine<'c> {
         if account.is_null() {
             return Ok(());
         }
-        let closed_us = closed_at.map_or(self.now * 1_000_000, |t| t * 1_000_000);
+        let closed_us = closed_at.map_or(self.now, |t| t * SEC);
         let (trade, balance, _) = paper::close_position(self.costs, &fresh, &account, &[], exit_price, reason, closed_us, self.usdjpy);
         self.insert_one("paper_trades", &trade)?;
         self.tape.call("db.delete_one", json!(["paper_positions", {"ticket": ticket, "account_id": account_id}]))?;
@@ -717,7 +761,7 @@ impl<'c> Engine<'c> {
             "ticket": pos["ticket"], "symbol": pos["symbol"], "action": pos["action"], "entry_price": pos["entry_price"],
             "exit_price": t("exit_price", json!(0)), "stop_loss": pos["stop_loss"], "take_profit": pos["take_profit"],
             "profit": t("profit", json!(0)), "volume": pos["volume"], "deal_reason": t("deal_reason", json!(0)),
-            "open_time": g("opened_at", Value::Null), "close_time": t("closed_at", json!(iso(self.now))),
+            "open_time": g("opened_at", Value::Null), "close_time": t("closed_at", json!(paper::iso_us(self.now))),
             "strategy": g("strategy", json!("PAPER")), "confidence": g("confidence", json!(0)),
             "signal_metadata": g("signal_metadata", json!({})), "signal_reasons": g("signal_reasons", json!([])),
             "is_paper": true, "paper_account": g("account_id", json!("")), "commission": t("commission", json!(0)),
@@ -742,7 +786,7 @@ impl<'c> Engine<'c> {
     // ── _resolve_followed, _record_excursions, _purge_hold_logs ─────────────────────────────────────────────────
 
     fn resolve_followed(&mut self) -> R<()> {
-        if self.now - self.followed_checked < FOLLOW_EVERY {
+        if !self.due("followed", self.followed_checked, FOLLOW_EVERY)? {
             return Ok(());
         }
         self.followed_checked = self.now;
@@ -775,7 +819,7 @@ impl<'c> Engine<'c> {
     }
 
     fn record_excursions(&mut self) -> R<()> {
-        if self.now - self.excursions_checked < FOLLOW_EVERY {
+        if !self.due("excursions", self.excursions_checked, FOLLOW_EVERY)? {
             return Ok(());
         }
         self.excursions_checked = self.now;
@@ -812,7 +856,7 @@ impl<'c> Engine<'c> {
                 None => by_symbol.push((sym, vec![t])),
             }
         }
-        let now = clock::server_time_us(self.now * 1_000_000);
+        let now = clock::server_time_us(self.now);
         let oldest = |ts: &[Value]| ts.iter().map(|t| s(t, "opened_at", "").to_string()).min().unwrap();
         by_symbol.sort_by_key(|e| oldest(&e.1)); // stable, as sorted()
         for (symbol, trades) in by_symbol.into_iter().take(EXCURSION_SYMBOLS) {
@@ -851,7 +895,7 @@ impl<'c> Engine<'c> {
             if ins.is_empty() || outs.is_empty() || vol(&outs) < vol(&ins) - 1e-9 {
                 continue; // still open, partly closed, or not in the terminal's history
             }
-            let at = |d: &Value| iso(clock::utc_from_server(d["time"].as_i64().expect("deal time")));
+            let at = |d: &Value| paper::iso_us(clock::utc_from_server(d["time"].as_i64().expect("deal time")) * SEC);
             let exit = py_sum(outs.iter().map(|d| f(d, "price") * f(d, "volume"))) / vol(&outs);
             out.push(json!({
                 "source": "live", "account_id": "", "ticket": e["ticket"], "strategy": e.get("strategy").cloned().unwrap_or(json!("")),
@@ -868,7 +912,7 @@ impl<'c> Engine<'c> {
             return Ok(());
         }
         self.purged_at = self.now;
-        let cutoff = iso(self.now - HOLD_LOG_DAYS * 86_400);
+        let cutoff = paper::iso_us(self.now - HOLD_LOG_DAYS * 86_400 * SEC);
         self.tape.call("db.delete_many", json!(["paper_signal_logs", {"signal": "HOLD", "timestamp": {"$lt": cutoff}}]))?;
         Ok(())
     }
@@ -877,6 +921,7 @@ impl<'c> Engine<'c> {
 
     /// The news cache: ForexFactory, else the local calendar; high impact only.
     fn news_events(&mut self) -> R<Vec<Value>> {
+        self.clock(json!(["news"]))?;
         let now = self.now;
         if now - self.news.fetched_at > NEWS_TTL && now > self.news.retry_after {
             let high = |all: &Value| -> Vec<Value> {
@@ -897,7 +942,7 @@ impl<'c> Engine<'c> {
                 }
             }
             if !fetched {
-                self.news.retry_after = now + 300;
+                self.news.retry_after = now + 300 * SEC;
             }
         }
         Ok(self.news.events.clone())
@@ -976,6 +1021,7 @@ impl<'c> Engine<'c> {
             None => strategies::create(name, symbol).ok_or(format!("{name}: no Rust strategy"))?,
         };
         // _build_strategy_runtime_kwargs
+        self.clock(json!(["scan", account_id, symbol]))?;
         let tfs = strategy.frames();
         let mut frames: Vec<Option<Rc<Frame>>> = Vec::new();
         for &tf in tfs {
@@ -1009,13 +1055,13 @@ impl<'c> Engine<'c> {
 
         let macro_news: &[News] = if base_name(name) == "MACRO_NEWS_SNIPER" { news } else { &[] };
         let shared = self.shared.entry(account_id.to_string()).or_default();
-        let live = Live { now: self.now, news: macro_news, last_rebalance: month.as_deref(), shared };
+        let live = Live { now: self.now.div_euclid(SEC), news: macro_news, last_rebalance: month.as_deref(), shared };
         let view = View {
             m15: df.as_ref(),
             j: df.bars.len() - 1,
             frames: frames.iter().map(|m| full(m.as_ref().unwrap())).collect(),
             symbol,
-            today: DateTime::from_timestamp(self.now, 0).unwrap().naive_utc().date(),
+            today: DateTime::from_timestamp_micros(self.now).unwrap().naive_utc().date(),
             others: others.iter().map(|(o, m)| (o.as_str(), full(m.as_ref().unwrap()))).collect(),
             live: Some(&live),
         };
@@ -1066,7 +1112,8 @@ impl<'c> Engine<'c> {
         h4: Option<Rc<Frame>>,
     ) -> R<()> {
         let (account_id, name, symbol) = (a.account_id.as_str(), a.name.as_str(), a.symbol.as_str());
-        let now_us = self.now * 1_000_000;
+        self.clock(json!(["gates", account_id, symbol]))?;
+        let now_us = self.now;
         let Some(signal_entry) = signal.entry else { return Err(format!("{name}: a {side} without entry, Python raises")) };
         if !paper::validate_signal(side, confidence, signal_entry, signal.stop_loss, signal.take_profit) {
             let r = "Rejected: invalid signal (SL or TP missing or on the wrong side, or confidence under 40)".to_string();
@@ -1082,7 +1129,7 @@ impl<'c> Engine<'c> {
         let sig_key = (account_id.to_string(), name.to_string(), symbol.to_string(), side.to_string());
         if let Some(&done) = self.executed_at.get(&sig_key) {
             if self.now - done < DUPLICATE_WINDOW {
-                let r = format!("Duplicate signal: executed {} s ago (live waits {DUPLICATE_WINDOW} s)", self.now - done);
+                let r = format!("Duplicate signal: executed {} s ago (live waits {} s)", (self.now - done) / SEC, DUPLICATE_WINDOW / SEC);
                 return self.log(a, side, confidence, entry_price, false, r, None);
             }
         }
@@ -1132,11 +1179,12 @@ impl<'c> Engine<'c> {
             return self.log(a, side, confidence, entry_price, false, "Failed to open paper position".into(), None);
         }
         let ticket = self.next_ticket()?;
+        self.clock(json!(["opened", account_id, symbol]))?;
         let sig_data = json!({
             "symbol": symbol, "action": side, "entry_price": num(actual), "stop_loss": num(sl), "take_profit": num(tp),
             "volume": num(volume), "strategy": name, "confidence": num(confidence), "signal_metadata": meta, "signal_reasons": [],
         });
-        let (doc, balance) = paper::open_position(&acc, account_id, ticket, &sig_data, now_us);
+        let (doc, balance) = paper::open_position(&acc, account_id, ticket, &sig_data, self.now);
         self.insert_one("paper_positions", &doc)?;
         self.update_one("paper_accounts", json!({"account_id": account_id}), json!({"balance": num(balance)}), false)?;
         self.counts.opened += 1;
@@ -1149,11 +1197,11 @@ impl<'c> Engine<'c> {
         let opened = Opened { sl, tp, rr, volume, meta: meta.clone() };
         self.log(a, side, confidence, actual, true, format!("Order opened | {NO_SETUP}"), Some(&opened))?;
         if base_name(name) == "MOMENTUM_CROSS_ASSET" {
-            let d = DateTime::from_timestamp(self.now, 0).unwrap().naive_utc();
+            let d = DateTime::from_timestamp_micros(self.now).unwrap().naive_utc();
             self.update_one(
                 "paper_momentum_rebalance",
                 json!({"account_id": account_id, "symbol": symbol}),
-                json!({"last_rebalance_month": format!("{}-{:02}", d.year(), d.month()), "updated_at": iso(self.now)}),
+                json!({"last_rebalance_month": format!("{}-{:02}", d.year(), d.month()), "updated_at": paper::iso_us(self.now)}),
                 true,
             )?;
         }
@@ -1204,8 +1252,8 @@ impl<'c> Engine<'c> {
         let doc = json!({
             "account_id": a.account_id, "strategy": a.name, "symbol": a.symbol, "action": side, "gate": gate,
             "entry_price": num(entry), "stop_loss": num(stop), "initial_stop": num(stop), "take_profit": num(target),
-            "spread": num(pyfloat::max(ask - bid, 0.0)), "signal_metadata": kept, "opened_at": iso(self.now),
-            "next_bar": paper::follow_next_bar(self.now * 1_000_000), "closed_at": null,
+            "spread": num(pyfloat::max(ask - bid, 0.0)), "signal_metadata": kept, "opened_at": paper::iso_us(self.now),
+            "next_bar": paper::follow_next_bar(self.now), "closed_at": null,
         });
         self.counts.followed += 1;
         self.insert_one("paper_signal_outcomes", &doc)?;

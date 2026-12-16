@@ -254,7 +254,6 @@ class Monitor:
     def __init__(self, db):
         self._db, self._running = db, True
         self._mt5_conn = type("C", (), {"mt5": Bridge(), "is_bridge_mode": True})()
-        self._news_cache = {"events": [{"title": "NFP", "impact": "High"}], "fetched_at": 1.0}
 
 
 def test_paper_edges_go_to_the_rust_collections():
@@ -273,15 +272,39 @@ def test_paper_edges_go_to_the_rust_collections():
     oid = db.rust_paper_positions.docs[0]["_id"]
     run("db.bulk_write", ["paper_positions", [[{"_id": str(oid)}, {"$set": {"x": 1}}]]])
     assert db.rust_paper_positions.docs[0]["x"] == 1
-    # the cycle's bars from Python, the others from the bridge
-    s.seen(("copy_rates_from_pos", "EURUSD", 15, 0, 300), [{"time": 1, "open": 1, "high": 1, "low": 1, "close": 1,
-                                                             "tick_volume": 2}])
-    assert run("copy_rates_from_pos", ["EURUSD", 15, 0, 300]) == {"bars": [[1, 1.0, 1.0, 1.0, 1.0, 2]]}
-    assert s.monitor._mt5_conn.mt5.calls == []
+    # what Python got in the cycle, in its order, the last one again; the bridge only for what it did not ask
+    bar = lambda c: [{"time": 1, "open": 1, "high": 1, "low": 1, "close": c, "tick_volume": 2}]
+    at = datetime(2026, 12, 15, 10, 0, 0, 123456, tzinfo=timezone.utc)
+    s.answers = {("copy_rates_from_pos", "EURUSD", 15, 0, 300): [bar(1), bar(2)], ("symbol_info_tick", "XAUUSD"): [None],
+                 ("clock", "scan", "A", "EURUSD"): [at], ("sentiment", "EURUSD", "BUY", "S"): [{"decision": "BLOCK"}],
+                 ("news",): [{"events": [{"title": "NFP"}], "fetched_at": 10.0, "retry_after": 0}]}
+    closes = [run("copy_rates_from_pos", ["EURUSD", 15, 0, 300])["bars"][0][4] for _ in range(3)]
+    assert closes == [1.0, 2.0, 2.0] and run("symbol_info_tick", ["XAUUSD"]) is None
+    assert run("clock", ["scan", "A", "EURUSD"]) == int(at.timestamp()) * 10**6 + 123456
+    assert run("clock", ["signals"]) is None   # Python did not scan in this cycle
+    assert run("sentiment", ["EURUSD", "BUY", "S"]) == {"decision": "BLOCK"}
+    assert run("http.get", ["https://x"]) == {"status": 200, "json": [{"title": "NFP"}]}
+    s.answers["news",] = [{"events": [], "fetched_at": 10.0, "retry_after": 310.0}]   # Python's download failed
+    assert run("http.get", ["https://x"])["status"] == 429
+    assert s.monitor._mt5_conn.mt5.calls == [] and s.own == 0
     assert run("copy_rates_from_pos", ["GBPUSD", 15, 0, 300]) == {"bars": [[60, 1.0, 2.0, 0.5, 1.5, 7]]}
-    assert run("symbol_info_tick", ["GBPUSD"]) == {"bid": 1.1, "ask": 1.2}
-    assert run("http.get", ["https://nfs.faireconomy.media/ff_calendar_thisweek.json"])["status"] == 200
+    assert run("symbol_info_tick", ["GBPUSD"]) == {"bid": 1.1, "ask": 1.2} and s.own == 2
     assert run("send_detailed_analysis", [{}]) is None
+
+
+def test_paper_accounts_are_pythons_with_rusts_money():
+    from paper_trading.rust_paper import Shadow
+    db = DB()
+    s = Shadow()
+    s.monitor = Monitor(db)
+    db.rust_paper_accounts.docs += [{"account_id": "A", "strategy": "RSI", "is_running": True, "balance": 90.0, "equity": 91.0},
+                                    {"account_id": "GONE", "balance": 1.0}]
+    s.answers = {("accounts",): [[{"account_id": "A", "strategy": "TJR", "is_running": False, "balance": 100.0, "equity": 100.0},
+                                  {"account_id": "NEW", "strategy": "RSI", "balance": 50.0, "equity": 50.0}]]}
+    out = asyncio.run(s._call("db.find", ["paper_accounts", {}, {"_id": 0}, None]))
+    assert out == [{"account_id": "A", "strategy": "TJR", "is_running": False, "balance": 90.0, "equity": 91.0},
+                   {"account_id": "NEW", "strategy": "RSI", "balance": 50.0, "equity": 50.0}]
+    assert asyncio.run(s._call("db.find_one", ["paper_accounts", {"account_id": "NEW"}, None]))["balance"] == 50.0
 
 
 def test_paper_compare_matches_by_key_and_time():
@@ -303,39 +326,119 @@ def test_paper_compare_matches_by_key_and_time():
     assert verdict(asyncio.run(compare(db, "2026-12-15T00:00:00+00:00", "2026-12-16T00:00:00+00:00"))) == "different"
 
 
-def test_paper_shadow_day_copies_state_runs_and_compares(tmp_path, monkeypatch, no_telegram):
+def test_paper_shadow_replays_each_cycle_and_starts_again_from_a_different_day(tmp_path, monkeypatch, no_telegram):
+    """Each cycle of Python's reaches Rust with its own answers; after a day that came out different, Rust has Python's
+    accounts and memory again, as they were before the new day's first cycle."""
     from paper_trading import rust_paper
     _fake_botcore(tmp_path, monkeypatch, """
-accounts = ask({"k": "call", "fn": "db.find", "args": ["paper_accounts", {}, {"_id": 0}, None]})["res"]
-ask({"k": "call", "fn": "db.insert_one", "args": ["paper_signal_logs", {"signal": "SELL", "account_id": accounts[0]["account_id"], "timestamp": header["start"]}]})
-while ask({"k": "next"})["k"] != "end":
-    pass
+emit({"k": "start", "analyzed": header["analyzed"]})
+while True:
+    at = ask({"k": "call", "fn": "clock", "args": ["signals"]})["res"]
+    accounts = ask({"k": "call", "fn": "db.find", "args": ["paper_accounts", {}, {"_id": 0}, None]})["res"]
+    ask({"k": "call", "fn": "db.insert_one", "args": ["paper_signal_logs", {"signal": "SELL", "at": at, "balance": accounts[0]["balance"], "timestamp": header["start"]}]})
+    n = ask({"k": "next"})
+    if n["k"] == "end":
+        break
+    emit({"k": "cycle", "at": n["at"], "analyzed": n.get("analyzed")})
 """)
+    import pandas as pd
     db = DB()
     db.paper_accounts.docs.append({"account_id": "A", "balance": 10.0})
     db.rust_paper_accounts.docs.append({"account_id": "OLD"})
     monitor = Monitor(db)
-    t0 = datetime(2026, 12, 15, 10, tzinfo=timezone.utc).timestamp()
+    monitor._last_analyzed_bar, monitor._executed_at = {}, {}
+    t0 = datetime(2026, 12, 15, 23, 59, 40, tzinfo=timezone.utc).timestamp()
+    times = [t0, t0 + 15, t0 + 30, t0 + 45]   # the third is the next day's first
+    events = []
 
     async def go():
         shadow = rust_paper.Shadow()
-        shadow.cycle_done(monitor, t0)
-        for k in range(200):
-            await asyncio.sleep(0.05)
-            if shadow.now and db.rust_paper_signal_logs.docs:
+        emit = shadow._emit
+
+        async def spy(e):
+            events.append(e)
+            await emit(e)
+
+        shadow._emit = spy
+        monitor._task = asyncio.current_task()
+        for k, t in enumerate(times):
+            await shadow.cycle_start(monitor, t)
+            shadow.seen(("clock", "signals"), datetime.fromtimestamp(t + 5, timezone.utc))
+            db.paper_accounts.docs[0]["balance"] += 1   # Python's cycle
+            monitor._last_analyzed_bar["A", "S", "EURUSD"] = pd.Timestamp("2026-12-16") + pd.Timedelta(minutes=k)
+            shadow.cycle_done(t)
+        for _ in range(200):
+            await asyncio.sleep(0.02)
+            if len(db.rust_paper_signal_logs.docs) == len(times):
                 break
-        shadow.cycle_done(monitor, t0 + 15)
-        await asyncio.sleep(0.2)
         monitor._running = False
-        shadow.cycle_done(monitor, t0 + 30)
+        shadow.cycle_done(t0 + 60)
         await asyncio.wait_for(shadow.task, 10)
         return shadow
 
     shadow = asyncio.run(go())
-    assert [a["account_id"] for a in db.rust_paper_accounts.docs] == ["A"]   # Python's accounts, copied
-    check = db.rust_paper_checks.docs[0]
-    assert check["status"] == "different" and check["signals"]["n_rust_only"] == 1, check
-    assert shadow.now == int(t0 + 15) and len(no_telegram) == 1 and "Paper en Rust" in no_telegram[0]
+    us = lambda t: int(t) * 10**6
+    logs = db.rust_paper_signal_logs.docs
+    assert [d["at"] for d in logs] == [us(t + 5) for t in times]                  # each decided at Python's instant
+    assert [d["balance"] for d in logs] == [10.0, 10.0, 12.0, 12.0]               # the copy before cycles 1 and 3
+    assert events[0] == {"k": "start", "analyzed": []}
+    assert [(e["at"], e["analyzed"]) for e in events[1:]] == [
+        (us(times[1]), None), (us(times[2]), [["A", "S", "EURUSD", int(pd.Timestamp("2026-12-16 00:01").timestamp())]]),
+        (us(times[3]), None)]
+    checks = db.rust_paper_checks.docs
+    assert [c["status"] for c in checks] == ["different", "identical"], checks     # Rust's logs all carry the first day
+    assert checks[0]["signals"]["n_rust_only"] == 2 and checks[0]["until"] == checks[1]["since"] == rust_paper._iso(times[2])
+    assert len(no_telegram) == 2 and "Paper en Rust" in no_telegram[0] and shadow.halted_until == 0.0
+
+
+def test_paper_shadow_halts_once_when_botcore_fails_or_falls_behind(tmp_path, monkeypatch, no_telegram):
+    from paper_trading import rust_paper
+    _fake_botcore(tmp_path, monkeypatch, """
+if header["poll"] == 15:
+    print("boom", file=sys.stderr); sys.exit(1)
+import time
+time.sleep(60)
+""")
+    monkeypatch.setattr(rust_paper, "MAX_LATE", 3)
+    t0 = datetime(2026, 12, 15, 10, tzinfo=timezone.utc).timestamp()
+
+    async def go(poll):
+        shadow, monitor = rust_paper.Shadow(), Monitor(DB())
+        monitor._last_analyzed_bar, monitor._executed_at, monitor._task, monitor.POLL_INTERVAL = {}, {}, None, poll
+        await shadow.cycle_start(monitor, t0)
+        shadow.cycle_done(t0)
+        while shadow.pipe is None:
+            await asyncio.sleep(0.02)
+        for k in range(1, 6 if poll == 1 else 1):
+            shadow.cycle_done(t0 + k)
+        await asyncio.wait_for(shadow.task, 20)
+        ended = shadow.task
+        await shadow.cycle_start(monitor, t0 + 9)   # halted: no new run, no second message
+        assert shadow.task is ended and shadow.halted_until > 0
+        return monitor._db.rust_paper_checks.docs
+
+    (failed,), (late,) = asyncio.run(go(15)), asyncio.run(go(1))
+    assert failed["status"] == late["status"] == "error" and failed["error"] == "boom"
+    assert "cycles behind Python" in late["error"] and len(no_telegram) == 2
+
+
+def test_paper_notes_only_the_monitors_own_questions():
+    from paper_trading.rust_paper import Shadow
+
+    async def go():
+        s = Shadow()
+        s.monitor, s.task = Monitor(DB()), asyncio.create_task(asyncio.sleep(10))
+        s.monitor._task = asyncio.current_task()
+        s.seen(("symbol_info_tick", "EURUSD"), 1)
+
+        async def api():
+            s.seen(("symbol_info_tick", "EURUSD"), 2)
+
+        await asyncio.create_task(api())
+        s.task.cancel()
+        return s.noted
+
+    assert asyncio.run(go()) == {("symbol_info_tick", "EURUSD"): [1]}
 
 
 # ── live ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -360,18 +463,20 @@ def test_shadows_stay_halted_after_a_failure(monkeypatch):
     from trading import rust_live
     runs = []
 
-    async def failing(self):
-        runs.append(type(self).__module__)
+    async def failing(self, *a):
+        runs.append(type(self).__module__)   # the Rust side fails at once
         raise RuntimeError("botcore: a divergence")
 
     monkeypatch.setattr(rust_live.Shadow, "_runs", failing)
-    monkeypatch.setattr(rust_paper.Shadow, "_runs", failing)
+    monkeypatch.setattr(rust_paper.Shadow, "_restore", failing)
 
     async def go():
-        live, paper = rust_live.Shadow(), rust_paper.Shadow()
+        live, paper, monitor = rust_live.Shadow(), rust_paper.Shadow(), Monitor(DB())
+        monitor._last_analyzed_bar, monitor._executed_at, monitor._task = {}, {}, None
         for k in range(3):   # three cycles: one run each, then nothing (no message a minute)
             live.cycle_done(object(), k)
-            paper.cycle_done(Monitor(DB()), k)
+            await paper.cycle_start(monitor, k)
+            paper.cycle_done(k)
             await asyncio.sleep(0.05)
         await live.stop()   # live stopped and started again: a new run
         live.cycle_done(object(), 9)
@@ -387,7 +492,10 @@ def test_hooks_are_wired():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     read = lambda p: open(os.path.join(root, p), encoding="utf-8").read()
     pm, lte, dc = read("paper_trading/paper_monitor.py"), read("trading/live_trading_engine.py"), read("trading/daily_check.py")
-    assert "rust_shadow.cycle_done(self, started)" in pm and pm.count("_rust_seen(") == 3
+    assert "rust_shadow.cycle_start(self, started)" in pm and "rust_shadow.cycle_done(started)" in pm
+    for step in ("signals", "news", "scan", "gates", "position", "followed", "excursions"):   # paper_loop.rs's clock steps
+        assert f'_clock("{step}"' in pm, step
+    assert '("clock", "opened", account_id, symbol)' in pm and pm.count("_rust_seen(") == 8
     assert "rust_shadow.cycle_done(self, started)" in lte and "rust_shadow.seen(" in lte and "_start_args" in lte
     assert re.search(r"daily_check_rust\.check\(db, doc", dc)
 

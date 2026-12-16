@@ -571,8 +571,9 @@ class PaperTradingEngine:
         ticket:        int,
         current_price: float,
         account_id:    str = "",
+        now:           Optional[datetime] = None,
     ) -> None:
-        """Update unrealized P&L for an open position (called every 15s)."""
+        """Update unrealized P&L for an open position (called every 15s), as of `now` (the monitor's check)."""
         if db is None:
             return
 
@@ -588,11 +589,12 @@ class PaperTradingEngine:
         volume = pos["volume"]
         symbol = pos["symbol"]
 
-        upnl   = round(_calc_profit(entry, current_price, action, volume, symbol) + _position_swap(pos, datetime.now(timezone.utc)), 2)
+        now    = now or datetime.now(timezone.utc)
+        upnl   = round(_calc_profit(entry, current_price, action, volume, symbol) + _position_swap(pos, now), 2)
         await db[self.COL_POSITIONS].update_one(
             query,
             {"$set": {"unrealized_pnl": upnl, "current_price": current_price,
-                      "checked_at": datetime.now(timezone.utc).isoformat()}},
+                      "checked_at": now.isoformat()}},
         )
 
     async def move_stop(self, db, ticket: int, stop: float, account_id: str = "") -> None:

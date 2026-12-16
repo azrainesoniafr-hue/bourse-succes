@@ -1,21 +1,26 @@
 """The paper monitor's loop again in Rust, as a shadow (owner 2026-12-15: "lance tout").
 
 botcore paper-loop (rust/src/paper_loop.rs, identical to _loop on recorded tapes) runs in pipe mode
-(trading/rust_pipe.py) one cycle after each of Python's, at that cycle's time, on its own copy of the paper accounts:
-every collection it reads or writes is the paper one prefixed "rust_" (executed_trades, live's, is read as is). It
-sees the bars and ticks Python's cycle just read (no second bridge call when they are fresh), asks the bridge itself
-only for what Python did not ask, sends no Telegram message and no trade analysis, and does not keep its HOLD logs.
+(trading/rust_pipe.py) each of Python's cycles again, on its own copy of the paper accounts: every collection it reads
+or writes is the paper one prefixed "rust_" (executed_trades, live's, is read as is). What Python got and read during
+the cycle is noted and given back in the same order: bars, ticks, accounts' settings, calendar, sentiment, and the
+clock at each decision (paper_monitor._clock). Until 2026-12-16 Rust dated the cycle at its start, 20 to 50 s before
+Python's decisions, and scanned in other cycles: other bars, other trades. Rust asks the bridge itself only for what
+Python did not ask ("own_questions": 0 when both do the same), sends no Telegram message and no trade analysis, and
+does not keep its HOLD logs.
 
-Each UTC day the run ends at the first cycle of the next day: Rust's day is held against Python's (trades opened and
-closed, P&L, BUY/SELL signals), the verdict goes to run_state CHECK_KEY, rust_paper_checks and Telegram, and Rust's
-accounts and open positions are copied from Python's again, so each day starts from the same state.
+Before the first cycle of a backend start and of each UTC day, Python's accounts, open positions and memory are copied
+(snapshot). At the first cycle of each day, Rust's day is held against Python's (trades opened and closed, P&L, BUY/SELL
+signals); the verdict goes to run_state CHECK_KEY, rust_paper_checks and Telegram. When it is different, Rust goes on from
+the copy (only its strategies' daily caps stay its own), so that one difference does not spoil the days after.
 
-run_state ENGINE_KEY {"mode"}: "shadow" (default) or "python" (no Rust). Read at each daily start.
+run_state ENGINE_KEY {"mode"}: "shadow" (default) or "python" (no Rust). Read when a run starts.
 """
 import asyncio
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
 
 import aiohttp
 from bson import ObjectId
@@ -35,10 +40,11 @@ MODES = ("python", "shadow")
 PREFIX = "rust_"
 REAL = {"executed_trades"}                                       # live's orders: read where Python reads them
 COPIED = ("paper_accounts", "paper_positions", "paper_momentum_rebalance")   # Python's state, each day
-RATES_FRESH = 60      # seconds: Python's bars of this cycle
-TICK_FRESH = 10
+MONEY = ("balance", "equity")   # an account's fields Rust computes; the others are Python's, changed in the app
+MAX_LATE = 40         # cycles: each holds its bars in memory, about 20 MB with a signal scan
+NOTHING = object()    # Python did not ask this in the cycle
 LISTED = 15
-FF_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def _oid(q: Dict[str, Any]) -> Dict[str, Any]:
@@ -112,6 +118,11 @@ def telegram_text(c: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _us(t) -> int:
+    """An aware datetime as epoch microseconds, exactly."""
+    return (t - _EPOCH) // timedelta(microseconds=1)
+
+
 def _next_day() -> float:
     return time.time() - time.time() % 86_400 + 86_400 + 60
 
@@ -121,32 +132,57 @@ class Shadow:
         self.monitor = None
         self.task: Optional[asyncio.Task] = None
         self.pipe: Optional[Pipe] = None
-        self.seen_answers: Dict[tuple, Tuple[float, Any]] = {}
-        self.cycle = asyncio.Event()
-        self.latest = 0
-        self.now = 0
-        self.day = ""
-        self.telegrams = 0
+        self.snapshot: Optional[Dict[str, Any]] = None   # Python's state before the first cycle of `day`
+        self.noted: Dict[tuple, List[Any]] = {}          # Python's cycle in progress
+        self.cycles: asyncio.Queue = asyncio.Queue()     # its finished cycles: (start, what it noted)
+        self.now = 0.0                                   # the cycle Rust is in
+        self.answers: Dict[tuple, List[Any]] = {}        # and what it has not asked yet of it
+        self.since = ""                                  # start of the period to compare, "" once compared
+        self.late = ""
+        self.telegrams = self.own = 0
         self.halted_until = 0.0   # after a failure: no new run (nor message) before the next UTC day
 
-    # ── what paper_monitor calls: never raises, never waits ──────────────────────────────────────────────────────
-    def seen(self, key: tuple, answer: Any) -> None:
-        """An answer Python's cycle got from the bridge: ("copy_rates_from_pos", symbol, tf, start, count) or
-        ("symbol_info_tick", symbol)."""
-        self.seen_answers[key] = (time.monotonic(), answer)
+    # ── what paper_monitor calls ────────────────────────────────────────────────────────────────────────────────
+    def _running(self) -> bool:
+        return self.task is not None and not self.task.done()
 
-    def cycle_done(self, monitor, started: float) -> None:
-        """Python's cycle that started at `started` (epoch seconds) is over: Rust may run the same cycle."""
-        self.monitor = monitor
-        self.latest = int(started)
-        self.cycle.set()
-        if time.time() >= self.halted_until and (self.task is None or self.task.done()):
-            self.task = asyncio.create_task(self._run())
+    async def cycle_start(self, monitor, started: float) -> None:
+        """Python's cycle of `started` (epoch seconds) begins: a run starts with it when there is none, and the first
+        of a UTC day is a state to start from again."""
+        running, db = self._running(), monitor._db
+        if running and self.snapshot and self.snapshot["day"] == _day(started):
+            return
+        if not running and (db is None or time.time() < self.halted_until
+                            or await engine_mode(db, ENGINE_KEY, default="shadow", modes=MODES) == "python"):
+            return
+        self.snapshot = None
+        self.snapshot = {"day": _day(started), "docs": {c: await db[c].find({}).to_list(None) for c in COPIED},
+                         "analyzed": [[*k, int(bar.timestamp())] for k, bar in monitor._last_analyzed_bar.items()],
+                         "executed": [[*k, _us(at)] for k, at in monitor._executed_at.items()]}
+        if not running:
+            self.monitor, self.noted, self.cycles, self.late = monitor, {}, asyncio.Queue(), ""
+            self.task = asyncio.create_task(self._run(self.snapshot))
+
+    def seen(self, key: tuple, answer: Any) -> None:
+        """What Python's cycle got or read: ("copy_rates_from_pos", symbol, tf, start, count), ("symbol_info_tick",
+        symbol), ("clock", step...), ("accounts",), ("news",), ("sentiment", symbol, side, strategy). Only from the
+        monitor's own task: the API asks ticks too."""
+        if self._running() and asyncio.current_task() is self.monitor._task:
+            self.noted.setdefault(key, []).append(answer)
+
+    def cycle_done(self, started: float) -> None:
+        """Python's cycle is over: Rust may run it."""
+        if self._running():
+            self.cycles.put_nowait((started, self.noted))
+            if self.cycles.qsize() > MAX_LATE and self.pipe is not None:
+                self.late = f"Rust is more than {MAX_LATE} cycles behind Python"
+                self.pipe.stop()
+        self.noted = {}
 
     async def stop(self) -> None:
         if self.pipe is not None:
             self.pipe.stop()
-        if self.task is not None and not self.task.done():
+        if self._running():
             self.task.cancel()
             try:
                 await self.task
@@ -155,82 +191,98 @@ class Shadow:
         self.task = None
 
     # ── the runs ────────────────────────────────────────────────────────────────────────────────────────────────
-    async def _run(self) -> None:
+    async def _run(self, snapshot: Dict[str, Any]) -> None:
         try:
-            await self._runs()
+            from strategy_validation.forward_test import FORWARD_START
+            from strategy_validation.data_loader import DATA_PATH
+            self.now, self.answers = await self.cycles.get()
+            header = {"start": _iso(self.now), "end": "2100-01-01T00:00:00+00:00", "poll": self.monitor.POLL_INTERVAL,
+                      "forward_start": FORWARD_START, "telegram": True, **await self._restore(snapshot)}
+            self._period()
+            self.pipe = Pipe("paper", ["paper-loop", str(DATA_PATH), str(BACKEND_DIR)], header, self._call, self._emit,
+                             self._next)
+            logger.info(f"[PAPER] Rust shadow running from {header['start']}")
+            failure = await self.pipe.run()
+            failure = self.late or failure
+            if failure:   # a divergence to look at, not a hiccup: again tomorrow, one message a day
+                if self.since:   # stopped inside the cycle of self.now: the ones before it are complete
+                    await self._check(_iso(self.now), failure)
+                logger.error(f"[PAPER] Rust shadow stopped until the next UTC day: {failure}")
+                self.halted_until = _next_day()
         except asyncio.CancelledError:
             raise
         except Exception as e:   # the shadow stops; Python's paper goes on
             self.halted_until = _next_day()
             logger.error(f"[PAPER] Rust shadow failed: {e!r}")
 
-    async def _runs(self) -> None:
-        db = self.monitor._db
-        while self.monitor._running:
-            if await engine_mode(db, ENGINE_KEY, default="shadow", modes=MODES) == "python":
-                return
-            start = self.latest
-            self.cycle.clear()
-            await self._reset(db)
-            self.now, self.day, self.telegrams = start, _day(start), 0
-            from strategy_validation.forward_test import FORWARD_START
-            header = {"start": _iso(start), "end": _iso(start + 3 * 86_400), "poll": self.monitor.POLL_INTERVAL,
-                      "forward_start": FORWARD_START, "telegram": True}
-            from strategy_validation.data_loader import DATA_PATH
-            self.pipe = Pipe("paper", ["paper-loop", str(DATA_PATH), str(BACKEND_DIR)], header, self._call,
-                             self._emit, self._next)
-            logger.info(f"[PAPER] Rust shadow running from {header['start']}")
-            failure = await self.pipe.run()
-            until = _iso(self.now + 1)
-            try:
-                c = await compare(db, _iso(start), until)
-                c["status"] = "error" if failure else verdict(c)
-                if failure:
-                    c["error"] = failure
-                c["telegrams"], c["questions"] = self.telegrams, self.pipe.questions
-                await db[CHECKS].insert_one(dict(c))
-                await run_state.save(db, CHECK_KEY, c)
-                logger.info(f"[PAPER] Rust shadow {c['status']}: {telegram_text(c)}")
-                from trading.daily_check import _telegram
-                await _telegram(telegram_text(c))
-            except Exception as e:
-                logger.error(f"[PAPER] Rust shadow comparison failed: {e!r}")
-            if failure:   # a divergence to look at, not a hiccup: again from tomorrow's copy, one message a day
-                logger.error(f"[PAPER] Rust shadow stopped until the next UTC day: {failure}")
-                self.halted_until = _next_day()
-                return
+    def _period(self) -> None:
+        self.since = _iso(self.now)
+        self.telegrams = self.own = 0
 
-    async def _reset(self, db) -> None:
-        """Rust's accounts and open positions are Python's again."""
-        for c in COPIED:
-            docs = await db[c].find({}).to_list(None)
+    async def _check(self, until: str, failure: Optional[str] = None) -> str:
+        """Rust against Python since the period's start: stored, sent, and the status."""
+        db, status = self.monitor._db, "error"
+        try:
+            c = await compare(db, self.since, until)
+            c["status"] = status = "error" if failure else verdict(c)
+            if failure:
+                c["error"] = failure
+            c["telegrams"], c["questions"], c["own_questions"] = self.telegrams, self.pipe.questions, self.own
+            await db[CHECKS].insert_one(dict(c))
+            await run_state.save(db, CHECK_KEY, c)
+            logger.info(f"[PAPER] Rust shadow {c['status']}: {telegram_text(c)}")
+            from trading.daily_check import _telegram
+            await _telegram(telegram_text(c))
+        except Exception as e:
+            logger.error(f"[PAPER] Rust shadow comparison failed: {e!r}")
+        self.since = ""
+        return status
+
+    async def _restore(self, snap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Rust's accounts and open positions are the snapshot's; Python's memory then, for botcore (Engine::join)."""
+        db = self.monitor._db
+        if snap is None or snap["day"] != _day(self.now):
+            raise RuntimeError("no copy of Python's state for this day")
+        for c, docs in snap["docs"].items():
             await db[PREFIX + c].delete_many({})
             if docs:
-                await db[PREFIX + c].insert_many(docs)
+                await db[PREFIX + c].insert_many([dict(d) for d in docs])
         if await db[PREFIX + "trade_excursions"].count_documents({}) == 0:   # live trades already measured
             done = await db["trade_excursions"].find({"source": "live"}, {"_id": 0}).to_list(None)
             if done:
                 await db[PREFIX + "trade_excursions"].insert_many(done)
         await db[PREFIX + "paper_signal_logs"].create_index([("timestamp", 1)])
+        return {"analyzed": snap["analyzed"], "executed": snap["executed"]}
 
     async def _next(self) -> Dict[str, Any]:
-        await self.cycle.wait()
-        self.cycle.clear()
-        at = self.latest
-        if not self.monitor._running or _day(at) != self.day or at <= self.now:
-            return {"k": "end"}
-        s, self.now = at - self.now, at
-        return {"k": "sleep", "asked": self.monitor.POLL_INTERVAL, "s": s}
+        before, state = self.now, {}
+        self.now, self.answers = await self.cycles.get()
+        if not self.monitor._running or _day(self.now) != _day(before):
+            same = await self._check(_iso(self.now)) == "identical"
+            if not self.monitor._running:
+                return {"k": "end"}
+            if not same:
+                state = await self._restore(self.snapshot)
+            self._period()
+        return {"k": "sleep", "asked": self.monitor.POLL_INTERVAL, "at": round(self.now * 1e6), **state}
 
     async def _emit(self, event: Dict[str, Any]) -> None:
         if event.get("k") == "telegram":
             self.telegrams += 1   # not sent: Python's is
 
-    def _fresh(self, key: tuple, age: float) -> Optional[Tuple[float, Any]]:
-        hit = self.seen_answers.get(key)
-        return hit if hit and time.monotonic() - hit[0] <= age else None
+    def _take(self, key: tuple) -> Any:
+        """Python's next answer to this question in the cycle, its last one again when Rust asks more often."""
+        left = self.answers.get(key)
+        if not left:
+            return NOTHING
+        return left.pop(0) if len(left) > 1 else left[0]
 
     async def _bridge(self, name: str, *args) -> Any:
+        """What Python got in this cycle, else the bridge's own answer."""
+        got = self._take((name, *args))
+        if got is not NOTHING:
+            return got
+        self.own += 1
         mt5 = getattr(self.monitor._mt5_conn, "mt5", None)
         if mt5 is None:
             return None
@@ -241,14 +293,32 @@ class Shadow:
             logger.debug(f"[PAPER] Rust shadow: {name}{args} failed: {e!r}")
             return None
 
+    async def _accounts(self, col) -> List[Dict[str, Any]]:
+        """Python's accounts as its scan read them, with Rust's own money: one started, stopped or reassigned in the
+        app counts in the same cycle. shortcut: a reset, a manual trade or a manual close in the app is not followed,
+        that day comes out different and the next one starts from a new copy."""
+        mine = {d["account_id"]: d for d in await col.find({}, {"_id": 0}).to_list(None)}
+        python = self._take(("accounts",))
+        if python is NOTHING:
+            return list(mine.values())
+        out = []
+        for p in python:
+            old = mine.get(p["account_id"], {})
+            d = {**p, **{k: old[k] for k in MONEY if k in old}}
+            if d != old:
+                await col.update_one({"account_id": p["account_id"]}, {"$set": d}, upsert=True)
+            out.append(d)
+        return out
+
     async def _call(self, fn: str, a: Any) -> Any:
         db = self.monitor._db
+        if fn == "clock":
+            at = self._take((fn, *a))
+            return None if at is NOTHING else _us(at)
         if fn == "copy_rates_from_pos":
-            hit = self._fresh((fn, *a), RATES_FRESH)
-            return bars(hit[1] if hit else await self._bridge(fn, *a))
+            return bars(await self._bridge(fn, *a))
         if fn == "symbol_info_tick":
-            hit = self._fresh((fn, *a), TICK_FRESH)
-            tick = hit[1] if hit else await self._bridge(fn, *a)
+            tick = await self._bridge(fn, *a)
             if tick is None:
                 return None
             get = lambda k: getattr(tick, k, None) if not isinstance(tick, dict) else tick.get(k)
@@ -257,6 +327,8 @@ class Shadow:
             c = a[0] if a[0] in REAL else PREFIX + a[0]
             col = db[c]
             try:
+                if fn == "db.find" and a[0] == "paper_accounts":
+                    return await self._accounts(col)
                 if fn == "db.find":
                     cursor = col.find(a[1], a[2])
                     if a[3]:
@@ -288,11 +360,11 @@ class Shadow:
                     return [d async for d in col.aggregate(a[1])]
             except Exception as e:
                 return {"raise": repr(e)}
-        if fn == "http.get":   # the calendar Python's cycle already has: no second download
-            cache = getattr(self.monitor, "_news_cache", None) or {}
-            if a[0] == FF_URL and cache.get("fetched_at"):
-                return {"status": 200, "json": cache.get("events", [])}
-            return {"status": 429, "text": "shadow: no calendar from Python yet"} if a[0] == FF_URL else {"raise": "shadow"}
+        if fn == "http.get":   # the calendar as Python's scan left it: no second download
+            news = self._take(("news",))
+            if news is NOTHING or news.get("fetched_at", 0) <= news.get("retry_after", 0):   # Python's download failed
+                return {"status": 429, "text": "shadow"}
+            return {"status": 200, "json": news["events"]}
         if fn == "http.post":   # the MT5 deals of a live order (read-only)
             try:
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
@@ -304,6 +376,9 @@ class Shadow:
             except Exception as e:
                 return {"raise": repr(e)}
         if fn == "sentiment":
+            got = self._take((fn, *a))
+            if got is not NOTHING:
+                return got
             try:
                 from sentiment_filter import get_sentiment_filter
                 return await get_sentiment_filter().evaluate(symbol=a[0], direction=a[1], strategy_name=a[2])
