@@ -11,6 +11,7 @@ pub mod choon_scalp;
 pub mod ema_pullback;
 pub mod ichimoku_xau_h1;
 pub mod ict_killzone_judas;
+pub mod intraday_momentum;
 pub mod juan_swing_fib;
 pub mod killzone_ob;
 pub mod lab;
@@ -344,6 +345,9 @@ pub fn create(name: &str, symbol: &str) -> Option<Box<dyn Strategy>> {
         "SMC_ICT_BEST" | "BOLLINGER_REVERSION_EDGE" => Some(Box::new(smc_ict::SmcIct::new(symbol, 50.0))),
         "TRADING_SASHA" | "Swing" | "PriceAction" => Some(Box::new(trading_sasha::TradingSasha::new(symbol))),
         "TREND_BREAKOUT_D1" => Some(Box::new(trend_breakout_d1::TrendBreakoutD1::default())),
+        // research 2026-12-17 (research/web_sweep_2026_12_17/PLAN.md), Rust only
+        "INTRADAY_MOMENTUM" => Some(Box::new(intraday_momentum::IntradayMomentum::new(false))),
+        "INTRADAY_MOMENTUM_NOWED" => Some(Box::new(intraday_momentum::IntradayMomentum::new(true))),
         "TRIPLE_RSI_MEAN_REVERSION" | "TRIPLE_RSI" => Some(Box::new(triple_rsi::TripleRsi::default())),
         "VolumeProfile_FTMO" | "VOLUME_PROFILE" | "VOLUME_PROFILE_FTMO" => {
             Some(Box::new(volume_profile::VolumeProfile::new(symbol)))

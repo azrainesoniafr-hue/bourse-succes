@@ -99,8 +99,9 @@ THRESHOLD_DEFLATED_SHARPE = 0.95  # survives every trial made on these markets
 # + 594 the same day (research/repo_strategies/PLAN_ALL.md): 33 tqsdk, je-suis-tm and vn.py rules x 18 symbols.
 # + 57 on 2026-12-07 (research/repo_strategies/PLAN_FREQTRADE.md): freqtrade-strategies on BTCUSD.
 # + 580 on 2026-12-09 (research/repo_strategies/PLAN_REPOS3.md): 58 crypto-bot rules on BTCUSD, 29 x 18 symbols.
+# + 6 on 2026-12-17 (research/web_sweep_2026_12_17/PLAN.md): intraday momentum on USOIL, UKOIL (x2), XAGUSD, BTCUSD.
 # The strategy lab's trials are counted from its registry (owner, 2026-12-01): no need to add them here.
-RESEARCH_TRIALS = 33_100
+RESEARCH_TRIALS = 33_106
 
 
 def validation_trials() -> int:
