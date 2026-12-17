@@ -1,0 +1,38 @@
+scenario pairs >=30 tr   trades  mean R   R>0  t>=2  t>=3  t>=4  max t max DSR bt ok  appr
+base       396     234   136391  -0.100    34     1     0     0   2.06  0.0264     0     0
+real       396     259   176478  -0.088    45     1     0     0   2.08  0.0279     0     0
+zero       396     271   229816  -0.008   115     4     0     0   2.95  0.0459     0     0
+
+Best 12 pairs by t at real costs (>= 30 trades): trades, mean R, t  base -> real -> zero, DSR real
+  EMA_PULLBACK             XAUUSD      80 +0.390 t 2.06 -> 80 +0.393 t 2.08 -> 80 +0.407 t 2.13   DSR 0.0279 ftmo 0.5
+  SMC_ICT_LIQUIDITY        US100.cash  1368 +0.046 t 1.13 -> 1530 +0.078 t 1.88 -> 1726 +0.128 t 2.95   DSR 0.0085 ftmo None
+  SMC_ICT_BEST             US100.cash  1349 +0.043 t 1.03 -> 1510 +0.073 t 1.77 -> 1706 +0.122 t 2.81   DSR 0.0088 ftmo None
+  TJR_STRATEGY             USOIL.cash  48 +0.021 t 0.09 -> 198 +0.195 t 1.45 -> 268 +0.189 t 1.45   DSR 0.0012 ftmo 0.25
+  ORB_LONDON_OPEN          GBPUSD      70 +0.149 t 1.23 -> 70 +0.175 t 1.42 -> 70 +0.248 t 1.95   DSR 0.0010 ftmo 1.0
+  KILLZONE_OB              AUDUSD      43 +0.291 t 1.15 -> 43 +0.327 t 1.27 -> 43 +0.407 t 1.49   DSR 0.0006 ftmo 1.0
+  KILLZONE_OB              EURJPY      24 +0.430 t 1.20 -> 46 +0.302 t 1.19 -> 46 +0.482 t 1.75   DSR 0.0004 ftmo 0.5
+  SILVER_BULLET            EURJPY      1 -1.010 t 0.00 -> 39 +0.384 t 1.05 -> 39 +0.693 t 1.65   DSR 0.0001 ftmo 0.5
+  RSI_STRATEGY             US100.cash  817 +0.022 t 0.42 -> 817 +0.046 t 0.87 -> 817 +0.079 t 1.43   DSR 0.0001 ftmo None
+  JUAN_SWING_FIB           AUDJPY      179 +0.126 t 0.75 -> 197 +0.148 t 0.81 -> 248 +0.169 t 0.66   DSR 0.0000 ftmo 0.25
+  TRADING_SASHA            USDCAD      143 +0.099 t 0.78 -> 144 +0.101 t 0.78 -> 145 +0.210 t 1.53   DSR 0.0001 ftmo 0.25
+  ASIAN_RANGE              XAUUSD      107 +0.098 t 0.60 -> 108 +0.127 t 0.77 -> 107 +0.115 t 0.69   DSR 0.0001 ftmo 0.25
+
+Mean R a trade by symbol (trade-weighted, pairs >= 30 trades): base / real / zero
+  AUDJPY      -0.100  -0.102  +0.006
+  AUDUSD      -0.142  -0.112  -0.042
+  BTCUSD      -0.094  -0.101  -0.031
+  EURJPY      -0.099  -0.105  +0.011
+  EURUSD      -0.120  -0.074  -0.026
+  GBPJPY      -0.056  -0.085  +0.025
+  GBPUSD      -0.117  -0.087  -0.017
+  NZDUSD      -0.176  -0.135  -0.050
+  UKOIL.cash  -0.245  -0.111  -0.032
+  US100.cash  -0.044  -0.016  +0.054
+  US30.cash   -0.070  -0.047  +0.010
+  US500.cash  -0.069  -0.055  +0.035
+  USDCAD      -0.143  -0.127  -0.038
+  USDCHF      -0.164  -0.158  -0.055
+  USDJPY      -0.068  -0.072  +0.003
+  USOIL.cash  -0.153  -0.109  -0.008
+  XAGUSD      -0.098  -0.121  -0.009
+  XAUUSD      -0.075  -0.070  -0.013

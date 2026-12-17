@@ -1,0 +1,46 @@
+diff --git a/rust/src/costs.rs b/b/rust/src/costs.rs
+index 8b5df25..e690477 100644
+--- a/rust/src/costs.rs
++++ b/b/rust/src/costs.rs
+@@ -21,10 +21,18 @@ const fn ex(spread_pips: f64, slippage_pips: f64, pip_size: f64, pip_value_per_l
+     Execution { spread_pips, slippage_pips, pip_size, pip_value_per_lot }
+ }
+ 
++fn knob(name: &str) -> Option<String> { std::env::var(name).ok() }
++fn slip_factor() -> f64 { static F: std::sync::OnceLock<f64> = std::sync::OnceLock::new(); *F.get_or_init(|| knob("RECOST_SLIP").map_or(1.0, |v| v.parse().unwrap())) }
++fn flat_factor() -> f64 { static F: std::sync::OnceLock<f64> = std::sync::OnceLock::new(); *F.get_or_init(|| knob("RECOST_FLAT").map_or(1.0, |v| v.parse().unwrap())) }
++
+ pub const DEFAULT_EXECUTION: Execution = ex(1.5, 0.5, 0.0001, 10.0);
+ 
+ /// `SYMBOL_EXECUTION`, or None for a symbol it lacks.
+ pub fn symbol_execution(symbol: &str) -> Option<Execution> {
++    base_execution(symbol).map(|e| Execution { spread_pips: e.spread_pips * flat_factor(), slippage_pips: e.slippage_pips * slip_factor(), ..e })
++}
++
++fn base_execution(symbol: &str) -> Option<Execution> {
+     Some(match symbol {
+         "EURUSD" => ex(0.3, 0.3, 0.0001, 10.0),
+         "GBPUSD" => ex(0.5, 0.3, 0.0001, 10.0),
+@@ -57,6 +65,13 @@ const BTC_COMMISSION_RATE: f64 = 0.00065;
+ 
+ /// `commission_per_lot`: round trip in dollars.
+ pub fn commission_per_lot(symbol: &str, price: f64) -> f64 {
++    match knob("RECOST_COMM").as_deref() {
++        Some("zero") => return 0.0,
++        // measured on the account's deals to 2026-12-17: forex 2.50 a side, gold 3.00, oil and indices 0, BTC 0.0327 %
++        Some("real") if symbol.contains("OIL") => return 0.0,
++        Some("real") if symbol.len() == 6 && !symbol.starts_with('X') && !symbol.starts_with("BTC") => return 5.0,
++        _ => {}
++    }
+     if price > 0.0 && symbol.to_uppercase().starts_with("BTC") {
+         return price * BTC_COMMISSION_RATE;
+     }
+@@ -74,7 +89,7 @@ pub struct CostData {
+ 
+ impl CostData {
+     pub fn load(backend_dir: &Path) -> Result<CostData, String> {
+-        let spread_path = backend_dir.join("backtesting").join("spread_by_hour.json");
++        let spread_path = knob("RECOST_SPREAD_JSON").map_or_else(|| backend_dir.join("backtesting").join("spread_by_hour.json"), std::path::PathBuf::from);
+         let text = std::fs::read_to_string(&spread_path).map_err(|e| format!("{}: {e}", spread_path.display()))?;
+         let spread_by_hour: HashMap<String, Vec<f64>> =
+             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", spread_path.display()))?;
