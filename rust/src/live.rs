@@ -1041,9 +1041,17 @@ impl<'c> Engine<'c> {
             let reason = format!("Validation gate check failed for {} on {symbol}: {}", slot.name, err.as_str().unwrap());
             return self.refuse(symbol, slot, signal, reason);
         }
-        if !approved.as_bool().ok_or(format!("is_strategy_approved answered {approved}"))? && !(self.dry_run && self.armed) {
+        // `approved_risk_pct` since 2026-12-17: the risk % the pair was approved at, null when not approved; the
+        // tapes recorded before answer a bool (an approval then was at live's 1 %)
+        let approved_pct = match &approved {
+            Value::Null => None,
+            Value::Bool(b) => b.then_some(RISK_NORMAL_PCT),
+            v => Some(v.as_f64().ok_or(format!("is_strategy_approved answered {v}"))?),
+        };
+        if approved_pct.is_none() && !(self.dry_run && self.armed) {
             return self.refuse(symbol, slot, signal, format!("Strategy {} not validated for {symbol}", slot.name));
         }
+        let risk_scale = approved_pct.map_or(1.0, |pct| pct / RISK_NORMAL_PCT);
         let entry = signal.entry.expect("a BUY or SELL quotes its entry");
         if !paper::validate_signal(value, signal.confidence, entry, signal.stop_loss, signal.take_profit) {
             let mut reason = "Validation failed".to_string();
@@ -1088,7 +1096,7 @@ impl<'c> Engine<'c> {
         }
         let multiplier = sentiment["volume_multiplier"].as_f64().ok_or("volume_multiplier")?;
 
-        let result = self.execute_signal(symbol, &slot.name, signal, h4, multiplier)?;
+        let result = self.execute_signal(symbol, &slot.name, signal, h4, multiplier, risk_scale)?;
         if !result.success {
             return self.refuse(symbol, slot, signal, result.error.unwrap_or_default());
         }
@@ -1440,14 +1448,14 @@ impl<'c> Engine<'c> {
     }
 
     /// `calculate_position_size`.
-    fn position_size(&mut self, symbol: &str, sl_distance: f64, h4: Option<&Frame>, price: f64) -> R<f64> {
+    fn position_size(&mut self, symbol: &str, sl_distance: f64, h4: Option<&Frame>, price: f64, risk_scale: f64) -> R<f64> {
         // _get_adaptive_risk
         let (risk_pct, balance) = match self.account()? {
             None => (0.0, 0.0),
             Some((balance, _, login)) => {
                 self.sync_account(login);
                 let pct = if balance < self.rules.initial_capital { RISK_DRAWDOWN_PCT } else { RISK_NORMAL_PCT };
-                (pyfloat::min(pct, MAX_RISK_PCT), balance)
+                (pyfloat::min(pct, MAX_RISK_PCT) * risk_scale, balance)
             }
         };
         if balance <= 0.0 || !sl_distance.is_finite() || sl_distance <= 0.0 {
@@ -1503,7 +1511,7 @@ impl<'c> Engine<'c> {
 
     // ── TradeExecutor, MT5OrderExecutor ─────────────────────────────────────────────────────────────────────────
 
-    fn execute_signal(&mut self, symbol: &str, strategy: &str, signal: &Signal, h4: Option<&Frame>, multiplier: f64) -> R<OrderResult> {
+    fn execute_signal(&mut self, symbol: &str, strategy: &str, signal: &Signal, h4: Option<&Frame>, multiplier: f64, risk_scale: f64) -> R<OrderResult> {
         let refused = |error: String| OrderResult {
             success: false,
             error: Some(error),
@@ -1548,7 +1556,7 @@ impl<'c> Engine<'c> {
                 MAX_COST_SHARE_OF_STOP * 100.0
             )));
         }
-        let mut volume = self.position_size(symbol, sl_distance, h4, market)?;
+        let mut volume = self.position_size(symbol, sl_distance, h4, market, risk_scale)?;
         if volume <= 0.0 {
             return Ok(refused(format!("Refused {symbol}: risk cap exceeded at minimum lot")));
         }

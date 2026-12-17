@@ -159,11 +159,14 @@ export default function ValidationChart({ chartData, loading = false }) {
             : `${chartData.forward.verdict ?? "—"} at ${chartData.forward.decided_at_trade ?? chartData.forward.trades}`}
           good={!chartData.forward || chartData.forward.verdict === "waiting" ? undefined : chartData.forward.passed === true}
         />
+        {/* since 2026-12-17 the Monte Carlo tries 1 %, 0.5 %, 0.25 % a trade: shown at the risk kept (live trades the
+            pair at it), or at the last one tried when none passes; a record from before tried 1 % only */}
         <MetricBox
-          label="FTMO loss from start, p99"
+          label={`FTMO loss from start, p99 · ${chartData.ftmo_risk_pct != null ? `passes at ${chartData.ftmo_risk_pct} % risk`
+            : "fails at every risk tried"}`}
           value={fmt(chartData.ftmo_risk_paths?.loss_from_start_pct?.p99, 1)}
           unit="%"
-          good={Number(chartData.ftmo_risk_paths?.loss_from_start_pct?.p99 ?? 100) < 8}
+          good={chartData.ftmo_risk_pct != null}
         />
         <MetricBox
           label="Deflated Sharpe"

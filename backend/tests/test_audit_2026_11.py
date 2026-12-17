@@ -559,7 +559,7 @@ def test_validation_gate_lets_an_unvalidated_strategy_through_on_demo_only(armin
         return []
 
     async def not_approved(name, symbol):
-        return False
+        return None
 
     async def log_signal(symbol, strategy, signal, executed, reason):
         logged.append(reason)
@@ -567,7 +567,7 @@ def test_validation_gate_lets_an_unvalidated_strategy_through_on_demo_only(armin
     engine._processed_signals = set()
     engine.position_manager = SimpleNamespace(get_open_positions=positions)
     engine.economic_calendar = SimpleNamespace(can_trade_now=lambda symbol: (True, "ok"))
-    engine.validation_repo = SimpleNamespace(is_strategy_approved=not_approved)
+    engine.validation_repo = SimpleNamespace(approved_risk_pct=not_approved)
     engine._log_signal = log_signal
     # validate_signal refuses, so the run stops right after the gate
     strategy = SimpleNamespace(get_name=lambda: "RSI", validate_signal=lambda signal: False, min_confidence=0)
@@ -1430,6 +1430,8 @@ def test_approval_is_found_under_its_alias():
     class Coll:
         async def find_one(self, query, projection=None, sort=None):
             names = query["strategy_name"]["$in"]
+            if "TREND_RSI_PULLBACK" in names:   # approved since 2026-12-17: at the risk its FTMO check passed
+                return {"tests": {"approved": True}, "ftmo_risk_pct": 0.25}
             return {"tests": {"approved": True}} if "RSI_STRATEGY" in names else None
 
     repo = ValidationRepository.__new__(ValidationRepository)
@@ -1438,6 +1440,9 @@ def test_approval_is_found_under_its_alias():
     assert asyncio.run(repo.is_strategy_approved("RSI", "EURUSD")) is True
     assert asyncio.run(repo.is_strategy_approved("RSI_STRATEGY", "EURUSD")) is True
     assert asyncio.run(repo.is_strategy_approved("TJR", "EURUSD")) is False
+    assert asyncio.run(repo.approved_risk_pct("RSI", "EURUSD")) == 1.0             # approved before 2026-12-17: 1 %
+    assert asyncio.run(repo.approved_risk_pct("TREND_RSI_PULLBACK", "EURUSD")) == 0.25
+    assert asyncio.run(repo.approved_risk_pct("TJR", "EURUSD")) is None
 
 
 def test_synthetic_walk_forward_is_refused():
@@ -2504,6 +2509,16 @@ def test_live_size_rounds_down(risk):
     assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0510)) == pytest.approx(0.01)
 
 
+def test_approved_risk_scales_the_lot_and_its_cap(risk):
+    # owner 2026-12-17: a pair approved at 0.5 % or 0.25 % is sized there; 100 pips = $1000 a lot plus the round-trip
+    # commission on 10k: $100, $50, $25 of risk give 0.0995, 0.0497, 0.0249 lot, rounded down
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0100)) == pytest.approx(0.09)
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0100, risk_scale=0.5)) == pytest.approx(0.04)
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0100, risk_scale=0.25)) == pytest.approx(0.02)
+    # 0.01 lot with a 510 pip stop risks 0.51 %: fine at 1 %, refused at 0.5 %
+    assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.0510, risk_scale=0.5)) == 0.0
+
+
 def test_minimum_lot_just_above_the_cap_is_refused(risk):
     # 0.01 lot with a 1020 pip stop risks 1.02 %: the old 5 % tolerance let it through
     assert run(risk(account=ACCOUNT).calculate_position_size("EURUSD", 0.1020)) == 0.0
@@ -2524,15 +2539,16 @@ def _executor_distance(tick):
     async def symbol_info_tick(symbol):
         return tick
 
-    async def sizing(symbol, stop_loss_distance, df_h4=None, price=0.0):
+    async def sizing(symbol, stop_loss_distance, df_h4=None, price=0.0, risk_scale=1.0):
         assert price == tick.ask  # Bitcoin's commission is a share of it
+        assert risk_scale == 0.5  # the pair's approved risk reaches the sizing
         seen.append(stop_loss_distance)
         return 0.1
 
     fake.symbol_info_tick = symbol_info_tick
     signal = SimpleNamespace(signal="BUY", entry_price=1.10, stop_loss=1.09, take_profit=1.12, confidence=80)
     ex = TradeExecutor(executor(fake, dry_run=False), None, risk_manager=SimpleNamespace(calculate_position_size=sizing))
-    return seen, fake.sent, run(ex.execute_signal("EURUSD", "T", signal))
+    return seen, fake.sent, run(ex.execute_signal("EURUSD", "T", signal, risk_scale=0.5))
 
 
 def test_live_size_uses_the_market_when_it_is_further_from_the_stop():
@@ -3255,6 +3271,35 @@ def test_approval_needs_every_control_and_shuffles_prices_only_for_a_pair_nothin
     assert not run_with(passing, 0.01)["approved"]          # gains on shuffled prices: something looks ahead
     assert run_with(passing, None)["shuffled_prices_p_value"] is None
     assert not run_with(passing, None)["approved"]          # not run: not approved
+
+
+def test_ftmo_criteria_try_lower_risks_and_keep_the_first_that_passes():
+    # owner 2026-12-17 (A): 1 %, then 0.5 %, then 0.25 % a trade; live trades the pair at the risk kept
+    rng = np.random.default_rng(4)
+    stamp = pd.Timestamp("2024-03-04", tz="UTC")
+    strong = [{"pnl": float(p), "return_pct": float(p) / 100, "lot_size": 0.1, "exit_time": stamp}
+              for p in rng.normal(60, 20, 400)]
+    passing = {"years_positive_share": 1.0, "without_best5_pnl": 1.0, "random_entries_p_value": 0.01,
+               "exits_20pct_positive_share": 1.0}
+
+    def run_with(passes_at):
+        tried = []
+
+        def paths(trades, symbol, risk_pct=1.0):
+            tried.append(risk_pct)
+            ok = risk_pct <= passes_at
+            return {"p_breach": 0.01 if ok else 0.2, "loss_from_start_pct": {"p99": 5.0 if ok else 12.0}}
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(StrategyValidator, "_trade_controls", staticmethod(lambda *a: dict(passing)))
+            mp.setattr(StrategyValidator, "_shuffled_prices", lambda self, *a: 0.5)
+            mp.setattr(StrategyValidator, "_ftmo_paths", staticmethod(paths))
+            res = _validate_with_trades(strong, end="2025-06-01")
+        return res["tests"]["approved"], res["ftmo_risk_pct"], res["ftmo_risk_paths"]["loss_from_start_pct"]["p99"], tried
+
+    assert run_with(1.0) == (True, 1.0, 5.0, [1.0])
+    assert run_with(0.25) == (True, 0.25, 5.0, [1.0, 0.5, 0.25])
+    assert run_with(0.1) == (False, None, 12.0, [1.0, 0.5, 0.25])   # shown at the last risk tried
 
 
 def test_walk_forward_counts_only_the_months_with_two_trades_and_needs_twelve():

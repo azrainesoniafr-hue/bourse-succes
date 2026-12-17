@@ -161,6 +161,10 @@ class ValidationRepository:
                 "monte_carlo":     doc.get("monte_carlo"),
                 "stress_costs":    doc.get("stress_costs"),
                 "ftmo_challenge":  doc.get("ftmo_challenge"),
+                # the page's FTMO and forward boxes read these (they showed "—" before 2026-12-17)
+                "ftmo_risk_paths": doc.get("ftmo_risk_paths"),
+                "ftmo_risk_pct":   doc.get("ftmo_risk_pct"),
+                "forward":         doc.get("forward"),
                 "optimizer":       doc.get("optimizer"),
                 "error":           doc.get("error"),
                 "tests":           doc.get("tests", {}),
@@ -170,15 +174,15 @@ class ValidationRepository:
             logger.error(f"[ValidationRepo] get_chart_data error: {e}")
             return None
 
-    async def is_strategy_approved(
-        self,
-        strategy_name: str,
-        symbol: str,
-    ) -> bool:
-        """
-        Returns True only when the strategy has an explicit approved validation
-        record, unless configuration explicitly allows unvalidated strategies.
-        """
+    async def is_strategy_approved(self, strategy_name: str, symbol: str) -> bool:
+        """True only when the strategy has an explicit approved validation record, unless configuration explicitly
+        allows unvalidated strategies."""
+        return await self.approved_risk_pct(strategy_name, symbol) is not None
+
+    async def approved_risk_pct(self, strategy_name: str, symbol: str) -> Optional[float]:
+        """The risk a trade, in % (live's 1 % scale), at which the pair's latest validation approved it: its FTMO
+        Monte Carlo passed there (validator.FTMO_RISKS_PCT, owner 2026-12-17). None: not approved. A record stored
+        before ftmo_risk_pct, and the allow_unvalidated_strategies override, give live's 1 %."""
         try:
             # Validation saves the UI alias (RSI_STRATEGY), live asks with the
             # registered name (RSI): without this an approval could never be found.
@@ -188,7 +192,7 @@ class ValidationRepository:
             }
             doc = await self.collection.find_one(
                 {"strategy_name": {"$in": sorted(names)}, "symbol": symbol},
-                {"tests.approved": 1, "_id": 0},
+                {"tests.approved": 1, "ftmo_risk_pct": 1, "_id": 0},
                 sort=[("validated_at", -1)],
             )
             if doc is None:
@@ -198,33 +202,34 @@ class ValidationRepository:
                         strategy_name,
                         symbol,
                     )
-                    return True
+                    return 1.0
                 logger.warning(
                     "[ValidationRepo] Missing validation for %s/%s — blocking by default",
                     strategy_name,
                     symbol,
                 )
-                return False
+                return None
 
-            approved = bool(doc.get("tests", {}).get("approved", False))
-            if not approved and self.settings.allow_unvalidated_strategies:
+            if bool(doc.get("tests", {}).get("approved", False)):
+                return float(doc.get("ftmo_risk_pct") or 1.0)
+            if self.settings.allow_unvalidated_strategies:
                 logger.warning(
                     "[ValidationRepo] Validation rejected for %s/%s but override is enabled",
                     strategy_name,
                     symbol,
                 )
-                return True
-            return approved
+                return 1.0
+            return None
         except Exception as e:
-            logger.error(f"[ValidationRepo] is_strategy_approved error: {e}")
+            logger.error(f"[ValidationRepo] approved_risk_pct error: {e}")
             if self.settings.allow_unvalidated_strategies:
                 logger.warning(
                     "[ValidationRepo] Error while checking %s/%s — allowed by config override",
                     strategy_name,
                     symbol,
                 )
-                return True
-            return False
+                return 1.0
+            return None
 
     # ── Admin ────────────────────────────────────────────────────────────────
 

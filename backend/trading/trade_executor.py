@@ -61,6 +61,7 @@ class TradeExecutor:
         signal,
         df_h4: Optional[pd.DataFrame] = None,
         volume_multiplier: float = 1.0,
+        risk_scale: float = 1.0,
     ) -> Dict[str, Any]:
         """
         Execute a trading signal.
@@ -117,6 +118,7 @@ class TradeExecutor:
                     stop_loss_distance=sl_distance,
                     df_h4=df_h4,
                     price=market,
+                    risk_scale=risk_scale,
                 )
             except Exception as e:
                 logger.error(f"Position sizing failed for {symbol}: {e}")

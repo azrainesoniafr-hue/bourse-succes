@@ -391,14 +391,15 @@ def run(out_dir, variant, first, last, symbols, only=None):
             tape.append({"k": "trade", "doc": doc})
 
     class Validations:
-        async def is_strategy_approved(self, name, symbol):
+        async def approved_risk_pct(self, name, symbol):   # the edge keeps its name: older tapes answer a bool
             u = draw("val")
             if u < 0.02:
                 edge("is_strategy_approved", [name, symbol], {"error": "validation db down"})
                 raise RuntimeError("validation db down")
-            ok = zlib.crc32(f"{name}|{symbol}".encode()) % 3 == 0
-            edge("is_strategy_approved", [name, symbol], ok)
-            return ok
+            crc = zlib.crc32(f"{name}|{symbol}".encode())
+            pct = (1.0, 0.5, 0.25)[crc // 3 % 3] if crc % 3 == 0 else None   # approved at the risk its FTMO check passed
+            edge("is_strategy_approved", [name, symbol], pct)
+            return pct
 
     class Sentiment:
         async def evaluate(self, symbol, direction, strategy_name):

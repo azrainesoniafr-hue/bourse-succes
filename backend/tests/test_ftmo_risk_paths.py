@@ -58,4 +58,7 @@ def test_validator_feeds_r_at_the_first_stop_by_ftmo_day(monkeypatch):
     # 00:30 server is 23:30 the day before on FTMO's clock (CE(S)T = server - 1 h)
     assert [[round(r, 9) for r in day] for day in seen["day_r"]] == [[-1.0, 2.0], [0.5]]
     assert seen["target_pct"] == 10.0 and seen["n_paths"] == v.FTMO_PATHS
+    assert (seen["risk_pct"], seen["drawdown_risk_pct"]) == (1.0, 0.5)   # live's 1 %, 0.5 % below the start
+    v.StrategyValidator._ftmo_paths(trades, "EURUSD", 0.25)
+    assert (seen["risk_pct"], seen["drawdown_risk_pct"]) == (0.25, 0.125)
     assert v.StrategyValidator._ftmo_paths([{"pnl": 1.0}], "EURUSD")["paths"] == 0   # unreadable trade: fails closed

@@ -39,6 +39,8 @@ const THRESHOLD_EXITS_POSITIVE: f64 = 0.75;
 const THRESHOLD_FTMO_BREACH: f64 = 0.05;
 // p99 of the loss from the starting balance, as FTMO counts its max loss (owner, 2026-12-16), not from the peak.
 const THRESHOLD_FTMO_LOSS_P99: f64 = 8.0;
+/// `FTMO_RISKS_PCT` (owner, 2026-12-17): risk a trade tried in order, the pair judged at the first that passes.
+pub const FTMO_RISKS_PCT: [f64; 3] = [1.0, 0.5, 0.25];
 
 /// numpy's pairwise sum (`DOUBLE_pairwise_sum`), plus the 0.0 identity add.reduce starts from.
 pub fn np_sum(a: &[f64]) -> f64 {
@@ -504,16 +506,16 @@ fn percentile(sorted: &[f64], q: f64) -> f64 {
     if g >= 0.5 { b - diff * (1.0 - g) } else { a + diff * g }
 }
 
-/// `ftmo_risk_paths(day_r, n_paths, target_pct=10)` with its defaults: accounts rebuilt from circular blocks of
-/// trading days, sized like live, with the daily stop, the 5 % daily and 10 % total limits.
-pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64) -> serde_json::Value {
+/// `ftmo_risk_paths(day_r, n_paths, target_pct=10, risk_pct, drawdown_risk_pct=risk_pct / 2)`: accounts rebuilt from
+/// circular blocks of trading days, sized like live, with the daily stop, the 5 % daily and 10 % total limits.
+pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64, risk_pct: f64) -> serde_json::Value {
     let days: Vec<&Vec<f64>> = day_r.iter().filter(|d| !d.is_empty()).collect();
     let n = days.len();
     if n < 20 {
         return serde_json::json!({"paths": 0, "days": n});
     }
     let width = days.iter().map(|d| d.len()).max().unwrap();
-    let (risk_pct, drawdown_risk_pct, daily_stop_pct, daily_loss_pct, max_loss_pct) = (1.0, 0.5, 4.0, 5.0, 10.0);
+    let (drawdown_risk_pct, daily_stop_pct, daily_loss_pct, max_loss_pct) = (risk_pct / 2.0, 4.0, 5.0, 10.0);
     let horizon = n;
     let block = ((n as f64).powf(1.0 / 3.0).round() as usize).max(1);
     let cols = horizon.div_ceil(block);
@@ -579,7 +581,7 @@ pub fn ftmo_risk_paths(day_r: &[Vec<f64>], n_paths: usize, target_pct: f64) -> s
 
 /// `_ftmo_paths`: each trade's R (net P&L over the dollars at its first stop), booked on its FTMO exit day (server
 /// clock - 1 h).
-pub fn ftmo_paths(trades: &[Trade], symbol: &str) -> serde_json::Value {
+pub fn ftmo_paths(trades: &[Trade], symbol: &str, risk_pct: f64) -> serde_json::Value {
     let spec = costs::execution(symbol);
     let mut sorted: Vec<&Trade> = trades.iter().collect();
     sorted.sort_by(|a, b| a.exit_time.cmp(&b.exit_time)); // stable, like sorted()
@@ -596,7 +598,7 @@ pub fn ftmo_paths(trades: &[Trade], symbol: &str) -> serde_json::Value {
         }
     }
     let days: Vec<Vec<f64>> = day_r.into_iter().map(|(_, v)| v).collect();
-    ftmo_risk_paths(&days, FTMO_PATHS, 10.0)
+    ftmo_risk_paths(&days, FTMO_PATHS, 10.0, risk_pct)
 }
 
 fn mc_equity(pnls: &[f64]) -> Vec<f64> {
@@ -1048,8 +1050,18 @@ pub fn validate(market: &Market, strategy: &mut dyn Strategy, n_trials: u64) -> 
     let wf_p = run_permutation_test(&wf.oos_returns, N_PERMUTATIONS_DEFAULT, 99).p_value;
     let dsr = deflated_sharpe(&is.trade_returns, n_trials);
     let mut controls = trade_controls(&is_trades, &market.m15.bars, market.symbol);
-    let ftmo = ftmo_paths(&is_trades, market.symbol);
     let f = |v: &serde_json::Value| v.as_f64().expect("number");
+    let (mut ftmo, mut ftmo_risk_pct) = (serde_json::json!({}), None);
+    for risk_pct in FTMO_RISKS_PCT {
+        ftmo = ftmo_paths(&is_trades, market.symbol, risk_pct);
+        // under 20 trading days gives no p_breach: not approved
+        if ftmo.get("p_breach").map_or(1.0, f) < THRESHOLD_FTMO_BREACH
+            && ftmo.get("loss_from_start_pct").and_then(|m| m.get("p99")).map_or(100.0, f) < THRESHOLD_FTMO_LOSS_P99
+        {
+            ftmo_risk_pct = Some(risk_pct);
+            break;
+        }
+    }
     let approved_before_shuffle = is.sharpe >= THRESHOLD_IS_SHARPE
         && perm.p_value < THRESHOLD_IS_PVALUE
         && wf.pass_rate >= THRESHOLD_WF_PASS_RATE
@@ -1060,8 +1072,7 @@ pub fn validate(market: &Market, strategy: &mut dyn Strategy, n_trials: u64) -> 
         && f(&controls["without_best5_pnl"]) > 0.0
         && f(&controls["random_entries_p_value"]) < THRESHOLD_RANDOM_P
         && f(&controls["exits_20pct_positive_share"]) >= THRESHOLD_EXITS_POSITIVE
-        && ftmo.get("p_breach").map_or(1.0, f) < THRESHOLD_FTMO_BREACH
-        && ftmo.get("loss_from_start_pct").and_then(|m| m.get("p99")).map_or(100.0, f) < THRESHOLD_FTMO_LOSS_P99;
+        && ftmo_risk_pct.is_some();
     // the shuffled-prices control runs after this, for a pair nothing else rejects: `finish_with_shuffled`
     controls["shuffled_prices_p_value"] = serde_json::Value::Null;
     let step = is.equity_curve.len().div_ceil(500).max(1);
@@ -1087,6 +1098,7 @@ pub fn validate(market: &Market, strategy: &mut dyn Strategy, n_trials: u64) -> 
             "shuffled_prices_p_value": serde_json::Value::Null,
         },
         "ftmo_risk_paths": ftmo,
+        "ftmo_risk_pct": ftmo_risk_pct,
         "monte_carlo": monte_carlo(&is_trades, 1000),
         "ftmo_challenge": challenge_attempts(&is_trades, &market.m15.bars, market.symbol),
         "optimizer": crate::optimizer::optimise_trades(&is_trades, &market.m15.bars, market.symbol),
@@ -1151,10 +1163,13 @@ mod tests {
     #[test]
     fn ftmo_loss_counts_from_the_start_not_the_peak() {
         // +2 % then -1 % (risk on min(balance, capital)) every day: 1 % below the peak each day, never below the start
-        let up = ftmo_risk_paths(&vec![vec![2.0, -1.0]; 40], 100, 10.0);
+        let up = ftmo_risk_paths(&vec![vec![2.0, -1.0]; 40], 100, 10.0, 1.0);
         assert_eq!((up["max_dd_pct"]["p99"].as_f64(), up["loss_from_start_pct"]["p99"].as_f64()), (Some(1.0), Some(0.0)));
-        let down = ftmo_risk_paths(&vec![vec![-1.0]; 40], 50, 10.0);
+        let down = ftmo_risk_paths(&vec![vec![-1.0]; 40], 50, 10.0, 1.0);
         assert_eq!(down["loss_from_start_pct"], down["max_dd_pct"]); // the peak is the start
+        // half the risk, about half the loss: 20 days of -1 R lose 1 - 0.99 x 0.995^19 = 9.99 % at 1 %, 5.12 % at 0.5 %
+        let (full, half) = (ftmo_risk_paths(&vec![vec![-1.0]; 20], 50, 10.0, 1.0), ftmo_risk_paths(&vec![vec![-1.0]; 20], 50, 10.0, 0.5));
+        assert_eq!((full["loss_from_start_pct"]["p99"].as_f64(), half["loss_from_start_pct"]["p99"].as_f64()), (Some(9.99), Some(5.12)));
     }
 
     #[test]

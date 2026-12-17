@@ -131,6 +131,10 @@ THRESHOLD_SHUFFLED_P = 0.05       # on shuffled prices the strategy must not gai
 # to -2 % failed, and a 0.45 R a trade strategy that never broke an account was refused (p99 9.9 %).
 THRESHOLD_FTMO_BREACH = 0.05
 THRESHOLD_FTMO_LOSS_P99 = 8.0
+# Risk a trade the FTMO Monte Carlo tries, in order, half of it below the start like live (owner, 2026-12-17, A of
+# research/filter_power_2026_12_17): the pair is judged at the first that passes, stored as ftmo_risk_pct, and live
+# trades it at that risk. At live's 1 % the two criteria above refused every edge up to +0.2 R a trade.
+FTMO_RISKS_PCT = (1.0, 0.5, 0.25)
 FTMO_PATHS = 2_000                # 5 000 in the audit; 2 000 keeps the draw table small in a lane (RAM is the limit)
 RANDOM_DRAWS = 200
 SHUFFLED_YEARS = 2                # simulated after one year of shuffled warm-up
@@ -299,7 +303,14 @@ class StrategyValidator:
         curve_step = max(1, math.ceil(len(is_metrics["equity_curve"]) / 500))
 
         controls = self._trade_controls(is_trades, df_m15, symbol)
-        ftmo_paths = self._ftmo_paths(is_trades, symbol)
+        ftmo_risk_pct, ftmo_paths = None, {}
+        for risk_pct in FTMO_RISKS_PCT:
+            ftmo_paths = self._ftmo_paths(is_trades, symbol, risk_pct)
+            # under 20 trading days, or an error, gives no p_breach: not approved
+            if (ftmo_paths.get("p_breach", 1.0) < THRESHOLD_FTMO_BREACH
+                    and (ftmo_paths.get("loss_from_start_pct") or {}).get("p99", 100.0) < THRESHOLD_FTMO_LOSS_P99):
+                ftmo_risk_pct = risk_pct
+                break
         approved = (
             is_metrics["sharpe"] >= THRESHOLD_IS_SHARPE
             and is_perm["p_value"] < THRESHOLD_IS_PVALUE
@@ -311,9 +322,7 @@ class StrategyValidator:
             and controls["without_best5_pnl"] > 0
             and controls["random_entries_p_value"] < THRESHOLD_RANDOM_P
             and controls["exits_20pct_positive_share"] >= THRESHOLD_EXITS_POSITIVE
-            # under 20 trading days, or an error, gives no p_breach: not approved
-            and ftmo_paths.get("p_breach", 1.0) < THRESHOLD_FTMO_BREACH
-            and (ftmo_paths.get("loss_from_start_pct") or {}).get("p99", 100.0) < THRESHOLD_FTMO_LOSS_P99
+            and ftmo_risk_pct is not None
         )
         # A whole simulation more: only for a pair nothing else rejects, as it cannot change any other verdict.
         controls["shuffled_prices_p_value"] = None
@@ -368,7 +377,8 @@ class StrategyValidator:
             "equity_curve": is_metrics["equity_curve"][::curve_step],
             "equity_curve_step": curve_step,
             "monte_carlo": monte_carlo,
-            "ftmo_risk_paths": ftmo_paths,   # read by the approval rule
+            "ftmo_risk_paths": ftmo_paths,   # read by the approval rule: at ftmo_risk_pct, or at the last risk tried
+            "ftmo_risk_pct": ftmo_risk_pct,   # the risk live trades the pair at once approved; None: no risk passes
             # Information only: the approval rule above does not read these either.
             "stress_costs": self._stress_costs(is_trades, symbol, is_years),
             "ftmo_challenge": self._ftmo_attempts(is_trades, symbol, df_m15),
@@ -1286,9 +1296,10 @@ class StrategyValidator:
             return {"attempts": 0, "error": str(exc)[:120]}
 
     @staticmethod
-    def _ftmo_paths(trades: List[Dict[str, Any]], symbol: str) -> Dict[str, Any]:
+    def _ftmo_paths(trades: List[Dict[str, Any]], symbol: str, risk_pct: float = 1.0) -> Dict[str, Any]:
         """ftmo_risk_paths on each trade's R (net P&L over the dollars at its first stop), booked on its exit day as
-        FTMO counts it: server clock - 1 h, like research/audit_2026_12_06/mc_ftmo.py."""
+        FTMO counts it: server clock - 1 h, like research/audit_2026_12_06/mc_ftmo.py. risk_pct a trade, half of it
+        below the start, as live's 1 % and 0.5 %."""
         try:
             spec = _SYMBOL_SPECS.get(symbol, _DEFAULT_SPEC)
             day_r: Dict[Any, List[float]] = {}
@@ -1298,7 +1309,8 @@ class StrategyValidator:
                 if risk > 0:
                     day = (pd.Timestamp(t["exit_time"]) - pd.Timedelta(hours=1)).date()
                     day_r.setdefault(day, []).append(float(t["pnl"]) / risk)
-            return ftmo_risk_paths(list(day_r.values()), n_paths=FTMO_PATHS, target_pct=10.0)
+            return ftmo_risk_paths(list(day_r.values()), n_paths=FTMO_PATHS, target_pct=10.0, risk_pct=risk_pct,
+                                   drawdown_risk_pct=risk_pct / 2)
         except Exception as exc:   # a gate: the pair stays unapproved, the rest of the result is kept
             logger.warning(f"[Validator] FTMO Monte Carlo not computed for {symbol}: {exc!r}")
             return {"paths": 0, "error": repr(exc)[:200]}

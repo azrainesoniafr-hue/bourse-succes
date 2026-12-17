@@ -620,9 +620,11 @@ class RiskManager:
         stop_loss_distance: float,
         df_h4: Optional[pd.DataFrame] = None,
         price: float = 0.0,
+        risk_scale: float = 1.0,
     ) -> float:
         """
         Calculate position size using REAL MT5 tick_value/tick_size.
+        risk_scale: the pair's approved risk over live's 1 % (validator.FTMO_RISKS_PCT, owner 2026-12-17), 1 if none.
         
         Formula (MT5-accurate):
             sl_ticks = stop_loss_distance / tick_size
@@ -654,6 +656,7 @@ class RiskManager:
         """
         # ── Get adaptive risk % and current balance ──
         risk_pct, mode, balance = await self._get_adaptive_risk()
+        risk_pct = risk_pct * risk_scale
         
         if balance <= 0:
             logger.error(f"🚫 No account balance for {symbol}: size refused")

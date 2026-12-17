@@ -241,9 +241,9 @@ class Shadow:
             return dict(REJECTED) if fn == "order_send" else {"success": False, "error": "shadow: not sent"}
         if fn == "trades.find_one":
             return await e.trade_repo.collection.find_one(a[0], sort=[("timestamp", -1)])
-        if fn == "is_strategy_approved":
+        if fn == "is_strategy_approved":   # answers the approved risk % (None: not approved) since 2026-12-17
             try:
-                return await e.validation_repo.is_strategy_approved(a[0], a[1])
+                return await e.validation_repo.approved_risk_pct(a[0], a[1])
             except Exception as ex:
                 return {"error": repr(ex)}
         if fn == "sentiment":

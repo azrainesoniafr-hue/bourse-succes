@@ -26,7 +26,7 @@ from mt5.order_executor import MT5OrderExecutor
 from mt5.position_manager import PositionManager, PositionsUnavailableError
 from database.repositories import SignalRepository, TradeRepository
 from .signal_validator import SignalValidator
-from .risk_manager import RiskManager
+from .risk_manager import RISK_NORMAL_PCT, RiskManager
 from .trade_executor import TradeExecutor
 
 # ── Import closed trade logger ────────────────────────────────────────
@@ -791,14 +791,18 @@ class LiveTradingEngine:
                 return False
         
         # ── Strategy validation gate ──────────────────────────────────────
+        # An approved pair is traded at the risk its FTMO Monte Carlo passed at (owner, 2026-12-17): 1, 0.5 or 0.25 %.
+        risk_scale = 1.0
         if self.validation_repo is not None:
             try:
-                is_approved = await self.validation_repo.is_strategy_approved(
+                approved_pct = await self.validation_repo.approved_risk_pct(
                     strategy.get_name(), symbol
                 )
-                if not is_approved and self._demo_trades_unvalidated():
+                if approved_pct is not None:
+                    risk_scale = approved_pct / RISK_NORMAL_PCT
+                elif self._demo_trades_unvalidated():
                     logger.warning(f"🧪 {strategy.get_name()} not validated for {symbol}: allowed on the demo account")
-                elif not is_approved:
+                else:
                     reason = f"Strategy {strategy.get_name()} not validated for {symbol}"
                     logger.warning(f"⛔ {reason}")
                     await self._log_signal(symbol, strategy, signal,
@@ -886,6 +890,7 @@ class LiveTradingEngine:
                 signal=signal,
                 df_h4=df_h4,  # FIX 3: Pass H4 for volatility regime sizing
                 volume_multiplier=volume_multiplier,
+                risk_scale=risk_scale,
             )
             
             if result['success']:
