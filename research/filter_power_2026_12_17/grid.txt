@@ -1,0 +1,29 @@
+N trials 58732 data 2020-01-02 00:00:00+00:00 2026-11-06 23:45:00+00:00
+{"mean_r": 0.05, "per_year": 50, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.8, "IS p": 0.85, "WF months": 0.6, "WF p": 0.9, "DSR": 1.0, "years": 0.65, "w/o best5": 0.35, "FTMO breach": 0.95, "loss p99": 1.0}, "s": 5}
+{"mean_r": 0.05, "per_year": 100, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.75, "IS p": 0.9, "WF months": 0.6, "WF p": 0.85, "DSR": 1.0, "years": 0.55, "w/o best5": 0.15, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 8}
+{"mean_r": 0.05, "per_year": 250, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.6, "IS p": 0.7, "WF months": 0.25, "WF p": 0.65, "DSR": 1.0, "years": 0.5, "w/o best5": 0.15, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 16}
+{"mean_r": 0.05, "per_year": 500, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.15, "IS p": 0.35, "WF months": 0.1, "WF p": 0.35, "DSR": 1.0, "years": 0.2, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 27}
+{"mean_r": 0.05, "per_year": 1000, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.05, "IS p": 0.05, "WF p": 0.05, "DSR": 1.0, "years": 0.05, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 50}
+{"mean_r": 0.1, "per_year": 50, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.5, "IS p": 0.65, "WF months": 0.3, "WF p": 0.65, "DSR": 1.0, "years": 0.35, "w/o best5": 0.2, "FTMO breach": 0.8, "loss p99": 1.0}, "s": 5}
+{"mean_r": 0.1, "per_year": 100, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.2, "IS p": 0.45, "WF months": 0.25, "WF p": 0.45, "DSR": 1.0, "years": 0.25, "w/o best5": 0.05, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 8}
+{"mean_r": 0.1, "per_year": 250, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.15, "IS p": 0.15, "WF p": 0.15, "DSR": 1.0, "years": 0.1, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 16}
+{"mean_r": 0.1, "per_year": 500, "approved": "0/20", "fail_rate": {"DSR": 0.95, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 27}
+{"mean_r": 0.1, "per_year": 1000, "approved": "0/20", "fail_rate": {"DSR": 0.65, "FTMO breach": 1.0, "loss p99": 1.0}, "s": 49}
+{"mean_r": 0.15, "per_year": 50, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.2, "IS p": 0.25, "WF months": 0.15, "WF p": 0.3, "DSR": 1.0, "years": 0.2, "w/o best5": 0.05, "FTMO breach": 0.5, "loss p99": 0.95}, "s": 5}
+{"mean_r": 0.15, "per_year": 100, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.05, "IS p": 0.05, "WF months": 0.1, "WF p": 0.1, "DSR": 1.0, "years": 0.05, "FTMO breach": 0.6, "loss p99": 1.0}, "s": 8}
+{"mean_r": 0.15, "per_year": 250, "approved": "0/20", "fail_rate": {"DSR": 0.95, "FTMO breach": 0.8, "loss p99": 1.0}, "s": 15}
+{"mean_r": 0.15, "per_year": 500, "approved": "0/20", "fail_rate": {"DSR": 0.45, "FTMO breach": 0.7, "loss p99": 1.0}, "s": 27}
+{"mean_r": 0.15, "per_year": 1000, "approved": "0/20", "fail_rate": {"FTMO breach": 0.9, "loss p99": 1.0}, "s": 49}
+{"mean_r": 0.2, "per_year": 50, "approved": "0/20", "fail_rate": {"IS Sharpe": 0.1, "IS p": 0.15, "WF months": 0.1, "WF p": 0.15, "DSR": 1.0, "years": 0.15, "FTMO breach": 0.25, "loss p99": 0.9}, "s": 5}
+{"mean_r": 0.2, "per_year": 100, "approved": "0/20", "fail_rate": {"WF p": 0.05, "DSR": 1.0, "years": 0.05, "FTMO breach": 0.15, "loss p99": 1.0}, "s": 8}
+{"mean_r": 0.2, "per_year": 250, "approved": "0/20", "fail_rate": {"DSR": 0.8, "FTMO breach": 0.25, "loss p99": 1.0}, "s": 15}
+{"mean_r": 0.2, "per_year": 500, "approved": "0/20", "fail_rate": {"FTMO breach": 0.15, "loss p99": 1.0}, "s": 28}
+{"mean_r": 0.2, "per_year": 1000, "approved": "0/20", "fail_rate": {"FTMO breach": 0.05, "loss p99": 1.0}, "s": 48}
+{"mean_r": 0.3, "per_year": 50, "approved": "0/20", "fail_rate": {"DSR": 1.0, "loss p99": 0.45}, "s": 5}
+{"mean_r": 0.3, "per_year": 100, "approved": "4/20", "fail_rate": {"DSR": 0.8, "loss p99": 0.6}, "s": 8}
+{"mean_r": 0.3, "per_year": 250, "approved": "3/20", "fail_rate": {"loss p99": 0.85}, "s": 15}
+{"mean_r": 0.3, "per_year": 500, "approved": "7/20", "fail_rate": {"loss p99": 0.65}, "s": 27}
+{"mean_r": 0.3, "per_year": 1000, "approved": "5/20", "fail_rate": {"loss p99": 0.75}, "s": 48}
+{"mean_r": 0.5, "per_year": 50, "approved": "13/20", "fail_rate": {"DSR": 0.35}, "s": 5}
+{"mean_r": 0.5, "per_year": 100, "approved": "20/20", "fail_rate": {}, "s": 8}
+{"mean_r": 0.5, "per_year": 250, "approved": "20/20", "fail_rate": {}, "s": 15}
