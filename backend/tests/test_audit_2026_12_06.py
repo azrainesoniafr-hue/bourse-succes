@@ -78,13 +78,13 @@ from trading.trade_executor import TradeExecutor
 
 def test_p6_the_spread_follows_the_server_hour():
     assert spread_at("EURUSD", 0) > 5 * spread_at("EURUSD", 10)          # the rollover
-    assert spread_at("BTCUSD", 12) > 9.0                                 # FTMO's, not the flat 1 $
+    assert 1.0 < spread_at("BTCUSD", 12) < 2.0                         # FTMO's ticks of 2026-12, about 1.4 $
     assert spread_at("NOPE", 3) == DEFAULT_EXECUTION["spread_pips"] * DEFAULT_EXECUTION["pip_size"]
 
 
 def test_p3_cost_share_of_stop():
-    # gold at 10:00: spread 0.45 + slippage 0.10 + commission 6 $ a lot = 0.06 of price: 0.61 a round trip
-    assert cost_share_of_stop("XAUUSD", 4000.0, 3997.0, 10) == pytest.approx(0.61 / 3, rel=1e-3)
+    # gold at 10:00: FTMO's spread at that hour + slippage 0.10 + commission 6 $ a lot = 0.06 of price
+    assert cost_share_of_stop("XAUUSD", 4000.0, 3997.0, 10) == pytest.approx((spread_at("XAUUSD", 10) + 0.16) / 3, rel=1e-3)
     assert cost_share_of_stop("XAUUSD", 4000.0, 3990.0, 10) < MAX_COST_SHARE_OF_STOP
 
 
@@ -117,7 +117,7 @@ def test_p3_the_validator_refuses_a_trade_whose_costs_eat_its_stop():
                                           runtime_context=context, symbol="XAUUSD")
     wide = StrategyValidator()._simulate(strategy=Buys(20.0), df_m15=df, strategy_name="TEST",
                                          runtime_context=context, symbol="XAUUSD")
-    assert tight == [] and len(wide) == 1 and wide[0]["spread"] == spread_at("XAUUSD", 9)
+    assert tight == [] and len(wide) == 1 and wide[0]["spread"] == spread_at("XAUUSD", wide[0]["entry_time"].hour)
 
 
 class TickBridge(FakeBridge):
@@ -264,15 +264,15 @@ def test_p8_solo_r_charges_commission_in_the_validators_r():
     from strategy_validation.forward_test import solo_r
     from strategy_validation.validator import StrategyValidator
 
-    # EURUSD, 10 pips of stop: 100 $ a lot, commission 6 $ a lot: 1 R = 106 $
+    # EURUSD, 10 pips of stop: 100 $ a lot, commission 5 $ a lot: 1 R = 105 $
     s = {"opened_at": "a", "closed_at": "b", "entry_price": 1.1, "initial_stop": 1.099}
     target, stop = solo_r("EURUSD", [{**s, "r": 1.0}, {**s, "opened_at": "c", "closed_at": "d", "r": -1.0}])
-    assert target == pytest.approx(94 / 106) and stop == pytest.approx(-1.0)
+    assert target == pytest.approx(95 / 105) and stop == pytest.approx(-1.0)
     # the validator's R of the same trade, 2 lots: its P&L over what it lost at the stop
-    trade = {"pnl": 188.0, "lot_size": 2.0, "symbol": "EURUSD", "entry_price": 1.1, "initial_stop": 1.099,
-             "return_pct": 1.88, "entry_time": pd.Timestamp("2024-01-02 10:00")}
-    controls = StrategyValidator._trade_controls([trade, {**trade, "pnl": -212.0, "return_pct": -2.12}], None, "EURUSD")
-    assert controls["r_per_trade"] == [2, round((94 / 106 - 1) / 2, 4), round(float(np.std([94 / 106, -1.0], ddof=1)), 4)]
+    trade = {"pnl": 190.0, "lot_size": 2.0, "symbol": "EURUSD", "entry_price": 1.1, "initial_stop": 1.099,
+             "return_pct": 1.90, "entry_time": pd.Timestamp("2024-01-02 10:00")}
+    controls = StrategyValidator._trade_controls([trade, {**trade, "pnl": -210.0, "return_pct": -2.10}], None, "EURUSD")
+    assert controls["r_per_trade"] == [2, round((95 / 105 - 1) / 2, 4), round(float(np.std([95 / 105, -1.0], ddof=1)), 4)]
 
 
 def test_p8_sprt_keeps_false_approvals_near_alpha_when_read_after_every_trade():

@@ -26,24 +26,24 @@ pub const DEFAULT_EXECUTION: Execution = ex(1.5, 0.5, 0.0001, 10.0);
 /// `SYMBOL_EXECUTION`, or None for a symbol it lacks.
 pub fn symbol_execution(symbol: &str) -> Option<Execution> {
     Some(match symbol {
-        "EURUSD" => ex(0.3, 0.3, 0.0001, 10.0),
-        "GBPUSD" => ex(0.5, 0.3, 0.0001, 10.0),
-        "AUDUSD" => ex(0.3, 0.3, 0.0001, 10.0),
-        "NZDUSD" => ex(0.6, 0.4, 0.0001, 10.0),
-        "USDCAD" => ex(0.5, 0.4, 0.0001, 7.14),
-        "USDCHF" => ex(0.6, 0.4, 0.0001, 12.18),
-        "USDJPY" => ex(0.4, 0.3, 0.01, 6.3),
-        "EURJPY" => ex(1.1, 0.4, 0.01, 6.3),
-        "GBPJPY" => ex(1.9, 0.5, 0.01, 6.3),
-        "AUDJPY" => ex(1.0, 0.4, 0.01, 6.3),
-        "XAUUSD" => ex(4.5, 1.0, 0.1, 10.0),
-        "XAGUSD" => ex(5.1, 1.0, 0.01, 50.0),
-        "US30.cash" => ex(2.5, 1.0, 1.0, 1.0),
-        "US100.cash" => ex(1.7, 1.0, 1.0, 1.0),
+        "EURUSD" => ex(0.1, 0.3, 0.0001, 10.0),
+        "GBPUSD" => ex(0.41, 0.3, 0.0001, 10.0),
+        "AUDUSD" => ex(0.34, 0.3, 0.0001, 10.0),
+        "NZDUSD" => ex(0.46, 0.4, 0.0001, 10.0),
+        "USDCAD" => ex(0.48, 0.4, 0.0001, 7.14),
+        "USDCHF" => ex(0.51, 0.4, 0.0001, 12.18),
+        "USDJPY" => ex(0.44, 0.3, 0.01, 6.3),
+        "EURJPY" => ex(0.89, 0.4, 0.01, 6.3),
+        "GBPJPY" => ex(2.04, 0.5, 0.01, 6.3),
+        "AUDJPY" => ex(0.99, 0.4, 0.01, 6.3),
+        "XAUUSD" => ex(4.49, 1.0, 0.1, 10.0),
+        "XAGUSD" => ex(4.28, 1.0, 0.01, 50.0),
+        "US30.cash" => ex(2.39, 1.0, 1.0, 1.0),
+        "US100.cash" => ex(1.8, 1.0, 1.0, 1.0),
         "US500.cash" => ex(0.6, 0.5, 1.0, 1.0),
-        "USOIL.cash" => ex(0.8, 1.0, 0.1, 10.0),
+        "USOIL.cash" => ex(0.77, 1.0, 0.1, 10.0),
         "UKOIL.cash" => ex(0.7, 1.0, 0.1, 10.0),
-        "BTCUSD" => ex(1.0, 2.0, 1.0, 1.0),
+        "BTCUSD" => ex(1.36, 2.0, 1.0, 1.0),
         _ => return None,
     })
 }
@@ -52,15 +52,21 @@ pub fn execution(symbol: &str) -> Execution {
     symbol_execution(symbol).unwrap_or(DEFAULT_EXECUTION)
 }
 
+const FOREX_COMMISSION_PER_LOT: f64 = 5.0;
 const COMMISSION_PER_LOT: f64 = 6.0;
 const BTC_COMMISSION_RATE: f64 = 0.00065;
+const FOREX_CURRENCIES: [&str; 8] = ["EUR", "USD", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF"];
 
 /// `commission_per_lot`: round trip in dollars.
 pub fn commission_per_lot(symbol: &str, price: f64) -> f64 {
     if price > 0.0 && symbol.to_uppercase().starts_with("BTC") {
         return price * BTC_COMMISSION_RATE;
     }
-    if symbol.ends_with(".cash") && !symbol.contains("OIL") { 0.0 } else { COMMISSION_PER_LOT }
+    if symbol.ends_with(".cash") {
+        return 0.0;
+    }
+    let fx = |part: Option<&str>| part.is_some_and(|c| FOREX_CURRENCIES.contains(&c));
+    if fx(symbol.get(..3)) && fx(symbol.get(3..)) { FOREX_COMMISSION_PER_LOT } else { COMMISSION_PER_LOT }
 }
 
 pub const MAX_COST_SHARE_OF_STOP: f64 = 0.15;
@@ -248,7 +254,10 @@ mod tests {
     #[test]
     fn commission_and_rollovers() {
         assert_eq!(commission_per_lot("US100.cash", 20000.0), 0.0);
-        assert_eq!(commission_per_lot("UKOIL.cash", 90.0), 6.0);
+        assert_eq!(commission_per_lot("UKOIL.cash", 90.0), 0.0);
+        assert_eq!(commission_per_lot("EURUSD", 1.1), 5.0);
+        assert_eq!(commission_per_lot("XAUUSD", 3600.0), 6.0);
+        assert_eq!(commission_per_lot("BTCUSD", 0.0), 6.0);
         assert_eq!(commission_per_lot("BTCUSD", 100_000.0), 65.0);
         let t = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap().and_utc().timestamp();
         // Tuesday to Thursday: Tuesday night 1, Wednesday night 3 (forex triple day).

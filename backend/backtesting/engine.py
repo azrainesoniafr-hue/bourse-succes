@@ -40,35 +40,37 @@ logger = get_logger("backtest_engine")
 # REALISTIC EXECUTION PARAMETERS
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Measured 2026-11-03 on the FTMO account through the bridge: pip values from trade_tick_value,
-# spreads from the 90th percentile of the last 5000 M15 bars (MT5 stores the lowest spread of
-# each bar, so news spikes are not captured). Slippage is still an assumption: no fill data yet.
+# Pip values from trade_tick_value (FTMO account, 2026-11-03). Spreads: the median over server hours 1-23 of FTMO's
+# hourly mean on 2026-11-20..12-18 ticks (research/cost_check_2026_12_18, owner 2026-12-18). Slippage is still an
+# assumption: live fills are not stored yet (executed_trades.fill_price is 0).
 SYMBOL_EXECUTION: Dict[str, Dict[str, float]] = {
-    "EURUSD":    {"spread_pips": 0.3, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
-    "GBPUSD":    {"spread_pips": 0.5, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
-    "AUDUSD":    {"spread_pips": 0.3, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
-    "NZDUSD":    {"spread_pips": 0.6, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 10.0},  # no bar history: estimate
-    "USDCAD":    {"spread_pips": 0.5, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 7.14},
-    "USDCHF":    {"spread_pips": 0.6, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 12.18},
-    "USDJPY":    {"spread_pips": 0.4, "slippage_pips": 0.3, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
-    "EURJPY":    {"spread_pips": 1.1, "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
-    "GBPJPY":    {"spread_pips": 1.9, "slippage_pips": 0.5, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
-    "AUDJPY":    {"spread_pips": 1.0, "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
-    "XAUUSD":    {"spread_pips": 4.5, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
-    "XAGUSD":    {"spread_pips": 5.1, "slippage_pips": 1.0, "pip_size": 0.01,   "pip_value_per_lot": 50.0},
-    "US30.cash": {"spread_pips": 2.5, "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
-    "US100.cash":{"spread_pips": 1.7, "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "EURUSD":    {"spread_pips": 0.1, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "GBPUSD":    {"spread_pips": 0.41, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "AUDUSD":    {"spread_pips": 0.34, "slippage_pips": 0.3, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "NZDUSD":    {"spread_pips": 0.46, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 10.0},
+    "USDCAD":    {"spread_pips": 0.48, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 7.14},
+    "USDCHF":    {"spread_pips": 0.51, "slippage_pips": 0.4, "pip_size": 0.0001, "pip_value_per_lot": 12.18},
+    "USDJPY":    {"spread_pips": 0.44, "slippage_pips": 0.3, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "EURJPY":    {"spread_pips": 0.89, "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "GBPJPY":    {"spread_pips": 2.04, "slippage_pips": 0.5, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "AUDJPY":    {"spread_pips": 0.99, "slippage_pips": 0.4, "pip_size": 0.01,   "pip_value_per_lot": 6.3},
+    "XAUUSD":    {"spread_pips": 4.49, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "XAGUSD":    {"spread_pips": 4.28, "slippage_pips": 1.0, "pip_size": 0.01,   "pip_value_per_lot": 50.0},
+    "US30.cash": {"spread_pips": 2.39, "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "US100.cash":{"spread_pips": 1.8, "slippage_pips": 1.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
     "US500.cash":{"spread_pips": 0.6, "slippage_pips": 0.5, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
-    "USOIL.cash":{"spread_pips": 0.8, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
+    "USOIL.cash":{"spread_pips": 0.77, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
     "UKOIL.cash":{"spread_pips": 0.7, "slippage_pips": 1.0, "pip_size": 0.1,    "pip_value_per_lot": 10.0},
-    "BTCUSD":    {"spread_pips": 1.0, "slippage_pips": 2.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
+    "BTCUSD":    {"spread_pips": 1.36, "slippage_pips": 2.0, "pip_size": 1.0,    "pip_value_per_lot": 1.0},
 }
 
 DEFAULT_EXECUTION = {"spread_pips": 1.5, "slippage_pips": 0.5, "pip_size": 0.0001, "pip_value_per_lot": 10.0}
 
-# Round-trip commission, against the account's deals of August to November 2026: forex about $5 (6 is kept),
-# US100, US500 and UKOIL free (oil keeps 6). Metals, USOIL and US30 have no deal yet: assumed.
-COMMISSION_PER_LOT = 6.0
+# Round-trip commission, from the account's deals to 2026-12-18: forex $5, gold $6 (silver assumed the same), the
+# .cash indices and oils free.
+FOREX_COMMISSION_PER_LOT = 5.0
+COMMISSION_PER_LOT = 6.0   # metals, and BTC when no price is given
+_FOREX_CURRENCIES = {"EUR", "USD", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF"}
 
 
 # Bitcoin is charged on the price, 0.0325 % a side (deals of the account, 2026-11-25): $41 at 63 700.
@@ -79,14 +81,18 @@ def commission_per_lot(symbol: str, price: float = 0.0) -> float:
     """Round trip, dollars. Without the price (closed studies in research/) BTC keeps the flat figure."""
     if price > 0 and symbol.upper().startswith("BTC"):
         return price * BTC_COMMISSION_RATE
-    return 0.0 if symbol.endswith(".cash") and "OIL" not in symbol else COMMISSION_PER_LOT
+    if symbol.endswith(".cash"):
+        return 0.0
+    if symbol[:3] in _FOREX_CURRENCIES and symbol[3:] in _FOREX_CURRENCIES:
+        return FOREX_COMMISSION_PER_LOT
+    return COMMISSION_PER_LOT
 
 
-# Spread by server-clock hour, in price units (research/prop_strategies/data_prep.py, 2026-11-11): the larger of the
-# flat figure above and FTMO's mean spread at that hour on the MT5 bars of 2025-10 to 2026-11. It differs at the
-# rollover (hour 0: 7 to 17 times on forex) and on BTCUSD (about 10.5 $, not 1). Audit P6, 2026-12-06.
-# shortcut: one mean an hour of each bar's lowest spread; the rollover spike sits in its first minutes, so entries late
-# in hour 0 pay too much and those at 00:00 too little. Per-bar spreads from the M1 files would fix both.
+# Spread by server-clock hour, in price units: FTMO's mean spread at the first tick of each minute (what an entry at a
+# bar open pays), ticks of 2026-11-20 to 12-18 (research/cost_check_2026_12_18/read_spreads.py, owner 2026-12-18).
+# Hours without ticks (market shut) keep the 2026-11-11 figure. The rollover (hour 0) is 10 to 15 times the day's
+# spread on forex. shortcut: today's spreads charged on every year; in points gold, silver, indices and oil were 3-4
+# times cheaper in 2021-2023 (MT5 bars), so old years pay too much there. Per-bar spreads would fix it.
 SPREAD_BY_HOUR: Dict[str, List[float]] = json.loads(Path(__file__).with_name("spread_by_hour.json").read_text())
 
 # A trade whose round-trip cost is over this share of its stop is refused, in the validator, the backtest, paper and

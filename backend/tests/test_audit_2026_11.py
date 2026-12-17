@@ -317,14 +317,15 @@ def test_gap_through_stop_fills_at_open():
 def test_commission_is_charged_once_per_round_trip():
     cfg = config(enable_spread=False, enable_slippage=False, enable_swap=False)
     trade, pnl = engine()._close_position_realistic(long_position(), 1.1100, pd.Timestamp("2024-01-09"), "take_profit", cfg)
-    assert trade.commission_cost == pytest.approx(6.0)
-    assert pnl == pytest.approx(100 * 10.0 - 6.0)
-    assert commission_per_lot("US100.cash") == 0.0 and commission_per_lot("USOIL.cash") == 6.0
+    assert trade.commission_cost == pytest.approx(5.0)
+    assert pnl == pytest.approx(100 * 10.0 - 5.0)
+    assert commission_per_lot("US100.cash") == 0.0 and commission_per_lot("USOIL.cash") == 0.0
+    assert commission_per_lot("EURUSD") == 5.0 and commission_per_lot("XAUUSD") == 6.0 and commission_per_lot("BTCUSD") == 6.0
 
 
 def test_spread_cost_is_reported_in_dollars():
-    # Bars are Bid prices: the buy side pays the whole spread, 0.3 pip × $10, the sell side nothing
-    assert engine()._apply_spread(1.1, "buy", "EURUSD", True) == (pytest.approx(1.1 + 0.3 * 0.0001), pytest.approx(3.0))
+    # Bars are Bid prices: the buy side pays the whole spread, 0.1 pip × $10, the sell side nothing
+    assert engine()._apply_spread(1.1, "buy", "EURUSD", True) == (pytest.approx(1.1 + 0.1 * 0.0001), pytest.approx(1.0))
     assert engine()._apply_spread(1.1, "sell", "EURUSD", True) == (1.1, 0.0)
 
 
@@ -2340,7 +2341,7 @@ def test_paper_trade_profit_matches_the_balance_change(monkeypatch):
     pos = run(eng.open_position(db, "a", signal))
     trade = run(eng.close_position(db, pos["ticket"], 1.101, "TP", account_id_hint="a"))
     balance = db[eng.COL_ACCOUNTS].docs[0]["balance"]
-    assert trade["profit"] == pytest.approx(100.0 - 6.0)  # 10 pips on 1 lot, full round-trip commission
+    assert trade["profit"] == pytest.approx(100.0 - 5.0)  # 10 pips on 1 lot, full round-trip commission
     assert balance - 10_000.0 == pytest.approx(trade["profit"])
 
 

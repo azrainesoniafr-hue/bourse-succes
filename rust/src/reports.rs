@@ -895,7 +895,7 @@ mod tests {
     #[test]
     fn solo_r_as_python_gives_it() {
         // forward_test.solo_r on the same signals (2026-12-17): a signal opened while the last taken is open is
-        // skipped, one without R too; commission in R (EURUSD 6 $ a lot, BTC a share of the price, US500 none)
+        // skipped, one without R too; commission in R (EURUSD 5 $ a lot since 2026-12-18, BTC a share of the price, US500 none)
         let sig = |o: &str, c: &str, r: Value, e: f64, s: f64| {
             json!({"opened_at": o, "closed_at": c, "r": r, "entry_price": e, "initial_stop": s})
         };
@@ -906,7 +906,7 @@ mod tests {
             sig("a6", "a7", Value::Null, 1.1, 1.099),
             sig("a8", "a9", json!(0.5), 1.1, 1.099),
         ];
-        assert_eq!(solo_r("EURUSD", &eur.iter().collect::<Vec<_>>()), vec![0.8867924528302006, -1.0, 0.41509433962265047]);
+        assert_eq!(solo_r("EURUSD", &eur.iter().collect::<Vec<_>>()), vec![0.9047619047619149, -1.0, 0.4285714285714362]);
         let btc = sig("a1", "a2", json!(2.0), 90000.0, 89400.0);
         assert_eq!(solo_r("BTCUSD", &[&btc]), vec![1.7334851936218678]);
         let us500 = sig("a1", "a2", json!(1.5), 6000.0, 5990.0);
