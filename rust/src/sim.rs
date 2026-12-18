@@ -205,6 +205,10 @@ impl<'a> Simulator<'a> {
                 return Some("time_exit");
             }
         }
+        // closed at this bar's close, as paper closes at market once the rule says so
+        if self.strategy.rule_exit(self.market.symbol, b, i, p.side == Side::Buy) {
+            return Some("rule_exit");
+        }
         None
     }
 

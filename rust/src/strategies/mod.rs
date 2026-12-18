@@ -280,6 +280,11 @@ pub trait Strategy {
     fn entry_bar(&self) -> Option<i64> {
         None
     }
+    /// Paper's exit on a research rule's own signal (`_research_exit_due`) for the open position, M15 bars up to `i`
+    /// closed. Only research rules have one; the Python validator has none (research/prop_rules_ftmo_2026_12_18).
+    fn rule_exit(&self, _symbol: &str, _m15: &crate::data::Bars, _i: usize, _buy: bool) -> bool {
+        false
+    }
     /// `StrategyFactory.reset_strategy_daily_state`.
     fn reset_daily_state(&mut self);
     /// A tuning parameter of strategy_lab/tune_params.json set to a value, as tune.py's patched copy of the file has

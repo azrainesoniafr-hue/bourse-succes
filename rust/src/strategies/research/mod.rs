@@ -192,6 +192,11 @@ impl Strategy for ResearchRule {
         self.entry_bar
     }
 
+    // M15 rules only: an M1 rule's exit would need the M1 window here (none of the 7 of 2026-12-18 is one).
+    fn rule_exit(&self, symbol: &str, m15: &crate::data::Bars, i: usize, buy: bool) -> bool {
+        self.bars == Bars::M15 && exit_due(self.name, symbol, buy, self.entry_bar, m15, 0..i + 1, None)
+    }
+
     fn analyze(&mut self, v: &View) -> Signal {
         let hold = Signal::hold(0.0);
         if self.us100_only && !matches!(v.symbol, "US100.cash" | "US100") {
