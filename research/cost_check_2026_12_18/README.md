@@ -53,3 +53,27 @@ Best at real costs: EMA_PULLBACK XAUUSD (80 trades, +0.39 R, t 2.08, unchanged),
   zero into a loss; they are not what hides a profit. No pair passes in any scenario.
 
 Nothing in the bot changed, no strategy file touched, no trial added (same strategies and settings, costs only).
+
+## 3. The bot's own validation after 4a403e1 was installed (2026-12-18 16:41 UTC)
+
+Owner: "installe tout et test avec les nouvelles valeurs". botcore 233f15ca installed (copy + rename in the container,
+error paths exit 1), backend restarted 16:40 UTC (live left stopped, Telegram warned), `POST /api/strategy-validation/run`
+on the 396 pairs, 16:41-16:48 UTC, 0 errors. `compare_installed.py` (Mongo dumps not kept in the repo),
+output `installed_run.txt`. night = the 02:00 UTC run (new hourly JSON, old binary: almost base).
+
+| Run | Pairs >= 30 trades | Trades | Mean R a trade | Pairs > 0 | t >= 2 | Max t | Approved |
+|---|---|---|---|---|---|---|---|
+| base (old costs) | 234 | 136 391 | -0.100 | 34 | 1 | 2.06 | 0 |
+| night | 237 | 140 097 | -0.101 | 36 | 1 | 2.06 | 0 |
+| **new costs (installed)** | 249 | 147 547 | **-0.099** | 41 | 1 | 2.06 | 0 |
+| real, no slippage | 259 | 176 478 | -0.088 | 45 | 1 | 2.08 | 0 |
+| zero cost | 271 | 229 816 | -0.008 | 115 | 4 | 2.95 | 0 |
+
+- On the same 234 pairs the mean R per pair goes -0.116 -> -0.109 (better on 134, worse on 88). By symbol: UKOIL
+  -0.245 -> -0.153, USOIL -0.153 -> -0.123, EURUSD -0.120 -> -0.096, GBPUSD -0.117 -> -0.103; USDCHF -0.164 -> -0.183
+  and BTC -0.094 -> -0.101 lose.
+- Why so little: the cost gate (costs <= 15 % of the stop) now admits more tight-stop trades (BTC ORB 198 -> 294,
+  USDCHF TREND_RSI_PULLBACK 715 -> 1 056), and those lose more. Slippage, kept as before, is the rest of the gap to
+  the "real" run (-0.088).
+- Best pair unchanged: EMA_PULLBACK XAUUSD (80 trades, +0.39 R, t 2.06). Biggest gain: TJR_STRATEGY USOIL.cash
+  48 trades +0.02 R -> 80 trades +0.26 R, t 1.41. DSR bar t ~5.9: nothing near it, 0 approved.

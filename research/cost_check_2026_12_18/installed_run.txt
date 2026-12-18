@@ -1,0 +1,42 @@
+run    pairs  >=30   trades  mean R  R>0 t>=2 t>=3  max t max DSR bt ok appr
+base     396   234   136391  -0.100   34    1    0   2.06  0.0264     0    0
+night    396   237   140097  -0.101   36    1    0   2.06  0.0264     0    0
+new      396   249   147547  -0.099   41    1    0   2.06  0.0264     0    0
+real     396   259   176478  -0.088   45    1    0   2.08  0.0279     0    0
+zero     396   271   229816  -0.008  115    4    0   2.95  0.0459     0    0
+
+Same 234 pairs (>= 30 trades in both): mean R per pair base -0.1161 -> new -0.1093; better on 134, worse on 88
+
+Mean R a trade by symbol (trade-weighted, pairs >= 30 trades): base -> new  (zero)
+  AUDJPY      -0.100 -> -0.107   (+0.006)
+  AUDUSD      -0.142 -> -0.134   (-0.042)
+  BTCUSD      -0.094 -> -0.101   (-0.031)
+  EURJPY      -0.099 -> -0.100   (+0.011)
+  EURUSD      -0.120 -> -0.096   (-0.026)
+  GBPJPY      -0.056 -> -0.066   (+0.025)
+  GBPUSD      -0.117 -> -0.103   (-0.017)
+  NZDUSD      -0.176 -> -0.154   (-0.050)
+  UKOIL.cash  -0.245 -> -0.153   (-0.032)
+  US100.cash  -0.044 -> -0.045   (+0.054)
+  US30.cash   -0.070 -> -0.069   (+0.010)
+  US500.cash  -0.069 -> -0.068   (+0.035)
+  USDCAD      -0.143 -> -0.140   (-0.038)
+  USDCHF      -0.164 -> -0.183   (-0.055)
+  USDJPY      -0.068 -> -0.071   (+0.003)
+  USOIL.cash  -0.153 -> -0.123   (-0.008)
+  XAGUSD      -0.098 -> -0.092   (-0.009)
+  XAUUSD      -0.075 -> -0.076   (-0.013)
+
+Best 12 pairs by t with the new costs (>= 30 trades): trades, mean R, t   base -> new
+  EMA_PULLBACK               XAUUSD      80 +0.390 t 2.06 -> 80 +0.390 t 2.06   DSR 0.0264 ftmo 0.5 bt False
+  TJR_STRATEGY               USOIL.cash  48 +0.021 t 0.09 -> 80 +0.263 t 1.41   DSR 0.0003 ftmo 0.5 bt False
+  ORB_LONDON_OPEN            GBPUSD      70 +0.149 t 1.23 -> 70 +0.158 t 1.29   DSR 0.0009 ftmo 1 bt False
+  KILLZONE_OB                AUDUSD      43 +0.291 t 1.15 -> 43 +0.299 t 1.17   DSR 0.0004 ftmo 1 bt False
+  SMC_ICT_LIQUIDITY          US100.cash  1368 +0.046 t 1.13 -> 1350 +0.048 t 1.16   DSR 0.0003 ftmo None bt False
+  SMC_ICT_BEST               US100.cash  1349 +0.043 t 1.03 -> 1331 +0.044 t 1.06   DSR 0.0015 ftmo None bt False
+  KILLZONE_OB                EURJPY      24 +0.430 t 1.20 -> 45 +0.222 t 0.89   DSR 0.0001 ftmo 0.5 bt False
+  ASIAN_RANGE                XAGUSD      205 +0.074 t 0.63 -> 264 +0.086 t 0.84   DSR 0.0001 ftmo 0.25 bt False
+  MOVING_AVERAGE             XAGUSD      222 +0.054 t 0.52 -> 255 +0.078 t 0.79   DSR 0.0002 ftmo 0.25 bt False
+  ASIAN_RANGE                XAUUSD      107 +0.098 t 0.60 -> 108 +0.124 t 0.75   DSR 0.0001 ftmo 0.25 bt False
+  EMA_PULLBACK               US100.cash  77 +0.130 t 0.70 -> 77 +0.131 t 0.70   DSR 0.0000 ftmo 0.5 bt False
+  RSI_STRATEGY               UKOIL.cash  10 +0.498 t 0.99 -> 35 +0.183 t 0.69   DSR 0.0000 ftmo 0.5 bt False
