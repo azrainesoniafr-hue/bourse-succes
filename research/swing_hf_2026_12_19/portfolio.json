@@ -1,0 +1,644 @@
+{
+  "cut": "2024-10-17T00:00:00+00:00",
+  "is_kept": {
+    "deflated_sharpe": 0.0005,
+    "ftmo_0_5pct": {
+      "attempts": 37,
+      "failed": 0,
+      "median_days_to_pass": 470,
+      "passed": 30,
+      "unfinished": 7
+    },
+    "ftmo_1pct": {
+      "attempts": 37,
+      "failed": 4,
+      "median_days_to_pass": 258,
+      "passed": 30,
+      "unfinished": 3
+    },
+    "label": "IS, pairs kept on IS (selection's own period)",
+    "max_drawdown_pct": 17.2343,
+    "p_value": 0.0919,
+    "pairs": 10,
+    "passes": false,
+    "profit_factor": 1.2819572444500018,
+    "refused": [
+      [
+        "Max total positions",
+        246
+      ],
+      [
+        "High correlation with",
+        40
+      ]
+    ],
+    "return_pct": 40.9434,
+    "sharpe": 0.7798,
+    "signals": 589,
+    "trades": 303,
+    "win_rate": 32.67,
+    "without_best5_pnl": -430.7,
+    "worst_day_closed_pct": -2.4708,
+    "years": {
+      "2021": [
+        25,
+        0.021883
+      ],
+      "2022": [
+        102,
+        0.052338
+      ],
+      "2023": [
+        100,
+        0.060264
+      ],
+      "2024": [
+        76,
+        0.381993
+      ]
+    },
+    "years_positive_share": 1.0
+  },
+  "n_trials": 59025,
+  "oos_all": {
+    "deflated_sharpe": 0.0,
+    "ftmo_0_5pct": {
+      "attempts": 25,
+      "failed": 0,
+      "median_days_to_pass": null,
+      "passed": 0,
+      "unfinished": 25
+    },
+    "ftmo_1pct": {
+      "attempts": 25,
+      "failed": 3,
+      "median_days_to_pass": null,
+      "passed": 0,
+      "unfinished": 22
+    },
+    "label": "OOS, every pair (no selection)",
+    "max_drawdown_pct": 10.7281,
+    "p_value": 0.8142,
+    "pairs": 65,
+    "passes": false,
+    "profit_factor": 0.8042094083798047,
+    "refused": [
+      [
+        "High correlation with",
+        59
+      ],
+      [
+        "Max total positions",
+        1605
+      ],
+      [
+        "Max GBP positions",
+        1
+      ]
+    ],
+    "return_pct": -8.9305,
+    "sharpe": -0.5869,
+    "signals": 1802,
+    "trades": 137,
+    "win_rate": 29.2,
+    "without_best5_pnl": -2491.79,
+    "worst_day_closed_pct": -2.0727,
+    "years": {
+      "2024": [
+        12,
+        -0.100241
+      ],
+      "2025": [
+        85,
+        0.009663
+      ],
+      "2026": [
+        40,
+        -0.213724
+      ]
+    },
+    "years_positive_share": 0.3333
+  },
+  "oos_kept": {
+    "deflated_sharpe": 0.0,
+    "ftmo_0_5pct": {
+      "attempts": 25,
+      "failed": 0,
+      "median_days_to_pass": null,
+      "passed": 0,
+      "unfinished": 25
+    },
+    "ftmo_1pct": {
+      "attempts": 25,
+      "failed": 11,
+      "median_days_to_pass": 206,
+      "passed": 8,
+      "unfinished": 6
+    },
+    "label": "OOS, pairs kept on IS",
+    "max_drawdown_pct": 17.9569,
+    "p_value": 0.6264,
+    "pairs": 10,
+    "passes": false,
+    "profit_factor": 0.9437810025459634,
+    "refused": [
+      [
+        "Max total positions",
+        152
+      ],
+      [
+        "High correlation with",
+        24
+      ]
+    ],
+    "return_pct": -6.0113,
+    "sharpe": -0.2067,
+    "signals": 397,
+    "trades": 221,
+    "win_rate": 28.96,
+    "without_best5_pnl": -3496.67,
+    "worst_day_closed_pct": -1.9183,
+    "years": {
+      "2024": [
+        23,
+        0.041582
+      ],
+      "2025": [
+        106,
+        0.063857
+      ],
+      "2026": [
+        92,
+        -0.149311
+      ]
+    },
+    "years_positive_share": 0.6667
+  },
+  "pairs": [
+    {
+      "is_mean_ret": -0.07489777192982457,
+      "is_trades": 57,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "AUDJPY"
+    },
+    {
+      "is_mean_ret": -0.1287249807692308,
+      "is_trades": 52,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "AUDUSD"
+    },
+    {
+      "is_mean_ret": -0.032634928571428544,
+      "is_trades": 42,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "BTCUSD"
+    },
+    {
+      "is_mean_ret": 0.01232004838709675,
+      "is_trades": 62,
+      "kept": true,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "EURJPY"
+    },
+    {
+      "is_mean_ret": 0.050405964285714276,
+      "is_trades": 56,
+      "kept": true,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "EURUSD"
+    },
+    {
+      "is_mean_ret": -0.02522198529411765,
+      "is_trades": 68,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "GBPJPY"
+    },
+    {
+      "is_mean_ret": 0.0658194328358209,
+      "is_trades": 67,
+      "kept": true,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "GBPUSD"
+    },
+    {
+      "is_mean_ret": -0.04084637777777779,
+      "is_trades": 45,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "NZDUSD"
+    },
+    {
+      "is_mean_ret": -0.11278777777777778,
+      "is_trades": 36,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "UKOIL.cash"
+    },
+    {
+      "is_mean_ret": 0.012346413043478279,
+      "is_trades": 46,
+      "kept": true,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "US100.cash"
+    },
+    {
+      "is_mean_ret": -0.12191504000000002,
+      "is_trades": 75,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "US30.cash"
+    },
+    {
+      "is_mean_ret": -0.028517934782608688,
+      "is_trades": 46,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "US500.cash"
+    },
+    {
+      "is_mean_ret": -0.15677725396825395,
+      "is_trades": 63,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "USDCAD"
+    },
+    {
+      "is_mean_ret": -0.055344650793650786,
+      "is_trades": 63,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "USDCHF"
+    },
+    {
+      "is_mean_ret": -0.030468404255319163,
+      "is_trades": 47,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "USDJPY"
+    },
+    {
+      "is_mean_ret": -0.10725990697674419,
+      "is_trades": 43,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "USOIL.cash"
+    },
+    {
+      "is_mean_ret": -0.12315371830985916,
+      "is_trades": 71,
+      "kept": false,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "XAGUSD"
+    },
+    {
+      "is_mean_ret": 0.16340486666666668,
+      "is_trades": 60,
+      "kept": true,
+      "strategy": "EMA_PULLBACK",
+      "symbol": "XAUUSD"
+    },
+    {
+      "is_mean_ret": -0.5191172500000001,
+      "is_trades": 4,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "AUDJPY"
+    },
+    {
+      "is_mean_ret": -0.58825775,
+      "is_trades": 4,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "AUDUSD"
+    },
+    {
+      "is_mean_ret": -0.1441952727272727,
+      "is_trades": 22,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "BTCUSD"
+    },
+    {
+      "is_mean_ret": 0.60669575,
+      "is_trades": 4,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "EURJPY"
+    },
+    {
+      "is_mean_ret": -0.971468,
+      "is_trades": 1,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "EURUSD"
+    },
+    {
+      "is_mean_ret": 0.30185249999999997,
+      "is_trades": 2,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "GBPJPY"
+    },
+    {
+      "is_mean_ret": -0.4552618,
+      "is_trades": 5,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "GBPUSD"
+    },
+    {
+      "is_mean_ret": -0.21217375000000002,
+      "is_trades": 4,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "NZDUSD"
+    },
+    {
+      "is_mean_ret": 0.0,
+      "is_trades": 0,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "UKOIL.cash"
+    },
+    {
+      "is_mean_ret": 0.30274075,
+      "is_trades": 12,
+      "kept": true,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "US100.cash"
+    },
+    {
+      "is_mean_ret": -0.15876849999999998,
+      "is_trades": 2,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "US30.cash"
+    },
+    {
+      "is_mean_ret": -0.3587285,
+      "is_trades": 4,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "US500.cash"
+    },
+    {
+      "is_mean_ret": 1.848939,
+      "is_trades": 1,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "USDCAD"
+    },
+    {
+      "is_mean_ret": -1.0658159999999999,
+      "is_trades": 2,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "USDCHF"
+    },
+    {
+      "is_mean_ret": -0.15094400000000002,
+      "is_trades": 5,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "USDJPY"
+    },
+    {
+      "is_mean_ret": -0.04278253333333333,
+      "is_trades": 15,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "USOIL.cash"
+    },
+    {
+      "is_mean_ret": -0.36207990909090904,
+      "is_trades": 11,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "XAGUSD"
+    },
+    {
+      "is_mean_ret": -0.70063,
+      "is_trades": 1,
+      "kept": false,
+      "strategy": "MOMENTUM_CROSS_ASSET",
+      "symbol": "XAUUSD"
+    },
+    {
+      "is_mean_ret": -0.22259076190476196,
+      "is_trades": 21,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "AUDJPY"
+    },
+    {
+      "is_mean_ret": -0.2673670555555556,
+      "is_trades": 18,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "AUDUSD"
+    },
+    {
+      "is_mean_ret": 0.0799353333333333,
+      "is_trades": 9,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "BTCUSD"
+    },
+    {
+      "is_mean_ret": -0.2539824545454545,
+      "is_trades": 22,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "EURJPY"
+    },
+    {
+      "is_mean_ret": -0.11741355555555558,
+      "is_trades": 9,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "EURUSD"
+    },
+    {
+      "is_mean_ret": -0.14350436363636365,
+      "is_trades": 22,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "GBPJPY"
+    },
+    {
+      "is_mean_ret": -0.09462877272727273,
+      "is_trades": 22,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "GBPUSD"
+    },
+    {
+      "is_mean_ret": -0.2682910416666667,
+      "is_trades": 24,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "NZDUSD"
+    },
+    {
+      "is_mean_ret": -0.49940575,
+      "is_trades": 8,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "UKOIL.cash"
+    },
+    {
+      "is_mean_ret": 1.0435659999999998,
+      "is_trades": 9,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "US100.cash"
+    },
+    {
+      "is_mean_ret": -0.06524235294117647,
+      "is_trades": 17,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "US30.cash"
+    },
+    {
+      "is_mean_ret": -0.21309075000000005,
+      "is_trades": 16,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "US500.cash"
+    },
+    {
+      "is_mean_ret": -0.3199593333333333,
+      "is_trades": 18,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "USDCAD"
+    },
+    {
+      "is_mean_ret": -0.19025063636363634,
+      "is_trades": 22,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "USDCHF"
+    },
+    {
+      "is_mean_ret": 0.35372105555555566,
+      "is_trades": 18,
+      "kept": true,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "USDJPY"
+    },
+    {
+      "is_mean_ret": -0.6383133000000001,
+      "is_trades": 10,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "USOIL.cash"
+    },
+    {
+      "is_mean_ret": -0.19996,
+      "is_trades": 5,
+      "kept": false,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "XAGUSD"
+    },
+    {
+      "is_mean_ret": 0.13254082352941174,
+      "is_trades": 17,
+      "kept": true,
+      "strategy": "TREND_BREAKOUT_D1",
+      "symbol": "XAUUSD"
+    },
+    {
+      "is_mean_ret": 0.07226672368421048,
+      "is_trades": 228,
+      "kept": true,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "AUDJPY"
+    },
+    {
+      "is_mean_ret": -0.0981836305970149,
+      "is_trades": 268,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "AUDUSD"
+    },
+    {
+      "is_mean_ret": 0.0886521702127659,
+      "is_trades": 188,
+      "kept": true,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "BTCUSD"
+    },
+    {
+      "is_mean_ret": -0.007941530172413792,
+      "is_trades": 232,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "EURJPY"
+    },
+    {
+      "is_mean_ret": -0.07139387903225802,
+      "is_trades": 248,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "NZDUSD"
+    },
+    {
+      "is_mean_ret": -0.05113976646706589,
+      "is_trades": 167,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "UKOIL.cash"
+    },
+    {
+      "is_mean_ret": -0.02895709166666667,
+      "is_trades": 240,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "US30.cash"
+    },
+    {
+      "is_mean_ret": -0.06217538842975206,
+      "is_trades": 242,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "USDCAD"
+    },
+    {
+      "is_mean_ret": -0.04203993697478992,
+      "is_trades": 238,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "USDCHF"
+    },
+    {
+      "is_mean_ret": -0.04157155778894474,
+      "is_trades": 199,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "USOIL.cash"
+    },
+    {
+      "is_mean_ret": -0.034313717488789246,
+      "is_trades": 223,
+      "kept": false,
+      "strategy": "PROP_DONCHIAN",
+      "symbol": "XAGUSD"
+    }
+  ],
+  "universe": [
+    "TREND_BREAKOUT_D1",
+    "EMA_PULLBACK",
+    "MOMENTUM_CROSS_ASSET",
+    "PROP_DONCHIAN"
+  ],
+  "window": [
+    1632528000,
+    1794008700
+  ]
+}
