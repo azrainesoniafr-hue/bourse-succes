@@ -5,6 +5,7 @@
 //! pandas' moving averages depend on where the series starts, so the same window gives the same bits.
 
 mod extra;
+mod macro_rules;
 pub mod market;
 pub(super) mod rules;
 
@@ -27,7 +28,7 @@ enum Bars {
 type Rule = fn(&Market, &Market) -> Sig;
 
 /// config/research_rules.py INFO: (name, rule, bars, US100 only)
-const RULES: [(&str, Rule, Bars, bool); 22] = [
+static RULES: [(&str, Rule, Bars, bool); 22] = [
     ("PROP_SILVER_BULLET", |m, _| rules::silver_bullet(m), Bars::M15, false),
     ("PROP_TURTLE_SOUP", |m, _| rules::turtle_soup(m), Bars::M15, false),
     ("PROP_ASIAN_BREAKOUT", |m, _| rules::asian_breakout(m), Bars::M15, false),
@@ -51,6 +52,16 @@ const RULES: [(&str, Rule, Bars, bool); 22] = [
     ("SCALP_EMA_STOCH", |m, _| extra::ema_stoch(m), Bars::M1, false),
     ("SCALP_EMA_RSI", |m, _| extra::ema_rsi(m), Bars::M1, false),
 ];
+
+/// Rust-only macro rules on FRED data (research/macro_2026_12_19/PLAN.md): not in research_rules.py, paper or live.
+static MACRO_RULES: [(&str, Rule, Bars, bool); 2] = [
+    ("MACRO_RATE_DOLLAR", |m, _| macro_rules::rate_dollar(m), Bars::M15, false),
+    ("MACRO_RELEASE_DRIFT", |m, _| macro_rules::release_drift(m), Bars::M15, false),
+];
+
+fn all() -> impl Iterator<Item = &'static (&'static str, Rule, Bars, bool)> {
+    RULES.iter().chain(MACRO_RULES.iter())
+}
 
 /// `_future`: the symbol's trading slots after its last bar, those seen in its last four weeks, else weekdays.
 fn future(t: &[i64], minutes: i64, cash_only: bool) -> Vec<i64> {
@@ -99,7 +110,7 @@ pub fn run_rule(
     rows15: std::ops::Range<usize>,
     m1: Option<(&crate::data::Bars, std::ops::Range<usize>)>,
 ) -> Option<(Sig, Market, usize)> {
-    let &(_, rule, bars, _) = RULES.iter().find(|r| r.0 == name)?;
+    let &(_, rule, bars, _) = all().find(|r| r.0 == name)?;
     let (src, n15) = market_of(symbol, m15, rows15, 15, false);
     Some(match (bars, m1) {
         (Bars::M15, _) => (rule(&src, &src), src, n15),
@@ -123,7 +134,7 @@ pub fn exit_due(
     rows15: std::ops::Range<usize>,
     m1: Option<(&crate::data::Bars, std::ops::Range<usize>)>,
 ) -> bool {
-    let &(_, _, bars, _) = RULES.iter().find(|r| r.0 == name).expect("a research rule");
+    let &(_, _, bars, _) = all().find(|r| r.0 == name).expect("a research rule");
     if rows15.len() < 2 || (bars != Bars::M15 && !m1.as_ref().is_some_and(|(_, r)| r.len() >= 2)) {
         return false;
     }
@@ -149,21 +160,21 @@ pub struct ResearchRule {
 
 /// `name in RULES`.
 pub fn is_rule(name: &str) -> bool {
-    RULES.iter().any(|r| r.0 == name)
+    all().any(|r| r.0 == name)
 }
 
 /// `name in M1_RULES`: decides on M1 bars.
 pub fn is_m1(name: &str) -> bool {
-    RULES.iter().any(|r| r.0 == name && r.2 != Bars::M15)
+    all().any(|r| r.0 == name && r.2 != Bars::M15)
 }
 
 /// `name in LONG_M15`: reads about 200 days of M15 bars.
 pub fn is_long_m15(name: &str) -> bool {
-    RULES.iter().any(|r| r.0 == name && r.2 != Bars::M1)
+    all().any(|r| r.0 == name && r.2 != Bars::M1)
 }
 
 pub fn create(name: &str) -> Option<ResearchRule> {
-    RULES.iter().find(|r| r.0 == name).map(|&(name, _, bars, us100_only)| ResearchRule {
+    all().find(|r| r.0 == name).map(|&(name, _, bars, us100_only)| ResearchRule {
         name,
         bars,
         us100_only,

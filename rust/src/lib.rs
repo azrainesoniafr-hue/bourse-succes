@@ -11,6 +11,7 @@ pub mod data;
 pub mod indicators;
 pub mod lab_search;
 pub mod live;
+pub mod macro_data;
 pub mod normal;
 pub mod nprandom;
 pub mod optimizer;

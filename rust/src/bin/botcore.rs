@@ -71,6 +71,9 @@ fn validate(name: &str, symbol: &str, n_trials: &str, data_dir: &Path, backend_d
     let forward_start = NaiveDate::from_ymd_opt(2026, 11, 7).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
     let m1 = data::load_m1(data_dir, symbol).unwrap_or_else(|e| fail(&e));
     let m15 = Frame::new(data::resample(&m1, botcore::clock::M15).before(forward_start), 300); // _RUNTIME_BAR_COUNTS M15
+    if name.starts_with("MACRO_") {
+        botcore::macro_data::init(data_dir).unwrap_or_else(|e| fail(&e)); // backtest-data/macro, local files only
+    }
     let mut strategy = strategies::create(name, symbol).unwrap_or_else(|| fail(&format!("{name} not ported")));
     let frames: Vec<Frame> = strategy.frames().iter().map(|tf| tf.frame(&m1)).collect();
     let other_frames: Vec<(String, Frame)> = strategy.others().map_or(Vec::new(), |(tf, names)| {

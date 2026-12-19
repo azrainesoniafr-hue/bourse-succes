@@ -118,6 +118,8 @@ config.json
 backup/
 backtest-data/m1/raw/
 backtest-data/m1/*.csv.gz
+# FRED macro cache, rebuilt by backend/data/fetch_macro_openbb.py (2026-12-19)
+backtest-data/macro/
 
 # Daily MongoDB dumps (docker-compose service mongo-backup)
 backups/
