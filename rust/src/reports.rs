@@ -686,14 +686,14 @@ pub fn position_rule(symbol: &str, held: &[&str]) -> Option<String> {
 
 /// A paper account's run over its pairs' trades: signals in the window, the trades taken (entry, exit, return %),
 /// and the refused ones by the first three words of the reason, in order of first refusal.
-struct Replay {
-    signals: usize,
-    taken: Vec<(i64, i64, f64)>,
-    refused: Vec<(String, usize)>,
+pub struct Replay {
+    pub signals: usize,
+    pub taken: Vec<(i64, i64, f64)>,
+    pub refused: Vec<(String, usize)>,
 }
 
 /// `replay_account`: pairs are (symbol, pack_trades of its stored trades); start, end: the window in epoch seconds.
-fn replay_account(pairs: &[(&str, &Value)], start: i64, end: i64) -> Replay {
+pub fn replay_account(pairs: &[(&str, &Value)], start: i64, end: i64) -> Replay {
     let mut signals: Vec<(i64, &str, i64, bool, f64)> = Vec::new();
     for &(symbol, p) in pairs {
         let col = |k: &str| p[k].as_array().unwrap_or_else(|| panic!("portfolio_trades.{k}"));
@@ -731,7 +731,7 @@ fn replay_account(pairs: &[(&str, &Value)], start: i64, end: i64) -> Replay {
 }
 
 /// `judge`: the account's trades held to the pair thresholds a trade list can be held to.
-fn judge(taken: &[(i64, i64, f64)], start: i64, end: i64, n_trials: u64) -> Map<String, Value> {
+pub fn judge(taken: &[(i64, i64, f64)], start: i64, end: i64, n_trials: u64) -> Map<String, Value> {
     let rets: Vec<f64> = taken.iter().map(|t| t.2).collect();
     let pnls: Vec<f64> = rets.iter().map(|&r| r * INITIAL_CAPITAL / 100.0).collect();
     let years_span = pyfloat::max((end - start) as f64 / YEAR_SECONDS, 1.0 / 12.0);
