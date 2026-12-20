@@ -103,8 +103,9 @@ THRESHOLD_DEFLATED_SHARPE = 0.95  # survives every trial made on these markets
 # + 77 on 2026-12-18 (research/prop_rules_ftmo_2026_12_18/PLAN.md): 7 prop-study rules x 11 FTMO symbols.
 # + 216 on 2026-12-19 (research/swing_hf_2026_12_19/PLAN.md): M1/M5 fade grid, 72 cells x 3 symbols.
 # + 36 the same day (research/macro_2026_12_19/PLAN.md): 2 macro rules on FRED data x 18 symbols.
+# + 7 on 2026-12-20 (research/macro_v2_2026_12_20/PLAN.md): real-yield rule x 5, H4-stop variant x 2.
 # The strategy lab's trials are counted from its registry (owner, 2026-12-01): no need to add them here.
-RESEARCH_TRIALS = 33_435
+RESEARCH_TRIALS = 33_442
 
 
 def validation_trials() -> int:

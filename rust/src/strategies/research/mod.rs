@@ -54,9 +54,12 @@ static RULES: [(&str, Rule, Bars, bool); 22] = [
 ];
 
 /// Rust-only macro rules on FRED data (research/macro_2026_12_19/PLAN.md): not in research_rules.py, paper or live.
-static MACRO_RULES: [(&str, Rule, Bars, bool); 2] = [
+static MACRO_RULES: [(&str, Rule, Bars, bool); 4] = [
     ("MACRO_RATE_DOLLAR", |m, _| macro_rules::rate_dollar(m), Bars::M15, false),
     ("MACRO_RELEASE_DRIFT", |m, _| macro_rules::release_drift(m), Bars::M15, false),
+    // research/macro_v2_2026_12_20/PLAN.md
+    ("MACRO_RATE_DOLLAR_H4", |m, _| macro_rules::rate_dollar_h4(m), Bars::M15, false),
+    ("MACRO_REAL_RATE", |m, _| macro_rules::real_rate(m), Bars::M15, false),
 ];
 
 fn all() -> impl Iterator<Item = &'static (&'static str, Rule, Bars, bool)> {

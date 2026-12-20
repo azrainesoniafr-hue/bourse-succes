@@ -28,7 +28,7 @@ import truststore
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "backtest-data" / "macro"
 START = "2019-01-01"  # one year before the bars, for 252-day windows
-SERIES = ["DGS10", "DGS2", "T10Y2Y", "DTWEXBGS", "VIXCLS", "CPIAUCSL", "PAYEMS", "DFF"]
+SERIES = ["DGS10", "DGS2", "T10Y2Y", "DTWEXBGS", "VIXCLS", "CPIAUCSL", "PAYEMS", "DFF", "DFII10"]  # DFII10: 2026-12-20
 RELEASED_0830 = {"CPIAUCSL", "PAYEMS"}
 SERVER_AHEAD_OF_NY = timedelta(hours=7)
 CTX = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # Avast intercepts TLS: trust the Windows store

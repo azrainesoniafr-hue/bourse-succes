@@ -30,9 +30,11 @@ fn change(s: &Series, t: i64) -> Option<f64> {
     (v.len() > LAG).then(|| v[v.len() - 1] - v[v.len() - 1 - LAG])
 }
 
-/// Daily ATR(14) of the last finished server day before each bar (NaN before the first).
-fn daily_atr(m: &Market) -> Vec<f64> {
-    let b = resample(m, DAY);
+const H4: i64 = 4 * 3600;
+
+/// ATR(14) of the last finished bar of `secs` (a server day or H4) before each bar (NaN before the first).
+fn atr_before(m: &Market, secs: i64) -> Vec<f64> {
+    let b = resample(m, secs);
     let a = atr(&b.h, &b.l, &b.c, 14);
     let mut out = vec![f64::NAN; m.n];
     let mut k = 0;
@@ -71,19 +73,46 @@ pub fn rate_dollar(m: &Market) -> Sig {
 }
 
 pub fn rate_dollar_with(m: &Market, dgs10: &Series, dollar: &Series, vix: &Series) -> Sig {
+    bias(m, |t| regime(t, dgs10, dollar, vix), DAY, 3.0)
+}
+
+/// MACRO_RATE_DOLLAR_H4 (2026-12-20): MACRO_RATE_DOLLAR with a stop of 1.5 ATR(14) of H4 bars.
+pub fn rate_dollar_h4(m: &Market) -> Sig {
+    let (dgs10, dollar, vix) = (series("DGS10"), series("DTWEXBGS"), series("VIXCLS"));
+    bias(m, |t| regime(t, dgs10, dollar, vix), H4, 1.5)
+}
+
+/// +1 when the 10-year real yield (DFII10) is above its value 20 releases earlier, -1 below, 0 otherwise or when
+/// the VIX is above 30.
+pub fn real_regime(t: i64, dfii10: &Series, vix: &Series) -> i64 {
+    match (change(dfii10, t), last(vix, t)) {
+        (Some(d), Some(v)) if v <= VIX_FLAT => (d > 0.0) as i64 - (d < 0.0) as i64,
+        _ => 0,
+    }
+}
+
+/// MACRO_REAL_RATE (2026-12-20): as MACRO_RATE_DOLLAR_H4 on the real-yield regime alone.
+pub fn real_rate(m: &Market) -> Sig {
+    let (dfii10, vix) = (series("DFII10"), series("VIXCLS"));
+    bias(m, |t| real_regime(t, dfii10, vix), H4, 1.5)
+}
+
+/// Each weekday at the first bar from 10:00 New York, the side of `regime_at` for this symbol; held until a 10:00
+/// decision gives another side; stop `mult` ATR(14) of `secs` bars from the last close, no target.
+fn bias(m: &Market, regime_at: impl Fn(i64) -> i64, secs: i64, mult: f64) -> Sig {
     let mut sig = Sig::blank(m.n);
     let Some(sign) = usd_sign(&m.name) else { return sig };
-    let a = daily_atr(m);
+    let a = atr_before(m, secs);
     for k in 1..m.n {
         let first_from_10 = m.ny_min[k] >= NY_10H && (m.ny_day[k - 1] != m.ny_day[k] || m.ny_min[k - 1] < NY_10H);
         if !first_from_10 || m.ny_min[k] >= NY_16H || weekday(m.ny_t(k)) >= 5 {
             continue;
         }
-        let side = regime(m.t[k], dgs10, dollar, vix) * sign;
+        let side = regime_at(m.t[k]) * sign;
         sig.exit_long[k] = side != 1;
         sig.exit_short[k] = side != -1;
         if side != 0 && a[k].is_finite() {
-            sig.place(k, side, m.c[k - 1] - side as f64 * 3.0 * a[k], f64::NAN, m.n as i64, f64::NAN);
+            sig.place(k, side, m.c[k - 1] - side as f64 * mult * a[k], f64::NAN, m.n as i64, f64::NAN);
         }
     }
     sig
@@ -99,7 +128,7 @@ pub fn release_drift(m: &Market) -> Sig {
 
 pub fn release_drift_with(m: &Market, events: &[i64], vix: &Series, curve: &Series) -> Sig {
     let mut sig = Sig::blank(m.n);
-    let a = daily_atr(m);
+    let a = atr_before(m, DAY);
     for &e in events {
         let i0 = m.t.partition_point(|&x| x < e);
         // the 08:30, 08:45 and 09:00 bars, back to back
@@ -165,6 +194,28 @@ mod tests {
         assert_eq!(regime(1000, &down, &down, &vix), -1);
         assert_eq!(regime(1000, &up, &down, &vix), 0);
         assert_eq!(regime(1000, &up, &up, &flat(0, 31.0)), 0);
+    }
+
+    #[test]
+    fn the_real_rate_regime_is_the_sign_of_its_20_release_change() {
+        let up = Series::new((0..21).collect(), (0..21).map(|k| k as f64 / 100.0).collect());
+        let down = Series::new((0..21).collect(), (0..21).map(|k| -(k as f64)).collect());
+        let vix = flat(0, 15.0);
+        assert_eq!(real_regime(20, &up, &vix), 1);
+        assert_eq!(real_regime(19, &up, &vix), 0); // 20 releases known only
+        assert_eq!(real_regime(20, &down, &vix), -1);
+        assert_eq!(real_regime(20, &flat(0, 1.0), &vix), 0);
+        assert_eq!(real_regime(20, &up, &flat(0, 30.5)), 0);
+    }
+
+    #[test]
+    fn an_h4_stop_is_tighter_than_three_daily_atr() {
+        let m = market("XAUUSD", 1_704_672_000 + NY, 5 * 96);
+        let up = Series::new((0..21).collect(), (0..21).map(|k| k as f64).collect());
+        let (d, h) = (bias(&m, |t| regime(t, &up, &up, &flat(0, 15.0)), DAY, 3.0), bias(&m, |t| regime(t, &up, &up, &flat(0, 15.0)), H4, 1.5));
+        let k = (0..m.n).rev().find(|&i| d.entry[i] != 0).unwrap();
+        assert_eq!((d.entry[k], h.entry[k]), (-1, -1)); // gold short when rates and dollar rise
+        assert!(m.c[k - 1] < h.sl[k] && h.sl[k] < d.sl[k]);
     }
 
     #[test]
