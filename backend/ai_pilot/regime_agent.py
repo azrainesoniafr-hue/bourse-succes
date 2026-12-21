@@ -195,13 +195,14 @@ async def run(db, notify: bool = True, now: Optional[datetime] = None) -> Dict[s
     for s, r in regimes.items():
         logger.info(f"[AI pilot] {s} {r['regime']} x{r['risk_multiplier']}: {r['rationale']}")
     assignments = await _store(db, regimes, until)
-    await db[RUNS].insert_one(dict(doc))
+    doc["notified"] = False
     if notify:
         from trading.daily_check import _telegram
         text = summary(doc, assignments)
         if doc["session"] == "London":
             text += "\n" + html.escape(await daily_report(db, now))
         doc["notified"] = await _telegram(text)
+    await db[RUNS].insert_one(dict(doc))
     return doc
 
 
