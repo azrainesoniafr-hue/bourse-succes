@@ -450,6 +450,29 @@ pub fn sentiment_volume(volume: f64, multiplier: f64) -> f64 {
 
 // ── paper_monitor: entry gates, in `_check_signals`' order ──────────────────────────────────────────────────────
 
+/// `ai_pilot.regime_agent.gate`: (refusal, risk multiplier) of a BUY or SELL on the AI regime pilot's account;
+/// (None, 1.0) on any other account. The multiplier goes into the sentiment one.
+pub fn ai_regime_gate(account: &Value, symbol: &str, side: &str, now_us: i64) -> (Option<String>, f64) {
+    if account.get("account_id").and_then(Value::as_str) != Some("AI_REGIME_PILOT") {
+        return (None, 1.0);
+    }
+    let r = account.get("ai_regime").and_then(|m| m.get(symbol)).cloned().unwrap_or(Value::Null);
+    let regime = r.get("regime").and_then(Value::as_str).unwrap_or("NO_TRADE");
+    let until = r.get("valid_until").and_then(Value::as_str).filter(|u| !u.is_empty()).and_then(parse_iso);
+    if until.is_none_or(|(us, _)| now_us >= us) {
+        return (Some(format!("Rejected: AI regime of {symbol} expired or missing")), 0.0);
+    }
+    let cap = if regime == "RANGE" { 0.5 } else { 1.0 };
+    let mult = r.get("risk_multiplier").and_then(Value::as_f64).unwrap_or(0.0).min(cap);
+    if !matches!(regime, "BULL" | "BEAR" | "RANGE") || mult <= 0.0 {
+        return (Some(format!("Rejected: AI regime {regime} on {symbol}, no new entry")), 0.0);
+    }
+    if (regime == "BULL" && side != "BUY") || (regime == "BEAR" && side != "SELL") {
+        return (Some(format!("Rejected: AI regime {regime} on {symbol} allows no {side}")), 0.0);
+    }
+    (None, mult)
+}
+
 /// `BaseStrategy.validate_signal`: confidence 40 or more, a side, stop and target on the right sides of the entry.
 pub fn validate_signal(action: &str, confidence: f64, entry: f64, stop: Option<f64>, target: Option<f64>) -> bool {
     let (Some(sl), Some(tp)) = (stop, target) else { return false };
@@ -835,6 +858,28 @@ mod tests {
         assert_eq!(py_g5(99999.5), "1e+05");
         assert_eq!(py_g5(12.3456789), "12.346");
         assert_eq!(py_g5(123456.0), "1.2346e+05");
+    }
+
+    #[test]
+    fn ai_regime_gate_as_python() {
+        // The same cases and answers as backend/tests/test_ai_pilot.py::test_gate.
+        let now = parse_iso("2026-12-21T08:00:00+00:00").unwrap().0;
+        let acc = |regime: &str, mult: f64, until: &str| {
+            json!({"account_id": "AI_REGIME_PILOT", "ai_regime": {"XAUUSD": {"regime": regime, "risk_multiplier": mult, "valid_until": until}}})
+        };
+        let later = "2026-12-21T13:15:00+00:00";
+        let no = |m: &str| (Some(m.to_string()), 0.0);
+        assert_eq!(ai_regime_gate(&json!({"account_id": "PAPER_X"}), "XAUUSD", "SELL", now), (None, 1.0));
+        assert_eq!(ai_regime_gate(&json!({"account_id": "AI_REGIME_PILOT"}), "XAUUSD", "BUY", now), no("Rejected: AI regime of XAUUSD expired or missing"));
+        assert_eq!(ai_regime_gate(&acc("BULL", 1.0, "2026-12-21T08:00:00+00:00"), "XAUUSD", "BUY", now), no("Rejected: AI regime of XAUUSD expired or missing"));
+        assert_eq!(ai_regime_gate(&acc("BULL", 1.0, later), "XAUUSD", "BUY", now), (None, 1.0));
+        assert_eq!(ai_regime_gate(&acc("BULL", 1.0, later), "XAUUSD", "SELL", now), no("Rejected: AI regime BULL on XAUUSD allows no SELL"));
+        assert_eq!(ai_regime_gate(&acc("BEAR", 0.5, later), "XAUUSD", "SELL", now), (None, 0.5));
+        assert_eq!(ai_regime_gate(&acc("BEAR", 0.5, later), "XAUUSD", "BUY", now), no("Rejected: AI regime BEAR on XAUUSD allows no BUY"));
+        assert_eq!(ai_regime_gate(&acc("RANGE", 1.0, later), "XAUUSD", "SELL", now), (None, 0.5));
+        assert_eq!(ai_regime_gate(&acc("BULL", 0.0, later), "XAUUSD", "BUY", now), no("Rejected: AI regime BULL on XAUUSD, no new entry"));
+        assert_eq!(ai_regime_gate(&acc("NO_TRADE", 0.0, later), "XAUUSD", "BUY", now), no("Rejected: AI regime NO_TRADE on XAUUSD, no new entry"));
+        assert_eq!(ai_regime_gate(&acc("BULL", 1.0, later), "EURUSD", "BUY", now), no("Rejected: AI regime of EURUSD expired or missing"));
     }
 
     #[test]

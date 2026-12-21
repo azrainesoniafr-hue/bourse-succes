@@ -1119,6 +1119,11 @@ impl<'c> Engine<'c> {
             let r = "Rejected: invalid signal (SL or TP missing or on the wrong side, or confidence under 40)".to_string();
             return self.log(a, side, confidence, entry_price, false, r, None);
         }
+        let (regime_refusal, regime_mult) = paper::ai_regime_gate(account, symbol, side, now_us);
+        if let Some(r) = regime_refusal {
+            self.log(a, side, confidence, entry_price, false, r, None)?;
+            return self.follow(a, signal, side, meta, "ai_regime", None);
+        }
         if paper::market_closed(symbol, now_us) {
             return self.log(a, side, confidence, entry_price, false, format!("Rejected: market closed for {symbol}"), None);
         }
@@ -1160,7 +1165,7 @@ impl<'c> Engine<'c> {
             self.log(a, side, confidence, actual, false, r, None)?;
             return self.follow(a, signal, side, meta, "sentiment", Some((bid, ask)));
         }
-        let multiplier = f(&sent, "volume_multiplier");
+        let multiplier = f(&sent, "volume_multiplier") * regime_mult;
         if let Some(r) = paper::cost_refusal(self.costs, symbol, actual, sl, bid, ask, now_us) {
             self.log(a, side, confidence, actual, false, r, None)?;
             return self.follow(a, signal, side, meta, "cost", Some((bid, ask)));

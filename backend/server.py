@@ -193,6 +193,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"[WARN] Daily check not scheduled: {e}")
 
+    try:   # AI regime pilot: 07:30 and 13:00 UTC on weekdays, drives the paper account AI_REGIME_PILOT (ai_pilot/)
+        from ai_pilot.regime_agent import scheduler_loop as _ai_pilot_loop
+        app.state.ai_pilot_task = asyncio.create_task(_ai_pilot_loop(_val_db))
+    except Exception as e:
+        logger.warning(f"[WARN] AI regime pilot not scheduled: {e}")
+
     logger.info("[OK] Application startup complete")
 
     yield
@@ -214,6 +220,8 @@ async def lifespan(app: FastAPI):
         pass
     if getattr(app.state, "daily_check_task", None) is not None:
         app.state.daily_check_task.cancel()
+    if getattr(app.state, "ai_pilot_task", None) is not None:
+        app.state.ai_pilot_task.cancel()
 
     # Stop paper monitor
     try:

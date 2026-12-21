@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Set
 import aiohttp
 import pandas as pd
 
+from ai_pilot.regime_agent import gate as ai_regime_gate
 from backtesting.engine import MAX_COST_SHARE_OF_STOP, MAX_SPREAD_SHARE_OF_STOP, commission_per_lot, cost_share_of_stop
 from config.ftmo_rules import market_closed, pre_close_block, server_time
 from config.settings import get_settings
@@ -852,6 +853,17 @@ class PaperPositionMonitor:
                         )
                         continue
 
+                    # The AI regime pilot's account only (ai_pilot/regime_agent.py); Rust: paper::ai_regime_gate.
+                    regime_refusal, regime_mult = ai_regime_gate(account, symbol, sig_value, now)
+                    if regime_refusal:
+                        await self._log_paper_signal(
+                            db, account_id, strategy_name, symbol,
+                            sig_value, confidence, entry_price, False, regime_refusal, reasons,
+                            timeframes=sig_timeframes,
+                        )
+                        await self._follow_signal(db, account_id, strategy_name, symbol, signal, "ai_regime", now=now)
+                        continue
+
                     if _market_closed(symbol, now):
                         await self._log_paper_signal(
                             db, account_id, strategy_name, symbol,
@@ -988,7 +1000,7 @@ class PaperPositionMonitor:
                             )
                             await self._follow_signal(db, account_id, strategy_name, symbol, signal, "sentiment", tick, now)
                             continue
-                        volume_multiplier = sentiment["volume_multiplier"]
+                        volume_multiplier = sentiment["volume_multiplier"] * regime_mult
                     except Exception as e:
                         logger.warning(f"Sentiment filter error: {e} — trade bloqué par précaution")
                         continue

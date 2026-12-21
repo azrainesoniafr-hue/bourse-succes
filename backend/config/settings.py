@@ -106,6 +106,13 @@ class Settings(BaseSettings):
     # NanoGPT (chart review requested from Telegram)
     nano_gpt_api_key: str = ""
 
+    # AI regime pilot (ai_pilot/): an OpenAI-compatible API, set only in backend/.env. AI_PILOT_MODEL may list
+    # several models, comma-separated: the next one is asked when the one before fails.
+    ai_pilot_base_url: str = ""
+    ai_pilot_api_key: str = ""
+    ai_pilot_model: str = ""
+    fred_api_key: str = ""
+
     @property
     def cors_origins(self) -> list[str]:
         origins = [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]

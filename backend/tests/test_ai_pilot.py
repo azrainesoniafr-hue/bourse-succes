@@ -1,0 +1,136 @@
+"""ai_pilot: the paper gate (same cases as Rust's paper::tests::ai_regime_gate_as_python), the strict reading of the
+LLM's JSON, the schedule and a whole run on a fake database, with the LLM down then answering."""
+import asyncio
+from datetime import datetime, timezone
+
+from ai_pilot import context_builder, llm_client, regime_agent as ra
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)   # a Monday
+LATER = "2026-12-21T13:15:00+00:00"
+
+
+def acc(regime, mult, until):
+    return {"account_id": ra.ACCOUNT_ID,
+            "ai_regime": {"XAUUSD": {"regime": regime, "risk_multiplier": mult, "valid_until": until}}}
+
+
+def test_gate():
+    no = lambda m: (m, 0.0)  # noqa: E731
+    assert ra.gate({"account_id": "PAPER_X"}, "XAUUSD", "SELL", NOW) == (None, 1.0)
+    assert ra.gate({"account_id": ra.ACCOUNT_ID}, "XAUUSD", "BUY", NOW) == no("Rejected: AI regime of XAUUSD expired or missing")
+    assert ra.gate(acc("BULL", 1.0, NOW.isoformat()), "XAUUSD", "BUY", NOW) == no("Rejected: AI regime of XAUUSD expired or missing")
+    assert ra.gate(acc("BULL", 1.0, LATER), "XAUUSD", "BUY", NOW) == (None, 1.0)
+    assert ra.gate(acc("BULL", 1.0, LATER), "XAUUSD", "SELL", NOW) == no("Rejected: AI regime BULL on XAUUSD allows no SELL")
+    assert ra.gate(acc("BEAR", 0.5, LATER), "XAUUSD", "SELL", NOW) == (None, 0.5)
+    assert ra.gate(acc("BEAR", 0.5, LATER), "XAUUSD", "BUY", NOW) == no("Rejected: AI regime BEAR on XAUUSD allows no BUY")
+    assert ra.gate(acc("RANGE", 1.0, LATER), "XAUUSD", "SELL", NOW) == (None, 0.5)
+    assert ra.gate(acc("BULL", 0.0, LATER), "XAUUSD", "BUY", NOW) == no("Rejected: AI regime BULL on XAUUSD, no new entry")
+    assert ra.gate(acc("NO_TRADE", 0.0, LATER), "XAUUSD", "BUY", NOW) == no("Rejected: AI regime NO_TRADE on XAUUSD, no new entry")
+    assert ra.gate(acc("BULL", 1.0, LATER), "EURUSD", "BUY", NOW) == no("Rejected: AI regime of EURUSD expired or missing")
+
+
+def test_parse_keeps_only_what_the_schema_allows():
+    good = {"regime": "BEAR", "risk_multiplier": 0.5, "rationale": " Below both SMAs. "}
+    got = ra.parse({"A": good, "B": {**good, "regime": "SHORT"}, "C": {**good, "risk_multiplier": 2},
+                    "D": {**good, "regime": "NO_TRADE"}, "E": {**good, "risk_multiplier": True}, "F": "x"},
+                   ["A", "B", "C", "D", "E", "F", "G"])
+    assert got["A"] == {"regime": "BEAR", "risk_multiplier": 0.5, "rationale": "Below both SMAs."}
+    assert all(got[s] == ra.no_trade("invalid JSON answer") for s in "BCDEFG")
+    assert ra.parse(None, ["A"])["A"]["regime"] == "NO_TRADE"
+
+
+def test_schedule():
+    assert ra.next_run(NOW) == datetime(2026, 12, 21, 13, 0, tzinfo=UTC)
+    assert ra.valid_until(datetime(2026, 12, 21, 7, 30, tzinfo=UTC)) == datetime(2026, 12, 21, 13, 15, tzinfo=UTC)
+    assert ra.valid_until(datetime(2026, 12, 21, 13, 0, tzinfo=UTC)) == datetime(2026, 12, 22, 7, 45, tzinfo=UTC)
+    friday = datetime(2026, 12, 25, 13, 0, tzinfo=UTC)
+    assert ra.next_run(friday) == datetime(2026, 12, 28, 7, 30, tzinfo=UTC)
+    assert ra.valid_until(friday) == datetime(2026, 12, 26, 7, 45, tzinfo=UTC)   # not over the weekend
+
+
+def test_structure_reads_closed_bars():
+    bars = [{"open": 100 + i, "high": 101 + i, "low": 99 + i, "close": 100.5 + i} for i in range(60)]
+    s = context_builder.structure(bars, bars)
+    assert s["price"] == 159.5 and s["high_5d"] == 159 and s["low_20d"] == 138   # the forming bar is the price only
+    assert s["d1_trend"]["label"] == "up" and s["atr14_h4"] == 2.0
+
+
+class _Col:
+    def __init__(self, docs=None):
+        self.docs = list(docs or [])
+
+    def _ok(self, d, q):
+        return all(d.get(k) == v for k, v in q.items() if not isinstance(v, dict))
+
+    async def find_one(self, q, *a, **k):
+        return next((d for d in self.docs if self._ok(d, q)), None)
+
+    async def insert_one(self, d):
+        self.docs.append(d)
+
+    async def update_one(self, q, u, upsert=False):
+        d = await self.find_one(q)
+        d.update(u["$set"])
+
+    def find(self, q, *a):
+        docs = [d for d in self.docs if self._ok(d, q)]
+
+        class C:
+            async def to_list(self, n):
+                return docs
+        return C()
+
+    async def count_documents(self, q):
+        return 0
+
+
+class _Db(dict):
+    def __missing__(self, k):
+        self[k] = _Col()
+        return self[k]
+
+
+def test_a_run_fails_closed_then_follows_the_answer(monkeypatch):
+    db = _Db(paper_accounts=_Col([{"account_id": ra.BEST_ACCOUNT_ID, "assignments": {
+        "XAUUSD": "EMA_PULLBACK_TREND", "GBPUSD": "ORB_LONDON_OPEN", "USDJPY": "ASIAN_RANGE_BREAKOUT"}}]))
+    bars = [{"open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0}] * 60
+    ctx = {"at": NOW.isoformat(), "macro": {}, "calendar_next_24h": [],
+           "symbols": {s: context_builder.structure(bars, bars) for s in context_builder.SYMBOLS}}
+    ctx["symbols"]["US500.cash"] = {"error": "ContextError('no bars')"}
+    sent = []
+
+    async def build(now):
+        return ctx
+
+    async def down(messages, schema):
+        raise llm_client.LLMError("HTTP 503")
+
+    async def telegram(text):
+        sent.append(text)
+        return True
+
+    from trading import daily_check
+    monkeypatch.setattr(context_builder, "build", build)
+    monkeypatch.setattr(llm_client, "chat_json", down)
+    monkeypatch.setattr(daily_check, "_telegram", telegram)
+    doc = asyncio.run(ra.run(db, now=NOW))
+    pilot = db["paper_accounts"].docs[1]
+    assert pilot["account_id"] == ra.ACCOUNT_ID and pilot["is_running"] and pilot["risk_pct"] == 1.0
+    assert pilot["assignments"] == {"XAUUSD": "EMA_PULLBACK_TREND", "USDJPY": "ASIAN_RANGE_BREAKOUT"}
+    assert all(r["regime"] == "NO_TRADE" for r in pilot["ai_regime"].values())
+    assert pilot["ai_regime"]["US500.cash"]["rationale"].startswith("no price data")
+    assert doc["errors"] == ["LLM: HTTP 503"] and db[ra.RUNS].docs and sent[0].startswith("🤖 <b>AI regime</b>")
+
+    async def answers(messages, schema):
+        assert schema["required"] == ["XAUUSD", "USDJPY", "EURUSD", "US100.cash"]   # US500 had no bars
+        one = {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs."}
+        return {s: one for s in schema["required"]}, "model-x"
+
+    monkeypatch.setattr(llm_client, "chat_json", answers)
+    asyncio.run(ra.run(db, now=NOW))
+    pilot = db["paper_accounts"].docs[1]
+    assert pilot["ai_regime"]["XAUUSD"] == {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs.",
+                                            "valid_until": "2026-12-21T13:15:00+00:00"}
+    assert ra.gate(pilot, "XAUUSD", "BUY", NOW) == (None, 1.0)
+    assert ra.gate(pilot, "US500.cash", "BUY", NOW)[0] == "Rejected: AI regime NO_TRADE on US500.cash, no new entry"
