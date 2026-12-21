@@ -1,5 +1,9 @@
-"""OpenAI-compatible chat client of the AI regime pilot: AI_PILOT_BASE_URL (e.g. https://host/v1), AI_PILOT_API_KEY and
-AI_PILOT_MODEL from backend/.env. 30 s at most a call; any failure raises LLMError, never half an answer."""
+"""Local LLM of the AI regime pilot (owner prompt 2026-12-22: 100 % local and free): Ollama's /api/chat on the Windows
+host, model AI_PILOT_OLLAMA_MODEL (qwen2.5:7b, 5.2 GB of the RTX 3070's 8 GB). keep_alive 2 min frees the VRAM after
+each run. Any failure raises LLMError, never half an answer.
+
+The answer is held to the JSON schema (Ollama's `format`): measured 2026-12-22 on a real run's context, plain
+format "json" left out risk_multiplier on 5 symbols of 5."""
 import asyncio
 import json
 import logging
@@ -10,7 +14,9 @@ import aiohttp
 from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
-TIMEOUT_S = 30
+TIMEOUT_S = 60
+LOAD_TIMEOUT_S = 180   # the first load after a reboot read 4.7 GB from disk in 48 s; later ones take ~3 s
+NUM_CTX = 8192         # a run's context is ~2 200 tokens; Ollama would cut a longer prompt silently
 
 
 class LLMError(RuntimeError):
@@ -18,30 +24,29 @@ class LLMError(RuntimeError):
 
 
 async def chat_json(messages: List[Dict[str, str]], schema: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
-    """(the JSON object answered, the model the API says answered). The models of AI_PILOT_MODEL are asked in turn."""
+    """(the JSON object answered, the model that answered)."""
     s = get_settings()
-    models = [m.strip() for m in s.ai_pilot_model.split(",") if m.strip()]
-    if not (s.ai_pilot_base_url and s.ai_pilot_api_key and models):
-        raise LLMError("AI_PILOT_BASE_URL, AI_PILOT_API_KEY or AI_PILOT_MODEL missing in backend/.env")
-    url = s.ai_pilot_base_url.rstrip("/") + "/chat/completions"
-    headers = {"Authorization": f"Bearer {s.ai_pilot_api_key}"}
-    errors = []
-    for model in models:
-        body = {"model": model, "messages": messages,
-                "response_format": {"type": "json_schema",
-                                    "json_schema": {"name": "answer", "strict": True, "schema": schema}}}
-        try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_S)) as session:
-                async with session.post(url, json=body, headers=headers) as resp:
-                    text = await resp.text()
-                    if resp.status != 200:
-                        raise LLMError(f"HTTP {resp.status}: {text[:200]}")
-            data = json.loads(text)
-            answer = json.loads(data["choices"][0]["message"]["content"])
-            if not isinstance(answer, dict):
-                raise LLMError("the answer is not a JSON object")
-            return answer, str(data.get("model") or model)
-        except (aiohttp.ClientError, asyncio.TimeoutError, LLMError, ValueError, KeyError, IndexError, TypeError) as e:
-            errors.append(f"{model}: {e!r}".replace(s.ai_pilot_api_key, "***")[:300])
-            logger.warning(f"[AI pilot] {errors[-1]}")
-    raise LLMError("; ".join(errors))
+    url, model = s.ai_pilot_ollama_url.rstrip("/") + "/api/chat", s.ai_pilot_ollama_model
+    body = {"model": model, "messages": messages, "format": schema, "stream": False, "keep_alive": "2m",
+            "options": {"temperature": 0, "num_ctx": NUM_CTX}}
+    try:
+        async with aiohttp.ClientSession() as session:
+            # empty messages = load the model only, so the 60 s are the answer's alone
+            async with session.post(url, json={"model": model, "messages": [], "keep_alive": "2m"},
+                                    timeout=aiohttp.ClientTimeout(total=LOAD_TIMEOUT_S)) as resp:
+                if resp.status != 200:
+                    raise LLMError(f"load: HTTP {resp.status}: {(await resp.text())[:200]}")
+            async with session.post(url, json=body, timeout=aiohttp.ClientTimeout(total=TIMEOUT_S)) as resp:
+                text = await resp.text()
+                if resp.status != 200:
+                    raise LLMError(f"HTTP {resp.status}: {text[:200]}")
+        data = json.loads(text)
+        if data.get("prompt_eval_count", 0) + data.get("eval_count", 0) >= NUM_CTX:
+            raise LLMError("context window full, the prompt or the answer was cut")
+        answer = json.loads(data["message"]["content"])
+        if not isinstance(answer, dict):
+            raise LLMError("the answer is not a JSON object")
+        return answer, str(data.get("model") or model)
+    except (aiohttp.ClientError, asyncio.TimeoutError, LLMError, ValueError, KeyError, TypeError) as e:
+        logger.warning(f"[AI pilot] {model}: {e!r}"[:300])
+        raise LLMError(f"{model}: {e!r}"[:300]) from None

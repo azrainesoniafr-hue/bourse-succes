@@ -1,5 +1,6 @@
 """ai_pilot: the paper gate (same cases as Rust's paper::tests::ai_regime_gate_as_python), the strict reading of the
-LLM's JSON, the schedule and a whole run on a fake database, with the LLM down then answering."""
+LLM's JSON, the schedule, a whole run on a fake database with the LLM down then answering, and the Ollama client
+against a fake Ollama."""
 import asyncio
 from datetime import datetime, timezone
 
@@ -134,3 +135,41 @@ def test_a_run_fails_closed_then_follows_the_answer(monkeypatch):
                                             "valid_until": "2026-12-21T13:15:00+00:00"}
     assert ra.gate(pilot, "XAUUSD", "BUY", NOW) == (None, 1.0)
     assert ra.gate(pilot, "US500.cash", "BUY", NOW)[0] == "Rejected: AI regime NO_TRADE on US500.cash, no new entry"
+
+
+def test_ollama_client_loads_then_asks_for_the_schema(monkeypatch):
+    from aiohttp import web
+    from config.settings import get_settings
+    seen, replies = [], ['{"XAUUSD": {"regime": "BULL"}}', "[1]", "no json", "{}"]
+
+    async def chat(request):
+        seen.append(await request.json())
+        tokens = 8000 if len(replies) == 1 else 2200   # the last answer fills the context window
+        return web.json_response({"model": "qwen2.5:7b", "message": {"content": replies.pop(0) if seen[-1]["messages"] else ""},
+                                  "prompt_eval_count": tokens, "eval_count": 200})
+
+    async def main():
+        app = web.Application()
+        app.router.add_post("/api/chat", chat)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        monkeypatch.setattr(get_settings(), "ai_pilot_ollama_url", f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}")
+        monkeypatch.setattr(get_settings(), "ai_pilot_ollama_model", "qwen2.5:7b")
+        msgs = [{"role": "user", "content": "x"}]
+        try:
+            assert await llm_client.chat_json(msgs, {"type": "object"}) == ({"XAUUSD": {"regime": "BULL"}}, "qwen2.5:7b")
+            for _ in range(3):   # not an object, not JSON, context full
+                try:
+                    await llm_client.chat_json(msgs, {"type": "object"})
+                    raise AssertionError("no LLMError")
+                except llm_client.LLMError:
+                    pass
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(main())
+    assert seen[0] == {"model": "qwen2.5:7b", "messages": [], "keep_alive": "2m"}
+    assert seen[1] == {"model": "qwen2.5:7b", "messages": [{"role": "user", "content": "x"}], "format": {"type": "object"},
+                       "stream": False, "keep_alive": "2m", "options": {"temperature": 0, "num_ctx": 8192}}
