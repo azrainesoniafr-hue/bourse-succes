@@ -171,7 +171,7 @@ def test_ollama_client_loads_then_asks_for_the_schema(monkeypatch):
     async def chat(request):
         seen.append(await request.json())
         tokens = 8000 if len(replies) == 1 else 2200   # the last answer fills the context window
-        return web.json_response({"model": "qwen2.5:7b", "message": {"content": replies.pop(0) if seen[-1]["messages"] else ""},
+        return web.json_response({"model": "qwen3:8b", "message": {"content": replies.pop(0) if seen[-1]["messages"] else ""},
                                   "prompt_eval_count": tokens, "eval_count": 200})
 
     async def main():
@@ -182,10 +182,10 @@ def test_ollama_client_loads_then_asks_for_the_schema(monkeypatch):
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
         monkeypatch.setattr(get_settings(), "ai_pilot_ollama_url", f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}")
-        monkeypatch.setattr(get_settings(), "ai_pilot_ollama_model", "qwen2.5:7b")
+        monkeypatch.setattr(get_settings(), "ai_pilot_ollama_model", "qwen3:8b")
         msgs = [{"role": "user", "content": "x"}]
         try:
-            assert await llm_client.chat_json(msgs, {"type": "object"}) == ({"XAUUSD": {"regime": "BULL"}}, "qwen2.5:7b")
+            assert await llm_client.chat_json(msgs, {"type": "object"}) == ({"XAUUSD": {"regime": "BULL"}}, "qwen3:8b")
             for _ in range(3):   # not an object, not JSON, context full
                 try:
                     await llm_client.chat_json(msgs, {"type": "object"})
@@ -196,6 +196,6 @@ def test_ollama_client_loads_then_asks_for_the_schema(monkeypatch):
             await runner.cleanup()
 
     asyncio.run(main())
-    assert seen[0] == {"model": "qwen2.5:7b", "messages": [], "keep_alive": "2m"}
-    assert seen[1] == {"model": "qwen2.5:7b", "messages": [{"role": "user", "content": "x"}], "format": {"type": "object"},
-                       "stream": False, "keep_alive": "2m", "options": {"temperature": 0, "num_ctx": 8192}}
+    assert seen[0] == {"model": "qwen3:8b", "messages": [], "keep_alive": "2m"}
+    assert seen[1] == {"model": "qwen3:8b", "messages": [{"role": "user", "content": "x"}], "format": {"type": "object"},
+                       "think": True, "stream": False, "keep_alive": "2m", "options": {"temperature": 0, "num_ctx": 8192}}

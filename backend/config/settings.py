@@ -108,7 +108,7 @@ class Settings(BaseSettings):
 
     # AI regime pilot (ai_pilot/): Ollama on the Windows host, reached from the container
     ai_pilot_ollama_url: str = "http://host.docker.internal:11434"
-    ai_pilot_ollama_model: str = "qwen2.5:7b"
+    ai_pilot_ollama_model: str = "qwen3:8b"
     fred_api_key: str = ""
 
     @property
