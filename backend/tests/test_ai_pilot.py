@@ -2,7 +2,7 @@
 LLM's JSON, the schedule, a whole run on a fake database with the LLM down then answering, and the Ollama client
 against a fake Ollama."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ai_pilot import context_builder, llm_client, regime_agent as ra
 
@@ -49,6 +49,32 @@ def test_schedule():
     assert ra.next_run(friday) == datetime(2026, 12, 28, 7, 30, tzinfo=UTC)
     assert ra.valid_until(friday) == datetime(2026, 12, 26, 7, 45, tzinfo=UTC)   # not over the weekend
 
+
+
+def test_scheduler_never_runs_before_the_hour(monkeypatch):
+    clock, seen = [datetime(2026, 12, 21, 7, 0, tzinfo=UTC)], []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    async def early_sleep(s):   # wakes a second early, as on 2026-12-21
+        clock[0] += timedelta(seconds=s - 1 if s > 1 else s)
+
+    async def run(db, **k):
+        seen.append(clock[0])
+        if len(seen) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(ra, "datetime", Clock)
+    monkeypatch.setattr(ra.asyncio, "sleep", early_sleep)
+    monkeypatch.setattr(ra, "run", run)
+    try:
+        asyncio.run(ra.scheduler_loop(_Db()))
+    except asyncio.CancelledError:
+        pass
+    assert seen[1:] == [datetime(2026, 12, 21, 7, 30, tzinfo=UTC), datetime(2026, 12, 21, 13, 0, tzinfo=UTC)]
 
 def test_structure_reads_closed_bars():
     bars = [{"open": 100 + i, "high": 101 + i, "low": 99 + i, "close": 100.5 + i} for i in range(60)]

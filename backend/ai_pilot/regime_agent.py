@@ -220,8 +220,11 @@ async def scheduler_loop(db) -> None:
     except Exception as e:
         logger.error(f"[AI pilot] start run failed: {e!r}")
     while True:
-        now = datetime.now(timezone.utc)
-        await asyncio.sleep((next_run(now) - now).total_seconds())
+        target = next_run(datetime.now(timezone.utc))
+        # sleep can wake a second early on the wall clock: the runs of 2026-12-21 at 07:29:59 and 12:59:59 took
+        # 07:30 and 13:00 for their next run, so their regimes expired after 15 minutes
+        while (left := (target - datetime.now(timezone.utc)).total_seconds()) > 0:
+            await asyncio.sleep(left)
         try:
             await run(db)
         except asyncio.CancelledError:
