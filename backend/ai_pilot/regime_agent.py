@@ -156,14 +156,25 @@ def summary(doc: Dict[str, Any], assignments: Dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-async def decide(now: datetime) -> Tuple[Dict[str, Dict[str, Any]], Optional[str], List[str], Optional[Dict]]:
-    """(regimes, model, errors, context): context, LLM, JSON, with NO_TRADE wherever a step failed. Writes nothing."""
+def consensus(a: Dict[str, Dict[str, Any]], b: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Strict: a symbol keeps its regime only when both passes give the same regime and multiplier, else NO_TRADE."""
+    return {s: a[s] if (a[s]["regime"], a[s]["risk_multiplier"]) == (b[s]["regime"], b[s]["risk_multiplier"])
+            else no_trade(f"passes disagree: {a[s]['regime']} x{a[s]['risk_multiplier']:g} "
+                          f"vs {b[s]['regime']} x{b[s]['risk_multiplier']:g}")
+            for s in a}
+
+
+async def decide(now: datetime) -> Tuple[Dict[str, Dict[str, Any]], Optional[str], List[str], Optional[Dict], List[Dict]]:
+    """(regimes, model, errors, context, passes): context, LLM, JSON, with NO_TRADE wherever a step failed. Writes
+    nothing. The LLM is asked twice, symbols in order then reversed: at temperature 0 the answer is fixed for one
+    input but moved with the order on 8 symbols of 20 in the bench of 2026-12-22, so only what both passes agree on
+    is kept. Each pass has llm_client's timeouts: at worst ~8 min, within the old regime's 15 min of grace."""
     from ai_pilot import context_builder
     from ai_pilot.llm_client import LLMError, chat_json
     symbols = list(context_builder.SYMBOLS)
     regimes = {s: no_trade("context unavailable") for s in symbols}
     errors: List[str] = []
-    model, context = None, None
+    model, context, passes = None, None, []
     try:
         context = await context_builder.build(now)
     except Exception as e:
@@ -173,25 +184,27 @@ async def decide(now: datetime) -> Tuple[Dict[str, Dict[str, Any]], Optional[str
         for s in set(symbols) - set(usable):
             regimes[s] = no_trade(f"no price data ({context['symbols'][s]['error'][:120]})")
         if usable:
-            seen = {**context, "symbols": {s: context["symbols"][s] for s in usable}}
-            messages = [{"role": "system", "content": SYSTEM},
-                        {"role": "user", "content": json.dumps(seen, ensure_ascii=False, default=str)}]
             try:
-                answer, model = await chat_json(messages, schema(usable))
-                regimes.update(parse(answer, usable))
-            except LLMError as e:
+                for order in (usable, usable[::-1]):
+                    seen = {**context, "symbols": {s: context["symbols"][s] for s in order}}
+                    messages = [{"role": "system", "content": SYSTEM},
+                                {"role": "user", "content": json.dumps(seen, ensure_ascii=False, default=str)}]
+                    answer, model = await chat_json(messages, schema(order))
+                    passes.append(parse(answer, usable))
+                regimes.update(consensus(*passes))
+            except LLMError as e:   # one pass missing = no consensus
                 errors.append(f"LLM: {e}")
                 regimes.update({s: no_trade("LLM unavailable") for s in usable})
-    return regimes, model, errors, context
+    return regimes, model, errors, context, passes
 
 
 async def run(db, notify: bool = True, now: Optional[datetime] = None) -> Dict[str, Any]:
     """One regime update (decide), then the account, ai_regime_runs and Telegram."""
     now = now or datetime.now(timezone.utc)
-    regimes, model, errors, context = await decide(now)
+    regimes, model, errors, context, passes = await decide(now)
     until = valid_until(now)
     doc = {"at": now.isoformat(), "session": "London" if now.hour < 12 else "New York", "model": model,
-           "valid_until": until.isoformat(), "regimes": regimes, "errors": errors, "context": context}
+           "valid_until": until.isoformat(), "regimes": regimes, "passes": passes, "errors": errors, "context": context}
     for s, r in regimes.items():
         logger.info(f"[AI pilot] {s} {r['regime']} x{r['risk_multiplier']}: {r['rationale']}")
     assignments = await _store(db, regimes, until)

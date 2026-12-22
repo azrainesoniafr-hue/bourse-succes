@@ -41,6 +41,36 @@ def test_parse_keeps_only_what_the_schema_allows():
     assert ra.parse(None, ["A"])["A"]["regime"] == "NO_TRADE"
 
 
+
+def test_consensus_is_strict_and_needs_both_passes(monkeypatch):
+    bull = {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs."}
+    a = {"A": bull, "B": bull, "C": bull, "D": ra.no_trade("x")}
+    b = {"A": {**bull, "rationale": "other words"}, "B": {**bull, "risk_multiplier": 0.5},
+         "C": {**bull, "regime": "RANGE", "risk_multiplier": 0.5}, "D": ra.no_trade("y")}
+    got = ra.consensus(a, b)
+    assert got["A"] == bull and got["D"] == ra.no_trade("x")
+    assert got["B"] == ra.no_trade("passes disagree: BULL x1 vs BULL x0.5")
+    assert got["C"] == ra.no_trade("passes disagree: BULL x1 vs RANGE x0.5")
+
+    bars = [{"open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0}] * 60
+    ctx = {"symbols": {s: context_builder.structure(bars, bars) for s in context_builder.SYMBOLS}}
+    calls = []
+
+    async def build(now):
+        return ctx
+
+    async def second_fails(messages, schema):
+        calls.append(1)
+        if len(calls) == 2:
+            raise llm_client.LLMError("timeout")
+        return {s: bull for s in schema["required"]}, "model-x"
+
+    monkeypatch.setattr(context_builder, "build", build)
+    monkeypatch.setattr(llm_client, "chat_json", second_fails)
+    regimes, model, errors, _, passes = asyncio.run(ra.decide(NOW))
+    assert errors == ["LLM: timeout"] and len(passes) == 1
+    assert all(r == ra.no_trade("LLM unavailable") for r in regimes.values())
+
 def test_schedule():
     assert ra.next_run(NOW) == datetime(2026, 12, 21, 13, 0, tzinfo=UTC)
     assert ra.valid_until(datetime(2026, 12, 21, 7, 30, tzinfo=UTC)) == datetime(2026, 12, 21, 13, 15, tzinfo=UTC)
@@ -149,13 +179,17 @@ def test_a_run_fails_closed_then_follows_the_answer(monkeypatch):
     assert pilot["ai_regime"]["US500.cash"]["rationale"].startswith("no price data")
     assert doc["errors"] == ["LLM: HTTP 503"] and db[ra.RUNS].docs and sent[0].startswith("🤖 <b>AI regime</b>")
 
+    asked = []
+
     async def answers(messages, schema):
-        assert schema["required"] == ["XAUUSD", "USDJPY", "EURUSD", "US100.cash"]   # US500 had no bars
+        asked.append(schema["required"])
         one = {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs."}
         return {s: one for s in schema["required"]}, "model-x"
 
     monkeypatch.setattr(llm_client, "chat_json", answers)
-    asyncio.run(ra.run(db, now=NOW))
+    doc = asyncio.run(ra.run(db, now=NOW))
+    order = ["XAUUSD", "USDJPY", "EURUSD", "US100.cash"]   # US500 had no bars
+    assert asked == [order, order[::-1]] and len(doc["passes"]) == 2
     pilot = db["paper_accounts"].docs[1]
     assert pilot["ai_regime"]["XAUUSD"] == {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs.",
                                             "valid_until": "2026-12-21T13:15:00+00:00"}
