@@ -49,11 +49,15 @@ async def _calendar(session: aiohttp.ClientSession, now: datetime) -> List[Dict[
         async with session.get(CALENDAR_URL) as r:
             if r.status != 200:
                 raise ContextError(f"calendar: HTTP {r.status}")
-            events = (await r.json()).get("events", [])
+            answer = await r.json()
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
         raise ContextError(f"calendar: {e!r}") from None
+    # a failed fetch answers 200 with an empty or old list: the model would read it as "no event ahead"
+    cause = answer.get("fetch_error") or answer.get("error")
+    if cause or not answer.get("success"):
+        raise ContextError(f"calendar: {cause or 'no success in the answer'}")
     out = []
-    for e in events:
+    for e in answer["events"]:
         try:
             at = datetime.fromisoformat(e["date"])
         except (KeyError, TypeError, ValueError):

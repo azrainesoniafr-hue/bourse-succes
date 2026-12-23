@@ -3,6 +3,7 @@ LLM's JSON, the schedule, the new attempts after a technical failure (never afte
 on a fake database with the LLM down then answering, and the Ollama client
 against a fake Ollama."""
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 
 from ai_pilot import context_builder, llm_client, regime_agent as ra
@@ -255,6 +256,97 @@ class _Db(dict):
     def __missing__(self, k):
         self[k] = _Col()
         return self[k]
+
+
+def test_a_calendar_that_fails_is_not_an_empty_calendar(monkeypatch):
+    """ForexFactory down: technical failure, tried again. Nothing left this week: an answer, passed to the model."""
+    from aiohttp import web
+    from api.routes import economic_calendar_routes as routes
+    from config.settings import get_settings
+    real = datetime.now(UTC)
+    ahead, past = [{"title": "Core PCE", "country": "USD", "impact": "High", "date": (real + timedelta(hours=h)).isoformat()}
+                   for h in (2, -30)]
+    feed, asked = {}, []
+    bars = [{"open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0}] * 60
+
+    async def forexfactory(request):
+        if feed.get("drop"):
+            request.transport.close()
+        return web.Response(status=feed.get("status", 200), text=feed.get("text", ""), content_type="application/json")
+
+    async def events(request):
+        return web.json_response(await routes.get_calendar_events())
+
+    async def fred(*a):
+        return {"value": 1.0}
+
+    async def rates(*a):
+        return bars
+
+    async def nothing(*a):
+        return None
+
+    async def answers(messages, schema):
+        asked.append(json.loads(messages[1]["content"])["calendar_next_24h"])
+        return {s: BULL for s in schema["required"]}, "model-x"
+
+    async def decide(**answer):
+        app = web.Application()
+        app.router.add_get("/ff", forexfactory)
+        app.router.add_get("/events", events)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        monkeypatch.setattr(routes, "_ec", None)   # a backend that has just started: no event kept from before
+        routes._get_ec().API_URL = url + "/ff"
+        monkeypatch.setattr(context_builder, "CALENDAR_URL", url + "/events")
+        feed.clear()
+        feed.update(answer)
+        asked.clear()
+        try:
+            return await ra.decide(real)
+        finally:
+            await runner.cleanup()
+
+    monkeypatch.setattr(get_settings(), "fred_api_key", "k")
+    monkeypatch.setattr(context_builder, "_fred", fred)
+    monkeypatch.setattr(context_builder, "_bars", rates)
+    monkeypatch.setattr(context_builder, "_headlines", nothing)
+    monkeypatch.setattr(llm_client, "chat_json", answers)
+
+    for answer, cause in (({"status": 429}, "HTTP 429"), ({"drop": True}, "ServerDisconnectedError"),
+                          ({"text": "<html>busy</html>"}, "JSONDecodeError"), ({"text": "{}"}, "not a list"),
+                          ({"text": "[]"}, "no readable event in the 0"),
+                          ({"text": '[{"title": "CPI", "date": "soon"}]'}, "no readable event in the 1")):
+        down = asyncio.run(decide(**answer))
+        assert set(down["failed"]) == set(ALL) and cause in down["failed"]["XAUUSD"], (answer, down["errors"])
+        assert asked == [] and {r["regime"] for r in down["regimes"].values()} == {"NO_TRADE"}
+    empty = asyncio.run(decide(text=json.dumps([past])))
+    assert empty["failed"] == {} and asked == [[], []] and empty["regimes"]["XAUUSD"] == BULL
+    busy = asyncio.run(decide(text=json.dumps([past, ahead])))
+    assert busy["failed"] == {} and [e["event"] for e in asked[0]] == ["Core PCE"]
+
+    start = datetime(2026, 12, 22, 13, 0, tzinfo=UTC)
+    seen, _, db = scheduled(monkeypatch, start, [list(down["failed"]), []])
+    assert seen == [("Tue 13:00", ALL), ("Tue 13:10", ALL)]
+    seen, _, _ = scheduled(monkeypatch, start, [list(empty["failed"]), []])
+    assert seen == [("Tue 13:00", ALL), ("Wed 07:30", ALL)]
+
+
+def test_a_calendar_timeout_has_its_cause(monkeypatch):
+    from types import SimpleNamespace
+    from api.routes import economic_calendar_routes as routes
+
+    def session():
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(routes, "_ec", None)
+    cal = routes._get_ec()
+    monkeypatch.setitem(cal.fetch_events.__func__.__globals__, "aiohttp", SimpleNamespace(ClientSession=session))
+    answer = asyncio.run(routes.get_calendar_events())
+    assert answer["events"] == [] and answer["fetch_error"] == "ForexFactory: timeout"
 
 
 def test_a_run_fails_closed_then_follows_the_answer(monkeypatch):

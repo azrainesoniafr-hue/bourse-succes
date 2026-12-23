@@ -79,6 +79,7 @@ async def get_calendar_events(hours: int = 168):
     """
     Fetch economic calendar events.
     Uses the shared EconomicCalendar singleton (ForexFactory scraping, cached).
+    `fetch_error` says why the last fetch failed: the events are then the previous ones, or none at all.
     """
     try:
         ec = _get_ec()
@@ -90,6 +91,7 @@ async def get_calendar_events(hours: int = 168):
             "success": True,
             "events": events,
             "count": len(events),
+            "fetch_error": ec.last_error,
         }
 
     except asyncio.TimeoutError:

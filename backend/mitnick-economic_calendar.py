@@ -45,6 +45,7 @@ class EconomicCalendar:
         self._events_by_currency: Dict[str, List[Dict]] = {}  # ✅ NEW: O(1) lookup
         self._high_impact_events: List[Dict] = []  # ✅ NEW: Pre-filtered
         self.last_update: Optional[datetime] = None
+        self.last_error: Optional[str] = None  # Why the last fetch failed; None when it worked, even with no event left
         self.cache_duration_minutes = 30
         self._retry_after: Optional[datetime] = None  # ForexFactory answers 429 when polled in a loop
         
@@ -72,12 +73,14 @@ class EconomicCalendar:
                 async with session.get(self.API_URL, timeout=10) as response:
                     if response.status != 200:
                         logger.error(f"❌ API returned status {response.status}")
+                        self.last_error = f"ForexFactory HTTP {response.status}"
                         return []
                     
                     data = await response.json()
                     
                     if not isinstance(data, list):
                         logger.error("❌ Invalid API response format")
+                        self.last_error = "ForexFactory: the answer is not a list of events"
                         return []
                     
                     logger.info(f"✅ Received {len(data)} raw events from API")
@@ -95,16 +98,33 @@ class EconomicCalendar:
                             logger.debug(f"Error parsing event: {e}")
                             continue
                     
+                    # The feed holds the whole week, past events included: with none readable it is broken, not empty
+                    if not events and not any(self._readable(item) for item in data):
+                        logger.error(f"❌ No readable event in the {len(data)} received")
+                        self.last_error = f"ForexFactory: no readable event in the {len(data)} received"
+                        return []
+
+                    self.last_error = None
                     logger.info(f"✅ Parsed {len(events)} valid events")
                     return events
                     
         except asyncio.TimeoutError:
             logger.error("❌ API request timeout")
+            self.last_error = "ForexFactory: timeout"
             return []
         except Exception as e:
             logger.error(f"❌ Error fetching events: {e}")
+            self.last_error = f"ForexFactory: {type(e).__name__} {e}"
             return []
     
+    @staticmethod
+    def _readable(item: Dict) -> bool:
+        """A title and a date that parses: _parse_event also drops the readable events out of its window"""
+        try:
+            return bool(item["title"].strip()) and bool(date_parser.isoparse(item["date"]))
+        except Exception:
+            return False
+
     def _parse_event(self, item: Dict, now: datetime) -> Optional[Dict]:
         """
         Parse a single event from API response
@@ -245,6 +265,7 @@ class EconomicCalendar:
             
         except Exception as e:
             logger.error(f"❌ Error updating calendar: {e}")
+            self.last_error = f"calendar update: {type(e).__name__} {e}"
             return False
     
     def can_trade_now(self, symbol: str) -> Tuple[bool, str]:
