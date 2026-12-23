@@ -4,8 +4,9 @@ The paper account AI_REGIME_PILOT trades the strategies of PAPER_BEST_PER_SYMBOL
 the same signals with and without the AI, so the two accounts measure what the regime adds.
 
 Judged in paper forward only: an LLM has read the past, a backtest of it would be look-ahead by construction. Any
-failure (context, LLM, JSON) gives NO_TRADE, and a regime not renewed in time expires to NO_TRADE by itself.
-Every run is kept in ai_regime_runs (context, answer, model). Heavy imports stay inside the functions: paper_monitor
+failure (context, LLM, JSON) gives NO_TRADE, and a regime not renewed in time expires to NO_TRADE by itself. A
+technical failure (FRED, calendar, MT5 bridge, Ollama) is tried again every 10 minutes; a NO_TRADE the model gave is not.
+Every attempt is kept in ai_regime_runs (context, answer, model, cause of the failure). Heavy imports stay inside the functions: paper_monitor
 imports `gate` from here.
 """
 import asyncio
@@ -25,6 +26,7 @@ MULTIPLIERS = (0.0, 0.5, 1.0)
 RUN_AT = ((7, 30), (13, 0))
 MAX_AGE = timedelta(hours=18, minutes=30)   # a Friday regime does not carry over the weekend
 GRACE = timedelta(minutes=15)               # the next run's own minutes
+RETRY_EVERY = timedelta(minutes=10)         # after a technical failure
 ICON = {"BULL": "🟢", "BEAR": "🔴", "RANGE": "🟡", "NO_TRADE": "⚪"}
 
 SYSTEM = (
@@ -110,17 +112,27 @@ async def _assignments(db) -> Dict[str, str]:
     return {s: best[s] for s in SYMBOLS if s in best}
 
 
-async def _store(db, regimes: Dict[str, Dict[str, Any]], until: datetime) -> Dict[str, str]:
-    """The regimes on the account, created and started the first time. A stopped account stays stopped."""
+async def _due(db, now: datetime) -> List[str]:
+    """The symbols to ask: no regime on the account, or one that ends with this run. The account alone says it, so a
+    restart goes on where the backend stopped; a technical failure is stored already over, hence due."""
+    from ai_pilot.context_builder import SYMBOLS
+    held = (await db["paper_accounts"].find_one({"account_id": ACCOUNT_ID}) or {}).get("ai_regime") or {}
+    return [s for s in SYMBOLS if s not in held or datetime.fromisoformat(held[s]["valid_until"]) - GRACE <= now]
+
+
+async def _store(db, regimes: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+    """These regimes on the account, the other symbols' kept; the account is created and started the first time. A
+    stopped account stays stopped."""
     from paper_trading.paper_engine import paper_engine
     assignments = await _assignments(db)
-    created = not await db["paper_accounts"].find_one({"account_id": ACCOUNT_ID})
+    account = await db["paper_accounts"].find_one({"account_id": ACCOUNT_ID})
+    created = not account
     if created:
         await paper_engine.create_account(db, strategy_name=ACCOUNT_ID, account_id=ACCOUNT_ID,
                                           symbols=list(assignments), risk_pct=1.0)
     await db["paper_accounts"].update_one({"account_id": ACCOUNT_ID}, {"$set": {
         "assignments": assignments, "symbols": list(assignments),
-        "ai_regime": {s: {**r, "valid_until": until.isoformat()} for s, r in regimes.items()}}})
+        "ai_regime": {**((account or {}).get("ai_regime") or {}), **regimes}}})
     if created:
         await paper_engine.set_running(db, ACCOUNT_ID, True, symbols=list(assignments))
     return assignments
@@ -146,13 +158,18 @@ async def daily_report(db, now: datetime) -> str:
 
 
 def summary(doc: Dict[str, Any], assignments: Dict[str, str]) -> str:
-    lines = [f"🤖 <b>AI regime</b> {doc['at'][11:16]} UTC ({doc['session']}), {html.escape(doc['model'] or 'no model')}"]
+    lines = [f"🤖 <b>AI regime</b> {doc['at'][11:16]} UTC ({doc['session']}), {html.escape(doc['model'] or 'no model')}"
+             + (f", attempt {doc['attempt']}" if doc["attempt"] > 1 else "")]
     for s, r in doc["regimes"].items():
         traded = html.escape(assignments[s]) if s in assignments else "not traded"
         mult = f" ×{r['risk_multiplier']:g}" if r["regime"] != "NO_TRADE" else ""
         lines.append(f"{ICON[r['regime']]} {s} <b>{r['regime']}</b>{mult} ({traded}): {html.escape(r['rationale'])}")
-    lines.append(f"Valid until {doc['valid_until'][11:16]} UTC.")
+    if len(doc["failed"]) < len(doc["regimes"]):
+        lines.append(f"Valid until {doc['valid_until'][11:16]} UTC.")
     lines += [f"⚠️ {html.escape(e[:200])}" for e in doc["errors"]]
+    if doc["failed"]:
+        lines.append(f"🔁 Technical failure on {', '.join(doc['failed'])}: tried again every "
+                     f"{RETRY_EVERY.seconds // 60} minutes until the next run.")
     return "\n".join(lines)
 
 
@@ -165,24 +182,29 @@ def consensus(a: Dict[str, Dict[str, Any]], b: Dict[str, Dict[str, Any]]) -> Dic
             for s in a}
 
 
-async def decide(now: datetime) -> Tuple[Dict[str, Dict[str, Any]], Optional[str], List[str], Optional[Dict], List[Dict]]:
-    """(regimes, model, errors, context, passes): context, LLM, JSON, with NO_TRADE wherever a step failed. Writes
-    nothing. The LLM is asked twice, symbols in order then reversed: at temperature 0 the answer is fixed for one
-    input but moved with the order on 8 symbols of 20 in the bench of 2026-12-22, so only a regime both passes give
-    is kept. Each pass has llm_client's timeouts: at worst ~8 min, within the old regime's 15 min of grace."""
+async def decide(now: datetime, asked: Optional[List[str]] = None) -> Dict[str, Any]:
+    """The regimes of the symbols asked (all by default), with the model, errors, context, passes and `failed`: the
+    cause for each symbol a technical failure (context, MT5 bridge, Ollama) left without an answer. A NO_TRADE from the
+    model or from the consensus is an answer, never in `failed`. NO_TRADE wherever a step failed. Writes nothing.
+    The LLM is asked twice, symbols in order then reversed: at temperature 0 the answer is fixed for one input but
+    moved with the order on 8 symbols of 20 in the bench of 2026-12-22, so only a regime both passes give is kept.
+    Each pass has llm_client's timeouts: at worst ~11 min, within the old regime's 15 min of grace."""
     from ai_pilot import context_builder
     from ai_pilot.llm_client import LLMError, chat_json
-    symbols = list(context_builder.SYMBOLS)
+    symbols = list(asked or context_builder.SYMBOLS)
     regimes = {s: no_trade("context unavailable") for s in symbols}
     errors: List[str] = []
+    failed: Dict[str, str] = {}
     model, context, passes = None, None, []
     try:
         context = await context_builder.build(now)
     except Exception as e:
         errors.append(f"context: {e!r}")
+        failed = {s: errors[0] for s in symbols}
     if context:
         usable = [s for s in symbols if "error" not in context["symbols"][s]]
         for s in set(symbols) - set(usable):
+            failed[s] = f"MT5 bridge: {context['symbols'][s]['error']}"
             regimes[s] = no_trade(f"no price data ({context['symbols'][s]['error'][:120]})")
         if usable:
             try:
@@ -195,25 +217,33 @@ async def decide(now: datetime) -> Tuple[Dict[str, Dict[str, Any]], Optional[str
                 regimes.update(consensus(*passes))
             except LLMError as e:   # one pass missing = no consensus
                 errors.append(f"LLM: {e}")
+                failed.update({s: errors[-1] for s in usable})
                 regimes.update({s: no_trade("LLM unavailable") for s in usable})
-    return regimes, model, errors, context, passes
+    return {"model": model, "regimes": regimes, "passes": passes, "errors": errors, "failed": failed, "context": context}
 
 
-async def run(db, notify: bool = True, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """One regime update (decide), then the account, ai_regime_runs and Telegram."""
+async def run(db, notify: bool = True, now: Optional[datetime] = None, asked: Optional[List[str]] = None,
+              attempt: int = 1) -> Dict[str, Any]:
+    """One regime update (decide), then the account, ai_regime_runs and Telegram (silent for a further attempt that
+    brought nothing)."""
     now = now or datetime.now(timezone.utc)
-    regimes, model, errors, context, passes = await decide(now)
-    until = valid_until(now)
-    doc = {"at": now.isoformat(), "session": "London" if now.hour < 12 else "New York", "model": model,
-           "valid_until": until.isoformat(), "regimes": regimes, "passes": passes, "errors": errors, "context": context}
+    decision = await decide(now, asked)
+    regimes, failed, until = decision["regimes"], decision["failed"], valid_until(now)
+    doc = {"at": now.isoformat(), "session": "London" if now.hour < 12 else "New York", "attempt": attempt,
+           "valid_until": until.isoformat(), **decision}
     for s, r in regimes.items():
         logger.info(f"[AI pilot] {s} {r['regime']} x{r['risk_multiplier']}: {r['rationale']}")
-    assignments = await _store(db, regimes, until)
+    for cause in sorted(set(failed.values())):
+        logger.warning(f"[AI pilot] attempt {attempt} at {doc['at'][11:16]} UTC, technical failure on "
+                       f"{', '.join(s for s, c in failed.items() if c == cause)}: {cause}")
+    # a technical failure is stored already over (_due): the gate refuses the symbol, the next attempt asks it again
+    assignments = await _store(db, {s: {**r, "valid_until": (now if s in failed else until).isoformat()}
+                                    for s, r in regimes.items()})
     doc["notified"] = False
-    if notify:
+    if notify and (attempt == 1 or len(failed) < len(regimes)):
         from trading.daily_check import _telegram
         text = summary(doc, assignments)
-        if doc["session"] == "London":
+        if doc["session"] == "London" and attempt == 1:
             text += "\n" + html.escape(await daily_report(db, now))
         doc["notified"] = await _telegram(text)
     await db[RUNS].insert_one(dict(doc))
@@ -221,27 +251,28 @@ async def run(db, notify: bool = True, now: Optional[datetime] = None) -> Dict[s
 
 
 async def scheduler_loop(db) -> None:
-    """07:30 and 13:00 UTC, Monday to Friday; at a backend start on a weekday, once at once if no regime is valid."""
-    try:
-        account = await db["paper_accounts"].find_one({"account_id": ACCOUNT_ID}) or {}
-        now = datetime.now(timezone.utc)
-        valid = [r for r in (account.get("ai_regime") or {}).values()
-                 if datetime.fromisoformat(r["valid_until"]) > now]
-        if now.weekday() < 5 and not valid:
-            await run(db)
-    except asyncio.CancelledError:
-        raise
-    except Exception as e:
-        logger.error(f"[AI pilot] start run failed: {e!r}")
+    """07:30 and 13:00 UTC, Monday to Friday, and at a backend start on a weekday for the symbols without a regime.
+    After a technical failure, the symbols it left are asked again every 10 minutes until they have an answer or the
+    next run is due. A symbol the model answered for, NO_TRADE included, waits for the next run."""
+    attempt = 1
     while True:
-        target = next_run(datetime.now(timezone.utc))
+        now, failed = datetime.now(timezone.utc), False
+        if now.weekday() < 5:
+            try:
+                asked = await _due(db, now)
+                failed = bool(asked) and bool((await run(db, now=now, asked=asked, attempt=attempt))["failed"])
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:   # the account's regime then expires to NO_TRADE by itself
+                logger.error(f"[AI pilot] attempt {attempt} failed: {e!r}")
+                failed = True
+        target, retry = next_run(now), now + RETRY_EVERY
+        if failed and retry < target and retry.weekday() < 5:
+            target, attempt = retry, attempt + 1
+            logger.info(f"[AI pilot] attempt {attempt} at {target:%H:%M} UTC")
+        else:
+            attempt = 1
         # sleep can wake a second early on the wall clock: the runs of 2026-12-21 at 07:29:59 and 12:59:59 took
         # 07:30 and 13:00 for their next run, so their regimes expired after 15 minutes
         while (left := (target - datetime.now(timezone.utc)).total_seconds()) > 0:
             await asyncio.sleep(left)
-        try:
-            await run(db)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:   # the account's regime then expires to NO_TRADE by itself
-            logger.error(f"[AI pilot] run failed: {e!r}")

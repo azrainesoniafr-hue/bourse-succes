@@ -1,5 +1,6 @@
 """ai_pilot: the paper gate (same cases as Rust's paper::tests::ai_regime_gate_as_python), the strict reading of the
-LLM's JSON, the schedule, a whole run on a fake database with the LLM down then answering, and the Ollama client
+LLM's JSON, the schedule, the new attempts after a technical failure (never after a NO_TRADE of the model's), a whole run
+on a fake database with the LLM down then answering, and the Ollama client
 against a fake Ollama."""
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -69,9 +70,43 @@ def test_consensus_needs_the_same_regime_in_both_passes(monkeypatch):
 
     monkeypatch.setattr(context_builder, "build", build)
     monkeypatch.setattr(llm_client, "chat_json", second_fails)
-    regimes, model, errors, _, passes = asyncio.run(ra.decide(NOW))
-    assert errors == ["LLM: timeout"] and len(passes) == 1
-    assert all(r == ra.no_trade("LLM unavailable") for r in regimes.values())
+    d = asyncio.run(ra.decide(NOW))
+    assert d["errors"] == ["LLM: timeout"] and len(d["passes"]) == 1
+    assert all(r == ra.no_trade("LLM unavailable") for r in d["regimes"].values())
+    assert d["failed"] == {s: "LLM: timeout" for s in context_builder.SYMBOLS}
+
+
+def test_only_technical_causes_count_as_failed(monkeypatch):
+    bars = [{"open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0}] * 60
+    ctx = {"symbols": {s: context_builder.structure(bars, bars) for s in ALL}}
+    ctx["symbols"]["EURUSD"] = {"error": "ClientConnectorError('port 5000')"}
+    calls = []
+
+    async def build(now):
+        return ctx
+
+    async def fred_down(now):
+        raise context_builder.ContextError("FRED VIXCLS: HTTP 500")
+
+    async def answers(messages, schema):   # NO_TRADE on gold, the two passes disagree on USDJPY, BULL elsewhere
+        calls.append(schema["required"])
+        out = {s: BULL for s in schema["required"]}
+        out["XAUUSD"] = ra.no_trade("High-impact event")
+        if len(calls) == 2:
+            out["USDJPY"] = {**BULL, "regime": "BEAR"}
+        return out, "model-x"
+
+    monkeypatch.setattr(context_builder, "build", build)
+    monkeypatch.setattr(llm_client, "chat_json", answers)
+    d = asyncio.run(ra.decide(NOW))
+    assert d["failed"] == {"EURUSD": "MT5 bridge: ClientConnectorError('port 5000')"}
+    assert [d["regimes"][s]["regime"] for s in ALL] == ["NO_TRADE", "NO_TRADE", "NO_TRADE", "BULL", "BULL"]
+    calls.clear()
+    d = asyncio.run(ra.decide(NOW, ["XAUUSD", "US100.cash"]))
+    assert calls == [["XAUUSD", "US100.cash"], ["US100.cash", "XAUUSD"]] and d["failed"] == {} and len(d["regimes"]) == 2
+    monkeypatch.setattr(context_builder, "build", fred_down)
+    d = asyncio.run(ra.decide(NOW))
+    assert set(d["failed"]) == set(ALL) and "FRED VIXCLS: HTTP 500" in d["failed"]["XAUUSD"]
 
 def test_schedule():
     assert ra.next_run(NOW) == datetime(2026, 12, 21, 13, 0, tzinfo=UTC)
@@ -83,30 +118,102 @@ def test_schedule():
 
 
 
-def test_scheduler_never_runs_before_the_hour(monkeypatch):
-    clock, seen = [datetime(2026, 12, 21, 7, 0, tzinfo=UTC)], []
+ALL = list(context_builder.SYMBOLS)
+BULL = {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs."}
+
+
+def scheduled(monkeypatch, start, script, db=None):
+    """scheduler_loop from `start` on a clock that wakes a second early, as on 2026-12-21. `script`: for each attempt,
+    the symbols that fail technically (the others get a NO_TRADE of the model's), or an exception. Returns what each
+    attempt was asked, the Telegram messages and the database."""
+    from trading import daily_check
+    clock, seen, sent, script = [start], [], [], list(script)
+    db = _Db() if db is None else db
 
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
             return clock[0]
 
-    async def early_sleep(s):   # wakes a second early, as on 2026-12-21
+    async def early_sleep(s):
         clock[0] += timedelta(seconds=s - 1 if s > 1 else s)
 
-    async def run(db, **k):
-        seen.append(clock[0])
-        if len(seen) == 3:
+    async def decide(now, asked=None):
+        assert now == clock[0]
+        if not script:
             raise asyncio.CancelledError
+        seen.append((f"{now:%a %H:%M}", asked))
+        failed = script.pop(0)
+        if isinstance(failed, Exception):
+            raise failed
+        return {"model": "m", "regimes": {s: ra.no_trade("bridge" if s in failed else "High-impact event") for s in asked},
+                "passes": [], "errors": [], "failed": {s: "MT5 bridge: down" for s in failed}, "context": None}
+
+    async def assignments(db):
+        return {"XAUUSD": "EMA_PULLBACK_TREND"}
+
+    async def telegram(text):
+        sent.append(text)
+        return True
 
     monkeypatch.setattr(ra, "datetime", Clock)
     monkeypatch.setattr(ra.asyncio, "sleep", early_sleep)
-    monkeypatch.setattr(ra, "run", run)
+    monkeypatch.setattr(ra, "decide", decide)
+    monkeypatch.setattr(ra, "_assignments", assignments)
+    monkeypatch.setattr(daily_check, "_telegram", telegram)
     try:
-        asyncio.run(ra.scheduler_loop(_Db()))
+        asyncio.run(ra.scheduler_loop(db))
     except asyncio.CancelledError:
         pass
-    assert seen[1:] == [datetime(2026, 12, 21, 7, 30, tzinfo=UTC), datetime(2026, 12, 21, 13, 0, tzinfo=UTC)]
+    return seen, sent, db
+
+
+def test_a_no_trade_of_the_model_is_never_asked_again(monkeypatch):
+    seen, sent, db = scheduled(monkeypatch, datetime(2026, 12, 21, 7, 0, tzinfo=UTC), [[], [], [], []])
+    assert seen == [("Mon 07:00", ALL), ("Mon 07:30", ALL), ("Mon 13:00", ALL), ("Tue 07:30", ALL)]
+    assert len(sent) == 4 and {d["attempt"] for d in db[ra.RUNS].docs} == {1}
+
+
+def test_a_technical_failure_is_tried_again_every_10_minutes(monkeypatch):
+    left = ["USDJPY", "US100.cash"]
+    seen, sent, db = scheduled(monkeypatch, datetime(2026, 12, 22, 13, 0, tzinfo=UTC), [ALL, ALL, left, [], ALL])
+    # the 3rd attempt answered for 3 symbols: only the 2 others are asked again, then nothing until the next run
+    assert seen == [("Tue 13:00", ALL), ("Tue 13:10", ALL), ("Tue 13:20", ALL), ("Tue 13:30", left), ("Wed 07:30", ALL)]
+    runs = db[ra.RUNS].docs
+    assert [(r["attempt"], len(r["failed"]), r["notified"]) for r in runs] == \
+        [(1, 5, True), (2, 5, False), (3, 2, True), (4, 0, True), (1, 5, True)]
+    assert runs[1]["failed"]["XAUUSD"] == "MT5 bridge: down"
+    assert "tried again every 10 minutes" in sent[0] and "Valid until" not in sent[0] and "attempt 3" in sent[1]
+
+
+def test_attempts_stop_at_the_next_run_and_at_the_weekend(monkeypatch):
+    seen, _, _ = scheduled(monkeypatch, datetime(2026, 12, 21, 12, 35, tzinfo=UTC), [ALL] * 4)
+    assert [t for t, _ in seen] == ["Mon 12:35", "Mon 12:45", "Mon 12:55", "Mon 13:00"]
+    seen, _, _ = scheduled(monkeypatch, datetime(2026, 12, 25, 23, 45, tzinfo=UTC), [ALL] * 3)
+    assert [t for t, _ in seen] == ["Fri 23:45", "Fri 23:55", "Mon 07:30"]
+
+
+def test_a_restart_goes_on_from_the_account(monkeypatch):
+    at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+    held = {s: {**BULL, "valid_until": "2026-12-23T13:15:00+00:00"} for s in ALL}
+    account = lambda regimes: _Db(paper_accounts=_Col([{"account_id": ra.ACCOUNT_ID, "ai_regime": regimes}]))  # noqa: E731
+    seen, _, db = scheduled(monkeypatch, at, [[]], account(held))   # all answered: nothing before 13:00
+    assert seen == [("Wed 13:00", ALL)]
+    over = {**held, "EURUSD": {**ra.no_trade("bridge"), "valid_until": "2026-12-23T07:30:00+00:00"}}
+    seen, _, db = scheduled(monkeypatch, at, [[]], account(over))   # one failed before the restart: asked at once, alone
+    assert seen == [("Wed 09:00", ["EURUSD"])]
+    regimes = db["paper_accounts"].docs[0]["ai_regime"]
+    assert regimes["XAUUSD"] == held["XAUUSD"] and regimes["EURUSD"]["valid_until"] == "2026-12-23T13:15:00+00:00"
+    # the backend came back at 07:35, the 07:30 run missed: last evening's regimes, valid until 07:45, are not enough
+    old = {s: {**BULL, "valid_until": "2026-12-23T07:45:00+00:00"} for s in ALL}
+    seen, _, _ = scheduled(monkeypatch, datetime(2026, 12, 23, 7, 35, tzinfo=UTC), [[]], account(old))
+    assert seen == [("Wed 07:35", ALL)]
+
+
+def test_an_attempt_that_crashes_is_tried_again(monkeypatch):
+    seen, _, _ = scheduled(monkeypatch, datetime(2026, 12, 23, 13, 0, tzinfo=UTC), [RuntimeError("Mongo"), [], []])
+    assert seen == [("Wed 13:00", ALL), ("Wed 13:10", ALL), ("Thu 07:30", ALL)]
+
 
 def test_structure_reads_closed_bars():
     bars = [{"open": 100 + i, "high": 101 + i, "low": 99 + i, "close": 100.5 + i} for i in range(60)]
@@ -196,7 +303,8 @@ def test_a_run_fails_closed_then_follows_the_answer(monkeypatch):
     assert pilot["ai_regime"]["XAUUSD"] == {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs.",
                                             "valid_until": "2026-12-21T13:15:00+00:00"}
     assert ra.gate(pilot, "XAUUSD", "BUY", NOW) == (None, 1.0)
-    assert ra.gate(pilot, "US500.cash", "BUY", NOW)[0] == "Rejected: AI regime NO_TRADE on US500.cash, no new entry"
+    assert doc["failed"] == {"US500.cash": "MT5 bridge: ContextError('no bars')"}
+    assert ra.gate(pilot, "US500.cash", "BUY", NOW)[0] == "Rejected: AI regime of US500.cash expired or missing"
 
 
 def test_ollama_client_loads_then_asks_for_the_schema(monkeypatch):
