@@ -1,11 +1,13 @@
 """FTMO's daily bars of the 47 instruments of costs_family1.json, to data/<SYMBOL>_D1.csv (gitignored). Read only: no
 login, no order. Server clock, 2018-01-01 to 2026-12-22 as PLAN_FAMILY1.md says. Prints counts and dates, no price.
 
-Paper reads its bars through the same terminal, and histories read in a row starved it on 2026-12-23. So: one instrument,
-a real bar request to the bridge timed after it, a long pause; two slow answers running and the script stops. A file
-already there is skipped, so a stopped run resumes. FTMO's server drops the terminal for a moment around its midnight
-(22:01 UTC on 2026-12-23): offline, MT5 would hand over the part of a history it holds, so nothing is read or kept then.
-    Python311 fetch_d1.py
+Paper reads its bars through the same terminal, and histories read in a row starved it on 2026-12-23. A history never
+opened here has to come from FTMO, and MT5 answers nobody else meanwhile: 35 s for SPN35 in one go. So: a year at a time,
+newest first, then left alone three times as long; a real bar request to the bridge timed after each instrument; two slow
+answers running and the script stops. A file already there is skipped, so a stopped run resumes. FTMO's server drops the
+terminal for a moment around its midnight (22:01 UTC on 2026-12-23): offline, MT5 would hand over the part of a history it
+holds, so nothing is read or kept then.
+    Python311 fetch_d1.py [SYMBOL ...]
 """
 import datetime as dt
 import json
@@ -20,7 +22,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE / "data"
 START = dt.datetime(2018, 1, 1, tzinfo=dt.timezone.utc)
 END = dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)   # a daily bar is stamped 00:00: 22 December is the last one
-PAUSE = 40
+PAUSE = 20
 SLOW = 2.0   # seconds; paper gives up at 5 to 10
 
 
@@ -50,15 +52,27 @@ def day(t):
     return dt.datetime.fromtimestamp(int(t), dt.timezone.utc).strftime("%Y-%m-%d")
 
 
+def read(s, start, end):
+    """Bars of [start, end], and how long the terminal was held."""
+    t = time.monotonic()
+    r = mt5.copy_rates_range(s, mt5.TIMEFRAME_D1, start, end)
+    took = time.monotonic() - t
+    time.sleep(max(0.5, 3 * took))
+    return r, took
+
+
 def bars(s):
-    r, before = None, -1
+    """All the bars, once two whole reads agree, and the longest the terminal was held."""
+    longest, before = 0.0, -1
+    for y in range(END.year, START.year - 1, -1):
+        longest = max(longest, read(s, dt.datetime(y, 1, 1, tzinfo=dt.timezone.utc), min(END, dt.datetime(y, 12, 31, tzinfo=dt.timezone.utc)))[1])
     for _ in range(5):   # the terminal may still be fetching that history
-        r = mt5.copy_rates_range(s, mt5.TIMEFRAME_D1, START, END)
+        r, took = read(s, START, END)
+        longest = max(longest, took)
         if r is not None and len(r) == before:
             break
         before = -1 if r is None else len(r)
-        time.sleep(3)
-    return r
+    return r, longest
 
 
 def main():
@@ -67,7 +81,7 @@ def main():
     OUT.mkdir(exist_ok=True)
     slow = 0
     try:
-        for s in json.loads((HERE / "costs_family1.json").read_text()):
+        for s in sys.argv[1:] or json.loads((HERE / "costs_family1.json").read_text()):
             path = OUT / f"{s}_D1.csv"
             if path.exists():
                 continue
@@ -77,7 +91,7 @@ def main():
             if not shown:
                 mt5.symbol_select(s, True)
             try:
-                r = bars(s)
+                r, held = bars(s)
             finally:
                 if not shown:
                     mt5.symbol_select(s, False)   # Market Watch left as it was
@@ -87,7 +101,7 @@ def main():
             path.write_text("day,open,high,low,close\n" + "\n".join(lines) + "\n")
             took = bridge_seconds()
             print(dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S"), s, len(lines), "bars", day(r["time"][0]),
-                  day(r["time"][-1]), f"bridge {took:.2f} s", flush=True)
+                  day(r["time"][-1]), f"held {held:.1f} s, bridge {took:.2f} s", flush=True)
             slow = slow + 1 if took > SLOW else 0
             if slow == 2:
                 sys.exit("the bridge is slow twice running: stopped to leave the terminal to paper")
