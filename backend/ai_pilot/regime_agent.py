@@ -157,8 +157,9 @@ def summary(doc: Dict[str, Any], assignments: Dict[str, str]) -> str:
 
 
 def consensus(a: Dict[str, Dict[str, Any]], b: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Strict: a symbol keeps its regime only when both passes give the same regime and multiplier, else NO_TRADE."""
-    return {s: a[s] if (a[s]["regime"], a[s]["risk_multiplier"]) == (b[s]["regime"], b[s]["risk_multiplier"])
+    """The same regime in both passes, at the lower of the two multipliers, else NO_TRADE (owner, 2026-12-23)."""
+    return {s: {**a[s], "risk_multiplier": min(a[s]["risk_multiplier"], b[s]["risk_multiplier"])}
+            if a[s]["regime"] == b[s]["regime"]
             else no_trade(f"passes disagree: {a[s]['regime']} x{a[s]['risk_multiplier']:g} "
                           f"vs {b[s]['regime']} x{b[s]['risk_multiplier']:g}")
             for s in a}
@@ -167,7 +168,7 @@ def consensus(a: Dict[str, Dict[str, Any]], b: Dict[str, Dict[str, Any]]) -> Dic
 async def decide(now: datetime) -> Tuple[Dict[str, Dict[str, Any]], Optional[str], List[str], Optional[Dict], List[Dict]]:
     """(regimes, model, errors, context, passes): context, LLM, JSON, with NO_TRADE wherever a step failed. Writes
     nothing. The LLM is asked twice, symbols in order then reversed: at temperature 0 the answer is fixed for one
-    input but moved with the order on 8 symbols of 20 in the bench of 2026-12-22, so only what both passes agree on
+    input but moved with the order on 8 symbols of 20 in the bench of 2026-12-22, so only a regime both passes give
     is kept. Each pass has llm_client's timeouts: at worst ~8 min, within the old regime's 15 min of grace."""
     from ai_pilot import context_builder
     from ai_pilot.llm_client import LLMError, chat_json

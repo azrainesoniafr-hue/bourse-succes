@@ -42,15 +42,17 @@ def test_parse_keeps_only_what_the_schema_allows():
 
 
 
-def test_consensus_is_strict_and_needs_both_passes(monkeypatch):
+def test_consensus_needs_the_same_regime_in_both_passes(monkeypatch):
     bull = {"regime": "BULL", "risk_multiplier": 1.0, "rationale": "Above both SMAs."}
-    a = {"A": bull, "B": bull, "C": bull, "D": ra.no_trade("x")}
-    b = {"A": {**bull, "rationale": "other words"}, "B": {**bull, "risk_multiplier": 0.5},
-         "C": {**bull, "regime": "RANGE", "risk_multiplier": 0.5}, "D": ra.no_trade("y")}
+    half = {**bull, "risk_multiplier": 0.5}
+    a = {"A": bull, "B": bull, "C": bull, "D": ra.no_trade("x"), "E": half, "F": bull}
+    b = {"A": {**bull, "rationale": "other words"}, "B": half,
+         "C": {**bull, "regime": "RANGE", "risk_multiplier": 0.5}, "D": ra.no_trade("y"), "E": bull, "F": ra.no_trade("z")}
     got = ra.consensus(a, b)
     assert got["A"] == bull and got["D"] == ra.no_trade("x")
-    assert got["B"] == ra.no_trade("passes disagree: BULL x1 vs BULL x0.5")
+    assert got["B"] == got["E"] == half   # the lower multiplier, whichever pass gave it
     assert got["C"] == ra.no_trade("passes disagree: BULL x1 vs RANGE x0.5")
+    assert got["F"] == ra.no_trade("passes disagree: BULL x1 vs NO_TRADE x0")
 
     bars = [{"open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0}] * 60
     ctx = {"symbols": {s: context_builder.structure(bars, bars) for s in context_builder.SYMBOLS}}
