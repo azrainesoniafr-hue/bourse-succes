@@ -29,8 +29,10 @@ independent pandas version gives the same figure on every index and on the poole
 | Net R | -0.077 | -0.014 | -0.004 | -0.007 | -0.052 | -0.077 | -0.016 | +0.033 | +0.026 |
 
 ## Reading
-- Costs are not what kills it: gross is +0.002 R, against +0.051 R on the three US indices with the same code. The cost
-  that was assumed and not confirmed (commission 0) could only make it worse.
+- Costs are not what kills it: gross is +0.002 R, against +0.051 R on the three US indices with the same code. The
+  commission taken as 0 is confirmed: FTMO's own table (https://ftmo.com/wp-json/ftmo/symbols, read later the same day)
+  gives 0 on the seven. It also gives UK100's long swap as -2.73 points, not MT5's +3.13 of the day (probably a dividend, not checked):
+  the stress line of UK100 is slightly too kind, no verdict changes.
 - The test could see the US effect: with it, all five conditions would have passed 75-84 % of the time.
 - Only 2025 and 2026 are positive, as on the US indices, where they hold most of the gain. That is a shared period, not
   a confirmation.
