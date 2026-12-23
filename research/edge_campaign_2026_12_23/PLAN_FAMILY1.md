@@ -1,7 +1,7 @@
 # Edge campaign, family 1: daily trend following, multi-asset: pre-registration (2026-12-23)
 
-Status: PROPOSED to the owner. No daily bar was fetched for it and no result computed. The test code will be committed
-before the data is read, with this file unchanged or its changes listed. Families 2 to 4 wait for the owner's word.
+Status: ACCEPTED as proposed (owner, 2026-12-23, commit a9184ca). Nothing below changed; the last section, added with the
+code and before any bar was read, says how the code reads what the plan left open. Families 2 to 4 wait for the owner's word.
 
 ## Request
 Owner, 2026-12-23: one simple standard model (Donchian D1 or TSMOM 20-60 days, ATR volatility sizing, nothing specific to a
@@ -145,3 +145,17 @@ size (0.01 lot over 1 % is refused).
 ## Run, once the owner agrees
 1. Commit the Rust tool with its tests. 2. Read the 47 daily histories slowly, with the paper's bridge watched (reading new
 histories in a row cut paper's bars for some minutes on 2026-12-23). 3. One pass. 4. RESULTS_FAMILY1.md, then stop.
+
+## Read by the code (`rust/src/bin/trend_family1.rs`), written before any bar was read
+- Flat at a close: also on the day a stop was hit or the position sold at the open. A reversal needs that close to break out.
+- An instrument joins its class the week of its 76th bar. A week counts as from 2024-10-17 when its Monday does.
+- Spread, slippage and commission are booked at the entry. The bot's refusal of costs over 15 % of the stop is not applied.
+- Carry: base minus quote policy rate for FX; for the rest, minus the rate of the instrument's own currency (Hong Kong
+  dollar as the US dollar, its peg), which for the bot's US indices, metals and oil is `swap_amount`'s dollar rate.
+- Random weeks: same side, same number of bars, same kind of price at the exit (open or close), no stop; R = 2 ATR there.
+- Gate 3: each trade at 1 %, not weighted by class. Walk-forward: each month simulated from flat and closed at its end, as
+  the validator does. Random entries: the same 1 000 draws, on the mean net R a trade. Stop at 1.6 and 2.4 ATR: both
+  positive (no target to move). FTMO paths: closed trades by exit day.
+- Checked on synthetic prices first: an independent pandas version finds the same trades (largest gap 3e-13 R) and the same
+  gate 1 and 2 figures; random walks give a gross t of +0.33 and a rejection, an injected trend passes gates 1 and 2.
+- `costs.rs`: `policy_rate` made public, nothing else. The validator, its criteria and every strategy file are untouched.

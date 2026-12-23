@@ -127,7 +127,7 @@ impl CostData {
     }
 
     /// `_policy_rate`: a month's figure counts from the next month.
-    fn policy_rate(&self, currency: Option<&str>, when: NaiveDate) -> Option<f64> {
+    pub fn policy_rate(&self, currency: Option<&str>, when: NaiveDate) -> Option<f64> {
         let area = match currency? {
             "USD" => "US",
             "EUR" => "XM",
