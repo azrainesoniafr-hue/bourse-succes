@@ -1,0 +1,139 @@
+{
+ "GER40.cash": {
+  "days": 21,
+  "minutes": 26872,
+  "open15": 4.0244,
+  "first": 3.79,
+  "day": 1.43,
+  "swap_long_points": -5.1283,
+  "triple_day": 5,
+  "opens_at": [
+   "01:05",
+   "01:23",
+   "21:27"
+  ]
+ },
+ "UK100.cash": {
+  "days": 21,
+  "minutes": 26871,
+  "open15": 5.8862,
+  "first": 6.11,
+  "day": 1.55,
+  "swap_long_points": 3.1293,
+  "triple_day": 5,
+  "opens_at": [
+   "01:05",
+   "01:23",
+   "21:27"
+  ]
+ },
+ "FRA40.cash": {
+  "days": 21,
+  "minutes": 16425,
+  "open15": 1.7274,
+  "first": 1.61,
+  "day": 1.61,
+  "swap_long_points": -1.6329,
+  "triple_day": 5,
+  "opens_at": [
+   "09:05",
+   "21:27"
+  ]
+ },
+ "EU50.cash": {
+  "days": 21,
+  "minutes": 16131,
+  "open15": 1.2891,
+  "first": 1.66,
+  "day": 1.36,
+  "swap_long_points": -1.2194,
+  "triple_day": 5,
+  "opens_at": [
+   "09:05",
+   "21:27"
+  ]
+ },
+ "JP225.cash": {
+  "days": 21,
+  "minutes": 26737,
+  "open15": 18.3311,
+  "first": 21.11,
+  "day": 10.0,
+  "swap_long_points": -9.893,
+  "triple_day": 5,
+  "opens_at": [
+   "01:05",
+   "01:06",
+   "01:23",
+   "21:27"
+  ]
+ },
+ "AUS200.cash": {
+  "days": 21,
+  "minutes": 24706,
+  "open15": 1.2051,
+  "first": 1.17,
+  "day": 1.0,
+  "swap_long_points": -2.4985,
+  "triple_day": 5,
+  "opens_at": [
+   "00:55",
+   "01:04",
+   "21:27"
+  ]
+ },
+ "HK50.cash": {
+  "days": 20,
+  "minutes": 19160,
+  "open15": 6.4528,
+  "first": 6.84,
+  "day": 6.54,
+  "swap_long_points": -5.7364,
+  "triple_day": 5,
+  "opens_at": [
+   "03:20"
+  ]
+ },
+ "US30.cash": {
+  "days": 21,
+  "minutes": 26778,
+  "open15": 2.997,
+  "first": 2.93,
+  "day": 2.38,
+  "swap_long_points": -12.6811,
+  "triple_day": 5,
+  "opens_at": [
+   "01:05",
+   "01:23",
+   "21:27"
+  ]
+ },
+ "US100.cash": {
+  "days": 21,
+  "minutes": 26778,
+  "open15": 2.0233,
+  "first": 2.13,
+  "day": 1.65,
+  "swap_long_points": -7.0271,
+  "triple_day": 5,
+  "opens_at": [
+   "01:05",
+   "01:23",
+   "21:27"
+  ]
+ },
+ "US500.cash": {
+  "days": 21,
+  "minutes": 26776,
+  "open15": 0.6331,
+  "first": 0.63,
+  "day": 0.6,
+  "swap_long_points": -1.52,
+  "triple_day": 5,
+  "opens_at": [
+   "01:05",
+   "01:23",
+   "21:27"
+  ]
+ }
+}
