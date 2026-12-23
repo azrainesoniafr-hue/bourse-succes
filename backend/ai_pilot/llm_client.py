@@ -30,12 +30,13 @@ async def chat_json(messages: List[Dict[str, str]], schema: Dict[str, Any]) -> T
     """(the JSON object answered, the model that answered)."""
     s = get_settings()
     url, model = s.ai_pilot_ollama_url.rstrip("/") + "/api/chat", s.ai_pilot_ollama_model
-    body = {"model": model, "messages": messages, "format": schema, "think": True, "stream": False, "keep_alive": "2m",
-            "options": {"temperature": 0, "num_ctx": NUM_CTX}}
+    base = {"model": model, "keep_alive": "2m", "options": {"temperature": 0, "num_ctx": NUM_CTX}}
+    body = {**base, "messages": messages, "format": schema, "think": True, "stream": False}
     try:
         async with aiohttp.ClientSession() as session:
-            # empty messages = load the model only, so TIMEOUT_S is the answer's alone
-            async with session.post(url, json={"model": model, "messages": [], "keep_alive": "2m"},
+            # empty messages = load the model only, so TIMEOUT_S is the answer's alone; with the same options, otherwise
+            # Ollama loads its default 16k context, then loads the model again for the question
+            async with session.post(url, json={**base, "messages": []},
                                     timeout=aiohttp.ClientTimeout(total=LOAD_TIMEOUT_S)) as resp:
                 if resp.status != 200:
                     raise LLMError(f"load: HTTP {resp.status}: {(await resp.text())[:200]}")

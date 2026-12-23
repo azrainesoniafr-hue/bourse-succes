@@ -340,6 +340,6 @@ def test_ollama_client_loads_then_asks_for_the_schema(monkeypatch):
             await runner.cleanup()
 
     asyncio.run(main())
-    assert seen[0] == {"model": "qwen3:8b", "messages": [], "keep_alive": "2m"}
+    assert seen[0] == {"model": "qwen3:8b", "messages": [], "keep_alive": "2m", "options": seen[1]["options"]}
     assert seen[1] == {"model": "qwen3:8b", "messages": [{"role": "user", "content": "x"}], "format": {"type": "object"},
                        "think": True, "stream": False, "keep_alive": "2m", "options": {"temperature": 0, "num_ctx": 8192}}
