@@ -3,7 +3,8 @@ login, no order. Server clock, 2018-01-01 to 2026-12-22 as PLAN_FAMILY1.md says.
 
 Paper reads its bars through the same terminal, and histories read in a row starved it on 2026-12-23. So: one instrument,
 a real bar request to the bridge timed after it, a long pause; two slow answers running and the script stops. A file
-already there is skipped, so a stopped run resumes.
+already there is skipped, so a stopped run resumes. FTMO's server drops the terminal for a moment around its midnight
+(22:01 UTC on 2026-12-23): offline, MT5 would hand over the part of a history it holds, so nothing is read or kept then.
     Python311 fetch_d1.py
 """
 import datetime as dt
@@ -20,19 +21,29 @@ OUT = HERE / "data"
 START = dt.datetime(2018, 1, 1, tzinfo=dt.timezone.utc)
 END = dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)   # a daily bar is stamped 00:00: 22 December is the last one
 PAUSE = 40
-SLOW = 3.0   # seconds; paper gives up at 5 to 10
+SLOW = 2.0   # seconds; paper gives up at 5 to 10
 
 
 def bridge_seconds():
     """Time of paper's own request (300 M15 bars), inf when it fails."""
     body = json.dumps({"symbol": "EURUSD", "timeframe": 15, "start_pos": 0, "count": 300}).encode()
-    req = urllib.request.Request("http://localhost:5000/mt5/copy_rates_from_pos", body, {"Content-Type": "application/json"})
+    req = urllib.request.Request("http://127.0.0.1:5000/mt5/copy_rates_from_pos", body, {"Content-Type": "application/json"})
     t = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return time.monotonic() - t if r.status == 200 and len(r.read()) > 1000 else float("inf")
     except OSError:
         return float("inf")
+
+
+def online(wait=0):
+    """Whether the terminal is on FTMO's server, waiting up to `wait` seconds for it."""
+    end = time.monotonic() + wait
+    while not mt5.terminal_info().connected:
+        if time.monotonic() >= end:
+            return False
+        time.sleep(5)
+    return True
 
 
 def day(t):
@@ -60,6 +71,8 @@ def main():
             path = OUT / f"{s}_D1.csv"
             if path.exists():
                 continue
+            if not online(600):
+                sys.exit(f"{s}: the terminal is offline")
             shown = mt5.symbol_info(s).visible
             if not shown:
                 mt5.symbol_select(s, True)
@@ -68,8 +81,8 @@ def main():
             finally:
                 if not shown:
                     mt5.symbol_select(s, False)   # Market Watch left as it was
-            if r is None or not len(r):
-                sys.exit(f"{s}: no bars {mt5.last_error()}")
+            if r is None or not len(r) or not online() or day(r["time"][-1]) < "2026-12-21":
+                sys.exit(f"{s}: no bars, or not all of them {mt5.last_error()}")
             lines = [f"{day(b['time'])},{b['open']},{b['high']},{b['low']},{b['close']}" for b in r]
             path.write_text("day,open,high,low,close\n" + "\n".join(lines) + "\n")
             took = bridge_seconds()
