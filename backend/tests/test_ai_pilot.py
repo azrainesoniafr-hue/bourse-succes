@@ -228,7 +228,11 @@ class _Col:
         self.docs = list(docs or [])
 
     def _ok(self, d, q):
-        return all(d.get(k) == v for k, v in q.items() if not isinstance(v, dict))
+        def one(k, v):
+            if not isinstance(v, dict):
+                return d.get(k) == v
+            return ("$exists" not in v or (k in d) == v["$exists"]) and ("$gte" not in v or str(d.get(k, "")) >= v["$gte"])
+        return all(one(k, v) for k, v in q.items())
 
     async def find_one(self, q, *a, **k):
         return next((d for d in self.docs if self._ok(d, q)), None)
@@ -397,6 +401,66 @@ def test_a_run_fails_closed_then_follows_the_answer(monkeypatch):
     assert ra.gate(pilot, "XAUUSD", "BUY", NOW) == (None, 1.0)
     assert doc["failed"] == {"US500.cash": "MT5 bridge: ContextError('no bars')"}
     assert ra.gate(pilot, "US500.cash", "BUY", NOW)[0] == "Rejected: AI regime of US500.cash expired or missing"
+
+
+def test_direction_score(monkeypatch):
+    from ai_pilot import direction_score as ds
+    at = datetime(2026, 12, 28, 7, 30, tzinfo=UTC)   # a Monday; server clock = UTC + 2 in winter
+    assert ds.session_end(at) == at.replace(hour=13, minute=0) and ds.session_end(at.replace(hour=13)).hour == 21
+    side = lambda d1, h4: ds.trend_side({"d1_trend": {"label": d1}, "h4_trend": {"label": h4}})  # noqa: E731
+    assert (side("up", "mixed"), side("mixed", "down"), side("up", "down"), side("mixed", "mixed")) == (1, -1, 0, 0)
+
+    def bar(h, m, close):
+        return {"time": datetime(2026, 12, 28, h, m, tzinfo=UTC).timestamp(), "close": close}
+
+    # server 09:30 to 15:00: the bar before the run and the one closing after the session do not count
+    bars = [bar(9, 15, 1.0), bar(9, 30, 2.0), bar(14, 45, 3.0), bar(15, 0, 9.0)]
+    assert ds.session_close(bars, at, ds.session_end(at)) == 3.0
+    assert ds.session_close(bars[:1], at, ds.session_end(at)) is None   # market shut
+
+    def doc(at, **regimes):
+        s = {"price": 2.0, "atr14_h4": 0.5, "d1_trend": {"label": "down"}, "h4_trend": {"label": "mixed"}}
+        return {"at": at.isoformat(), "model": "m", "regimes": {k: {"regime": v} for k, v in regimes.items()},
+                "context": {"symbols": {**{k: s for k in regimes}, "US500.cash": {"error": "x"}}}}
+
+    db, asked = _Db(), []
+    db[ds.RUNS].docs = [
+        doc(datetime(2026, 12, 23, 7, 30, tzinfo=UTC), EURUSD="BEAR"),                      # before the rule
+        {**doc(at, XAUUSD="BULL"), "model": None, "context": None},                         # technical failure
+        doc(at + timedelta(minutes=10), **{"XAUUSD": "BULL", "EURUSD": "NO_TRADE", "US500.cash": "BULL"}),
+        doc(at.replace(hour=11, minute=30), XAUUSD="BULL"),                                 # too late in its session
+        doc(at.replace(hour=13), XAUUSD="BULL")]                                            # session not over
+
+    async def bridge(session, symbol, tf, count):
+        asked.append((symbol, tf))
+        return bars
+
+    monkeypatch.setattr(context_builder, "_bars", bridge)
+    asyncio.run(ds.score_pending(db, at.replace(hour=13, minute=1)))
+    old, failed, scored, late, not_over = db[ds.RUNS].docs
+    assert "direction" not in old and "direction" not in not_over and failed["direction"] == late["direction"] == {}
+    assert scored["direction"] == {"XAUUSD": {"llm": 1, "trend": -1, "move_atr": 2.0},
+                                   "EURUSD": {"llm": 0, "trend": -1, "move_atr": 2.0}}
+    assert asked == [("XAUUSD", 15), ("EURUSD", 15)]
+    text = asyncio.run(ds.report(db, "m"))
+    assert "LLM 100% right on 1 calls (+2.00 H4 ATR each)" in text and "trend 0% right on 2 calls" in text
+    assert text.endswith("1/780 calls, no verdict yet")
+    t = lambda right: {"calls": ds.TARGET, "right": right, "move_atr": 0.0}  # noqa: E731
+    assert [ds.verdict(t(a), t(b)) for a, b in ((0.56, 0.54), (0.56, 0.57), (0.54, 0.50))] == ["KEEP", "DROP", "DROP"]
+
+
+def test_the_direction_score_goes_to_telegram_and_its_failure_costs_no_run(monkeypatch):
+    from ai_pilot import direction_score as ds
+    start = datetime(2026, 12, 21, 7, 30, tzinfo=UTC)
+    seen, sent, db = scheduled(monkeypatch, start, [[]])
+    assert "🎯 Direction since" in sent[0]
+
+    async def broken(db, now):
+        raise RuntimeError("bridge")
+
+    monkeypatch.setattr(ds, "score_pending", broken)
+    seen, sent, db = scheduled(monkeypatch, start, [[]])
+    assert len(seen) == 1 and len(db[ra.RUNS].docs) == 1 and "🎯" not in sent[0] and "📒 Pilot" in sent[0]
 
 
 def test_ollama_client_loads_then_asks_for_the_schema(monkeypatch):

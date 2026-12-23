@@ -239,12 +239,21 @@ async def run(db, notify: bool = True, now: Optional[datetime] = None, asked: Op
     # a technical failure is stored already over (_due): the gate refuses the symbol, the next attempt asks it again
     assignments = await _store(db, {s: {**r, "valid_until": (now if s in failed else until).isoformat()}
                                     for s, r in regimes.items()})
+    direction = ""
+    if attempt == 1:
+        try:   # the score of the last sessions' directions must never cost a run
+            from ai_pilot import direction_score
+            from config.settings import get_settings
+            await direction_score.score_pending(db, now)
+            direction = await direction_score.report(db, get_settings().ai_pilot_ollama_model)
+        except Exception as e:
+            logger.warning(f"[AI pilot] direction not scored, tried again at the next run: {e!r}")
     doc["notified"] = False
     if notify and (attempt == 1 or len(failed) < len(regimes)):
         from trading.daily_check import _telegram
         text = summary(doc, assignments)
         if doc["session"] == "London" and attempt == 1:
-            text += "\n" + html.escape(await daily_report(db, now))
+            text += "\n" + html.escape(await daily_report(db, now)) + (f"\n{html.escape(direction)}" if direction else "")
         doc["notified"] = await _telegram(text)
     await db[RUNS].insert_one(dict(doc))
     return doc
